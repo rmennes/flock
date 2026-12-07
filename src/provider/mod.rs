@@ -1,0 +1,93 @@
+use anyhow::Context;
+
+use crate::model::{self, Session};
+
+/// A source of live sessions for one kind of agent.
+pub trait Provider {
+    fn name(&self) -> &'static str;
+
+    /// Returns every session this provider currently sees. Called once per tick, so
+    /// implementations may keep state between calls (file offsets, caches).
+    fn collect(&mut self) -> anyhow::Result<Vec<Session>>;
+}
+
+pub fn default_providers() -> Vec<Box<dyn Provider>> {
+    Vec::new()
+}
+
+/// Collects from every provider, sorted with the sessions that need the user first.
+pub fn collect_all(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<Vec<Session>> {
+    let mut sessions = Vec::new();
+    for provider in providers.iter_mut() {
+        let collected = provider
+            .collect()
+            .with_context(|| format!("collecting {} sessions", provider.name()))?;
+        sessions.extend(collected);
+    }
+    model::sort_by_attention(&mut sessions);
+    Ok(sessions)
+}
+
+#[cfg(test)]
+pub(crate) struct FixedProvider(pub Vec<Session>);
+
+#[cfg(test)]
+impl Provider for FixedProvider {
+    fn name(&self) -> &'static str {
+        "fixed"
+    }
+
+    fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+        Ok(self.0.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Attention;
+
+    struct FailingProvider;
+
+    impl Provider for FailingProvider {
+        fn name(&self) -> &'static str {
+            "failing"
+        }
+
+        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+            anyhow::bail!("session directory unreadable")
+        }
+    }
+
+    fn session_with(attention: Attention) -> Session {
+        Session {
+            attention,
+            ..Session::default()
+        }
+    }
+
+    #[test]
+    fn collect_all_merges_providers_and_sorts_inbox_first() {
+        let mut providers: Vec<Box<dyn Provider>> = vec![
+            Box::new(FixedProvider(vec![session_with(Attention::Working)])),
+            Box::new(FixedProvider(vec![session_with(Attention::NeedsAnswer)])),
+        ];
+
+        let sessions = collect_all(&mut providers).expect("collect succeeds");
+
+        let order: Vec<Attention> = sessions.iter().map(|session| session.attention).collect();
+        assert_eq!(order, vec![Attention::NeedsAnswer, Attention::Working]);
+    }
+
+    #[test]
+    fn collect_all_names_the_failing_provider() {
+        let mut providers: Vec<Box<dyn Provider>> = vec![Box::new(FailingProvider)];
+
+        let error = collect_all(&mut providers).expect_err("collect fails");
+
+        assert_eq!(
+            format!("{error:#}"),
+            "collecting failing sessions: session directory unreadable"
+        );
+    }
+}
