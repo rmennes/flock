@@ -107,9 +107,9 @@ impl Attention {
         match self {
             Attention::NeedsPermission => 0,
             Attention::NeedsAnswer => 1,
-            Attention::Idle => 2,
-            Attention::Errored => 3,
-            Attention::Working => 4,
+            Attention::Errored => 2,
+            Attention::Working => 3,
+            Attention::Idle => 4,
             Attention::Ended => 5,
         }
     }
@@ -203,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn sort_by_attention_puts_inbox_first_then_idle_then_working() {
+    fn sort_by_attention_puts_waiting_first_then_working_and_idle_last() {
         let mut sessions = vec![
             session_with(Attention::Ended),
             session_with(Attention::Working),
@@ -221,9 +221,9 @@ mod tests {
             vec![
                 Attention::NeedsPermission,
                 Attention::NeedsAnswer,
-                Attention::Idle,
                 Attention::Errored,
                 Attention::Working,
+                Attention::Idle,
                 Attention::Ended,
             ]
         );
