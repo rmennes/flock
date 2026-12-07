@@ -1,4 +1,6 @@
+mod detail;
 mod footer;
+mod format;
 mod header;
 mod session_table;
 
@@ -8,14 +10,23 @@ use ratatui::layout::{Constraint, Layout};
 use crate::app::App;
 
 pub fn render(frame: &mut Frame, app: &App) {
-    let [header_area, table_area, footer_area] = Layout::vertical([
+    let detail_height = if app.selected_session().is_some() {
+        detail::HEIGHT
+    } else {
+        0
+    };
+    let [header_area, table_area, detail_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
+        Constraint::Length(detail_height),
         Constraint::Length(1),
     ])
     .areas(frame.area());
     header::render(frame, header_area, app);
     session_table::render(frame, table_area, app);
+    if let Some(session) = app.selected_session() {
+        detail::render(frame, detail_area, session);
+    }
     footer::render(frame, footer_area, app);
 }
 
@@ -25,11 +36,13 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
-    use crate::model::{Attention, Session};
+    use crate::model::{Attention, AttentionSource, Session};
     use crate::provider::FixedProvider;
 
+    const WIDTH: u16 = 80;
+
     fn render_to_text(app: &App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(80, 6)).expect("test terminal");
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, 24)).expect("test terminal");
         terminal
             .draw(|frame| render(frame, app))
             .expect("draw succeeds");
@@ -37,9 +50,57 @@ mod tests {
             .backend()
             .buffer()
             .content()
-            .iter()
-            .map(|cell| cell.symbol())
+            .chunks(WIDTH.into())
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
             .collect()
+    }
+
+    #[test]
+    fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
+        let sessions = vec![
+            Session {
+                pid: 41001,
+                session_id: "s-1".into(),
+                name: "webapp-d0".into(),
+                cwd: "/srv/webapp".into(),
+                git_branch: Some("fix/login".into()),
+                entrypoint: "cli".into(),
+                version: Some("2.1.337".into()),
+                attention: Attention::NeedsPermission,
+                attention_source: AttentionSource::Reported,
+                waiting_reason: Some("permission prompt".into()),
+                last_prompt: Some("Also validate the email field".into()),
+                ..Session::default()
+            },
+            Session {
+                session_id: "s-2".into(),
+                name: "connector-w3".into(),
+                attention: Attention::Working,
+                attention_source: AttentionSource::Inferred,
+                current_task: Some("Edit src/lib.rs".into()),
+                ..Session::default()
+            },
+        ];
+        let mut app = App::new(vec![Box::new(FixedProvider(sessions))]);
+        app.refresh();
+
+        let screen = render_to_text(&app);
+
+        for expected in [
+            "TASK / REASON",
+            "permission prompt",
+            "working?",
+            "Edit src/lib.rs",
+            "fix/login",
+            "cli  version 2.1.337  pid 41001",
+            "Also validate the email field",
+            "q quit",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "missing {expected:?} in\n{screen}"
+            );
+        }
     }
 
     #[test]
