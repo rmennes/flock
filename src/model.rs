@@ -25,6 +25,10 @@ pub struct Session {
     #[serde(skip_serializing)]
     pub last_prompt: Option<String>,
     pub location: Location,
+    /// Failures while reading this session; the fields they would have filled may be stale
+    /// or missing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub collect_errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

@@ -81,6 +81,13 @@ impl ClaudeProvider {
             }
         }
     }
+
+    fn last_known_summary(&self, session_id: &str) -> TranscriptSummary {
+        self.transcripts_by_session_id
+            .get(session_id)
+            .map(|tail| tail.summary().clone())
+            .unwrap_or_default()
+    }
 }
 
 impl Default for ClaudeProvider {
@@ -117,8 +124,15 @@ impl Provider for ClaudeProvider {
 
         let mut sessions = Vec::with_capacity(discovered.len());
         for session in &discovered {
-            let transcript = self.summarize_transcript(session)?;
-            sessions.push(build_session(&session.file, &transcript));
+            let mut collect_errors = Vec::new();
+            let transcript = self.summarize_transcript(session).unwrap_or_else(|error| {
+                collect_errors.push(format!("{error:#}"));
+                self.last_known_summary(&session.file.session_id)
+            });
+            sessions.push(Session {
+                collect_errors,
+                ..build_session(&session.file, &transcript)
+            });
         }
         self.transcripts_by_session_id.retain(|session_id, _| {
             discovered
@@ -233,6 +247,7 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         first_prompt: transcript.first_prompt.clone(),
         last_prompt: transcript.last_prompt.clone(),
         location: Location::Unknown,
+        collect_errors: Vec::new(),
     }
 }
 
@@ -367,6 +382,35 @@ mod tests {
         let sessions = config.provider().collect().expect("collect");
 
         assert!(sessions.is_empty(), "{sessions:?}");
+    }
+
+    #[test]
+    fn unreadable_transcript_marks_only_its_own_session() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let config = ConfigRoot::new();
+        for session_id in ["s-readable", "s-unreadable"] {
+            config.write_session(
+                &format!("{session_id}.json"),
+                json!({"pid": own_pid(), "sessionId": session_id, "cwd": "/tmp/repo"}),
+            );
+            config.write_transcript("/tmp/repo", session_id, "");
+        }
+        let unreadable = config.root().join("projects/-tmp-repo/s-unreadable.jsonl");
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000))
+            .expect("make transcript unreadable");
+
+        let mut sessions = config.provider().collect().expect("collect");
+
+        sessions.sort_by(|left, right| left.session_id.cmp(&right.session_id));
+        assert_eq!(sessions.len(), 2);
+        assert!(sessions[0].collect_errors.is_empty());
+        assert_eq!(sessions[1].collect_errors.len(), 1);
+        assert!(
+            sessions[1].collect_errors[0].contains("reading transcript"),
+            "{:?}",
+            sessions[1].collect_errors
+        );
     }
 
     #[test]
