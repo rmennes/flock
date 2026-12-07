@@ -14,6 +14,10 @@ struct Cli {
     /// Print the current sessions as a JSON array and exit.
     #[arg(long)]
     json: bool,
+
+    /// Quit after a successful jump, for running flock as a popup.
+    #[arg(long)]
+    exit_on_jump: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -23,6 +27,9 @@ fn main() -> anyhow::Result<()> {
         return print_sessions_json(&mut providers);
     }
     let mut app = App::new(providers);
+    if cli.exit_on_jump {
+        app = app.exit_on_jump();
+    }
     tui::run(&mut app)
 }
 

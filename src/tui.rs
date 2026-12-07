@@ -7,7 +7,8 @@ use crossterm::event::{self, Event};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
-use crate::app::App;
+use crate::app::{App, JumpRequest};
+use crate::jump::{self, JumpOutcome};
 use crate::ui;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -19,6 +20,7 @@ enum LoopEvent {
     TerminalFailed(std::io::Error),
     SessionsChanged,
     WatchFailed(notify::Error),
+    JumpFinished(anyhow::Result<JumpOutcome>),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -39,7 +41,7 @@ pub fn run(app: &mut App) -> anyhow::Result<()> {
 fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Result<()> {
     let (sender, events) = mpsc::channel();
     forward_terminal_events(sender.clone());
-    let _watcher = match watch_sessions(app, sender) {
+    let _watcher = match watch_sessions(app, sender.clone()) {
         Ok(watcher) => Some(watcher),
         Err(error) => {
             app.report_watch_error(&error);
@@ -56,8 +58,19 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
             .draw(|frame| ui::render(frame, app))
             .context("drawing frame")?;
         next_refresh = handle_next_event(app, &events, next_refresh)?;
+        if let Some(request) = app.take_jump_request() {
+            run_jump_in_background(request, sender.clone());
+        }
     }
     Ok(())
+}
+
+/// Adapters run external commands, several for Rex, so the UI keeps drawing meanwhile.
+fn run_jump_in_background(request: JumpRequest, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        let outcome = jump::jump(&request.location, &request.cwd);
+        sender.send(LoopEvent::JumpFinished(outcome)).ok();
+    });
 }
 
 /// Waits for one event or the refresh deadline, and returns the possibly earlier deadline.
@@ -76,12 +89,13 @@ fn handle_next_event(
             return Ok(next_refresh.min(Instant::now() + WATCH_DEBOUNCE));
         }
         Ok(LoopEvent::WatchFailed(error)) => app.report_watch_error(&error.into()),
+        Ok(LoopEvent::JumpFinished(outcome)) => app.finish_jump(outcome),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)
 }
 
-/// Sending only fails once the event loop has returned, so the forwarders then just stop.
+/// Sending only fails once the event loop has returned, so the senders then just stop.
 fn forward_terminal_events(sender: Sender<LoopEvent>) {
     thread::spawn(move || {
         loop {

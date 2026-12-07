@@ -7,13 +7,15 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use super::format;
 use crate::model::Session;
 
-/// Border lines plus directory, process facts and two lines of the last prompt.
-pub const HEIGHT: u16 = 6;
+/// Border lines plus directory, location, process facts and two lines for the last prompt
+/// or collect errors.
+pub const HEIGHT: u16 = 7;
 
 pub fn render(frame: &mut Frame, area: Rect, session: &Session) {
     let version = session.version.as_deref().unwrap_or("?");
-    let lines = vec![
+    let mut lines = vec![
         labelled("dir     ", format::home_relative(&session.cwd)),
+        labelled("where   ", format::location_description(&session.location)),
         labelled(
             "via     ",
             format!(
@@ -21,8 +23,17 @@ pub fn render(frame: &mut Frame, area: Rect, session: &Session) {
                 session.entrypoint, session.pid
             ),
         ),
-        labelled("prompt  ", session.last_prompt.clone().unwrap_or_default()),
     ];
+    if !session.collect_errors.is_empty() {
+        lines.push(Line::from(vec![
+            "error   ".dim(),
+            session.collect_errors.join("; ").light_red(),
+        ]));
+    }
+    lines.push(labelled(
+        "prompt  ",
+        session.last_prompt.clone().unwrap_or_default(),
+    ));
     let block = Block::bordered().title(Span::from(format!(" {} ", session.name)).bold());
     let detail = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
     frame.render_widget(detail, area);
