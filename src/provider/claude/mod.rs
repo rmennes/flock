@@ -1,6 +1,7 @@
 mod attention;
 mod config_roots;
 mod liveness;
+mod locations;
 mod session_file;
 mod transcript;
 
@@ -11,11 +12,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use crate::jump::{LiveProcessTable, ProcessTable};
 use crate::model::{EpochMillis, Location, Session};
 use crate::provider::Provider;
 
 use attention::assess_attention;
-use liveness::ProcessStartTimes;
+use liveness::{ProcessIdentity, ProcessStartTimes};
+use locations::LocationCache;
 use session_file::SessionFile;
 use transcript::{TranscriptSummary, TranscriptTail};
 
@@ -25,11 +28,17 @@ pub struct ClaudeProvider {
     home: Option<PathBuf>,
     config_dir_override: Option<PathBuf>,
     transcripts_by_session_id: HashMap<String, TranscriptTail>,
+    locations: LocationCache,
 }
 
 struct DiscoveredSession {
     config_root: PathBuf,
     file: SessionFile,
+}
+
+struct LiveSession {
+    discovered: DiscoveredSession,
+    process: ProcessIdentity,
 }
 
 impl ClaudeProvider {
@@ -45,6 +54,7 @@ impl ClaudeProvider {
             home,
             config_dir_override,
             transcripts_by_session_id: HashMap::new(),
+            locations: LocationCache::default(),
         }
     }
 
@@ -82,6 +92,64 @@ impl ClaudeProvider {
         }
     }
 
+    fn discover_live_sessions(&self) -> anyhow::Result<Vec<LiveSession>> {
+        let mut discovered = Vec::new();
+        for config_root in self.config_roots()? {
+            discovered.extend(read_session_files(&config_root)?);
+        }
+        if discovered.is_empty() {
+            return Ok(Vec::new());
+        }
+        let start_times = ProcessStartTimes::of_running_processes()?;
+        Ok(discovered
+            .into_iter()
+            .filter_map(|session| {
+                let process =
+                    start_times.identify(session.file.pid, session.file.proc_start.as_deref())?;
+                Some(LiveSession {
+                    discovered: session,
+                    process,
+                })
+            })
+            .collect())
+    }
+
+    /// Failures are recorded on the session, so one unreadable session never hides the others.
+    fn read_session(&mut self, live: &LiveSession, processes: &mut impl ProcessTable) -> Session {
+        let mut collect_errors = Vec::new();
+        let transcript = self
+            .summarize_transcript(&live.discovered)
+            .unwrap_or_else(|error| {
+                collect_errors.push(format!("{error:#}"));
+                self.last_known_summary(&live.discovered.file.session_id)
+            });
+        let location = self
+            .locations
+            .locate(&live.process, processes)
+            .unwrap_or_else(|error| {
+                collect_errors.push(format!("locating the window: {error:#}"));
+                Location::Unknown
+            });
+        Session {
+            location,
+            collect_errors,
+            ..build_session(&live.discovered.file, &transcript)
+        }
+    }
+
+    fn forget_ended_sessions(&mut self, live_sessions: &[LiveSession]) {
+        self.transcripts_by_session_id.retain(|session_id, _| {
+            live_sessions
+                .iter()
+                .any(|session| &session.discovered.file.session_id == session_id)
+        });
+        let live_processes: Vec<&ProcessIdentity> = live_sessions
+            .iter()
+            .map(|session| &session.process)
+            .collect();
+        self.locations.retain_only(&live_processes);
+    }
+
     fn last_known_summary(&self, session_id: &str) -> TranscriptSummary {
         self.transcripts_by_session_id
             .get(session_id)
@@ -111,34 +179,13 @@ impl Provider for ClaudeProvider {
     }
 
     fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
-        let mut discovered = Vec::new();
-        for config_root in self.config_roots()? {
-            discovered.extend(read_session_files(&config_root)?);
-        }
-        if !discovered.is_empty() {
-            let start_times = ProcessStartTimes::of_running_processes()?;
-            discovered.retain(|session| {
-                start_times.is_same_process(session.file.pid, session.file.proc_start.as_deref())
-            });
-        }
-
-        let mut sessions = Vec::with_capacity(discovered.len());
-        for session in &discovered {
-            let mut collect_errors = Vec::new();
-            let transcript = self.summarize_transcript(session).unwrap_or_else(|error| {
-                collect_errors.push(format!("{error:#}"));
-                self.last_known_summary(&session.file.session_id)
-            });
-            sessions.push(Session {
-                collect_errors,
-                ..build_session(&session.file, &transcript)
-            });
-        }
-        self.transcripts_by_session_id.retain(|session_id, _| {
-            discovered
-                .iter()
-                .any(|session| &session.file.session_id == session_id)
-        });
+        let live_sessions = self.discover_live_sessions()?;
+        let mut processes = LiveProcessTable::new()?;
+        let sessions = live_sessions
+            .iter()
+            .map(|session| self.read_session(session, &mut processes))
+            .collect();
+        self.forget_ended_sessions(&live_sessions);
         Ok(sessions)
     }
 }

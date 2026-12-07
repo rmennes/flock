@@ -7,6 +7,13 @@ use anyhow::Context;
 #[derive(Debug, Default)]
 pub struct ProcessStartTimes(HashMap<u32, String>);
 
+/// A running process told apart from later processes that reuse its PID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    pub start_time: String,
+}
+
 impl ProcessStartTimes {
     /// Lists every running process with one `ps` call. Selecting PIDs with `ps -p` instead
     /// would make a single out-of-range PID in a stale session file fail the whole call.
@@ -39,13 +46,18 @@ impl ProcessStartTimes {
         Self(start_times)
     }
 
-    /// True when `pid` is running and, if the session file recorded a start time, it is the
-    /// same process that wrote it rather than a later process that reused the PID.
-    pub fn is_same_process(&self, pid: u32, recorded_start: Option<&str>) -> bool {
-        let Some(observed_start) = self.0.get(&pid) else {
-            return false;
-        };
-        recorded_start.is_none_or(|recorded| normalize_whitespace(recorded) == *observed_start)
+    /// Identifies the running process `pid`, or `None` when it is gone or, if the session
+    /// file recorded a start time, a later process reused the PID.
+    pub fn identify(&self, pid: u32, recorded_start: Option<&str>) -> Option<ProcessIdentity> {
+        let observed_start = self.0.get(&pid)?;
+        if recorded_start.is_some_and(|recorded| normalize_whitespace(recorded) != *observed_start)
+        {
+            return None;
+        }
+        Some(ProcessIdentity {
+            pid,
+            start_time: observed_start.clone(),
+        })
     }
 }
 
@@ -63,35 +75,47 @@ mod tests {
     fn running_pid_with_matching_start_time_is_the_same_process() {
         let start_times = ProcessStartTimes::parse(PS_OUTPUT);
 
-        assert!(start_times.is_same_process(19208, Some("Mon Dec  7 14:26:39 2026")));
+        assert!(
+            start_times
+                .identify(19208, Some("Mon Dec  7 14:26:39 2026"))
+                .is_some()
+        );
     }
 
     #[test]
     fn reused_pid_with_a_different_start_time_is_rejected() {
         let start_times = ProcessStartTimes::parse(PS_OUTPUT);
 
-        assert!(!start_times.is_same_process(19208, Some("Sun Dec  6 09:00:00 2026")));
+        assert!(
+            start_times
+                .identify(19208, Some("Sun Dec  6 09:00:00 2026"))
+                .is_none()
+        );
     }
 
     #[test]
     fn pid_missing_from_ps_is_dead() {
         let start_times = ProcessStartTimes::parse(PS_OUTPUT);
 
-        assert!(!start_times.is_same_process(5, None));
+        assert!(start_times.identify(5, None).is_none());
     }
 
     #[test]
     fn running_pid_without_recorded_start_time_is_accepted() {
         let start_times = ProcessStartTimes::parse(PS_OUTPUT);
 
-        assert!(start_times.is_same_process(412, None));
+        assert!(start_times.identify(412, None).is_some());
     }
 
     #[test]
     fn start_time_comparison_ignores_padding_differences() {
         let start_times = ProcessStartTimes::parse(PS_OUTPUT);
 
-        assert!(start_times.is_same_process(412, Some("Mon Dec 7 08:01:11 2026")));
+        assert!(
+            start_times
+                .identify(412, Some("Mon Dec 7 08:01:11 2026"))
+                .is_some()
+        );
     }
 
     #[test]
@@ -100,6 +124,6 @@ mod tests {
 
         let start_times = ProcessStartTimes::of_running_processes().expect("ps runs");
 
-        assert!(start_times.is_same_process(own_pid, None));
+        assert!(start_times.identify(own_pid, None).is_some());
     }
 }

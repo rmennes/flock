@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 
 use anyhow::{Context, anyhow};
@@ -137,26 +137,34 @@ pub fn parse_tty(ps_output: &str) -> Option<String> {
 }
 
 /// Reads the running system. macOS exposes the environment of the user's own
-/// processes, which covers every agent flock shows.
+/// processes, which covers every agent flock shows. Each process is read at most once
+/// per table, so share one table across the sessions of a refresh: agents launched
+/// from the same IDE or terminal share their ancestors.
 pub struct LiveProcessTable {
     system: System,
+    refreshed_pids: HashSet<u32>,
 }
 
 impl LiveProcessTable {
     pub fn new() -> anyhow::Result<Self> {
         let system =
             System::new().map_err(|error| anyhow!("opening the process table: {error}"))?;
-        Ok(Self { system })
+        Ok(Self {
+            system,
+            refreshed_pids: HashSet::new(),
+        })
     }
 
     fn refreshed_process(&mut self, pid: u32) -> Option<&sysinfo::Process> {
-        let pid = Pid::from_u32(pid);
-        self.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
-        );
-        self.system.process(pid)
+        let sysinfo_pid = Pid::from_u32(pid);
+        if self.refreshed_pids.insert(pid) {
+            self.system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[sysinfo_pid]),
+                true,
+                ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+            );
+        }
+        self.system.process(sysinfo_pid)
     }
 }
 
