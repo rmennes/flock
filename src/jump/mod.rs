@@ -21,6 +21,8 @@ use command::CommandLine;
 pub enum JumpOutcome {
     /// The agent's own pane, tab or project window is in front.
     Focused,
+    /// The agent's pane has focus, but its tab may be hidden until the user acts on the hint.
+    FocusedWithHint(&'static str),
     /// Only the hosting app came forward; its windows are as the user left them.
     AppActivated,
 }
@@ -34,7 +36,7 @@ pub fn locate(pid: u32) -> anyhow::Result<Location> {
 /// picks the project window in an IDE.
 pub fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcome> {
     match location {
-        Location::Rex { block_id } => rex::focus(block_id)?,
+        Location::Rex { block_id } => return rex::focus(block_id),
         Location::Cmux { workspace_id } => cmux::focus(workspace_id)?,
         Location::Tmux { pane } => tmux::focus(pane)?,
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),

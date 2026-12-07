@@ -3,25 +3,38 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::Deserialize;
 
+use super::JumpOutcome;
 use super::command::{self, CommandLine};
 
 const REX_APP_BUNDLE_ID: &str = "com.superlogical.rex";
+const REMOTE_CONTROL_OFF_ERROR: &str = "is not accepting actions";
+const REMOTE_CONTROL_HINT: &str = "enable Rex Remote Control to switch sessions";
 
 /// Focuses the block and its tab, brings the Rex app to the front, then asks the app
 /// to show the block's session. That last step is a client action, which Rex refuses
 /// unless Remote Control is on in its settings, so it runs after the parts that
 /// always work.
-pub fn focus(block_id: &str) -> anyhow::Result<()> {
+pub fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
     let rex = rex_program();
     let inspect_output = inspect_command(&rex, block_id)
         .run()
         .context("finding the Rex block")?;
     let placement = parse_placement(&inspect_output)?;
     command::run_all(&focus_commands(&rex, block_id, &placement))?;
-    select_session_command(&rex, &placement)
-        .run()
-        .context("focused the Rex pane, but the Rex app did not switch to its session")?;
-    Ok(())
+    match select_session_command(&rex, &placement).run() {
+        Ok(_) => Ok(JumpOutcome::Focused),
+        Err(error) if is_remote_control_off(&error) => {
+            Ok(JumpOutcome::FocusedWithHint(REMOTE_CONTROL_HINT))
+        }
+        Err(error) => {
+            Err(error
+                .context("focused the Rex pane, but the Rex app did not switch to its session"))
+        }
+    }
+}
+
+fn is_remote_control_off(select_error: &anyhow::Error) -> bool {
+    select_error.to_string().contains(REMOTE_CONTROL_OFF_ERROR)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +218,23 @@ mod tests {
             select_session_command("rex", &unplaced_block()).to_string(),
             "rex --autostart=false do session.select session_id=session:01a1"
         );
+    }
+
+    #[test]
+    fn refused_client_action_means_remote_control_is_off() {
+        let refusal = anyhow::anyhow!(
+            "rex failed (exit status: 1): Error: Rex.app is not accepting actions. \
+             Turn on Remote Control in its Settings under General."
+        );
+
+        assert!(is_remote_control_off(&refusal));
+    }
+
+    #[test]
+    fn other_select_failures_are_not_mistaken_for_remote_control() {
+        let failure = anyhow::anyhow!("rex failed (exit status: 1): Error: unknown session");
+
+        assert!(!is_remote_control_off(&failure));
     }
 
     #[test]
