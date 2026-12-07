@@ -295,6 +295,7 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         last_prompt: transcript.last_prompt.clone(),
         location: Location::Unknown,
         collect_errors: Vec::new(),
+        ..Session::default()
     }
 }
 

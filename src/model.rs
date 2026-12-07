@@ -11,6 +11,21 @@ pub struct Session {
     pub pid: u32,
     pub session_id: String,
     pub name: String,
+    /// The agent's own one-line summary of the session; a title the user set wins over a
+    /// generated one.
+    pub title: Option<String>,
+    /// The model of the latest main-thread reply.
+    pub model: Option<String>,
+    pub tokens: TokenUsage,
+    /// What the session's tokens would cost at API list prices; `None` while any model it
+    /// used has no known price.
+    pub estimated_cost_usd: Option<f64>,
+    pub context: Option<ContextUsage>,
+    pub compactions: u32,
+    pub pr_url: Option<String>,
+    /// Total tokens of each recent turn, oldest first, for a sparkline.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_turn_tokens: Vec<u64>,
     pub cwd: PathBuf,
     pub git_branch: Option<String>,
     /// How the agent was launched, as the agent reports it: `cli`, `sdk-ts`, `claude-desktop`, ...
@@ -30,6 +45,8 @@ pub struct Session {
     pub first_prompt: Option<String>,
     #[serde(skip_serializing)]
     pub last_prompt: Option<String>,
+    #[serde(skip_serializing)]
+    pub last_answer: Option<String>,
     pub location: Location,
     /// Failures while reading this session; the fields they would have filled may be stale
     /// or missing.
@@ -40,6 +57,37 @@ pub struct Session {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct EpochMillis(pub u64);
+
+/// Cumulative tokens across every reply in the session, subagents included.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+impl TokenUsage {
+    pub fn total(self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
+}
+
+/// How full the model's context window was at the latest reply.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ContextUsage {
+    pub used_tokens: u64,
+    pub window_tokens: u64,
+}
+
+impl ContextUsage {
+    pub fn percent(self) -> f64 {
+        if self.window_tokens == 0 {
+            return 0.0;
+        }
+        self.used_tokens as f64 * 100.0 / self.window_tokens as f64
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -221,16 +269,40 @@ mod tests {
     }
 
     #[test]
-    fn json_omits_prompt_text() {
+    fn json_omits_prompt_and_answer_text() {
         let session = Session {
             first_prompt: Some("secret first".into()),
             last_prompt: Some("secret last".into()),
+            last_answer: Some("secret answer".into()),
             ..Session::default()
         };
 
         let json = serde_json::to_string(&session).expect("session serializes");
 
-        assert!(!json.contains("prompt"), "prompt leaked into {json}");
+        assert!(
+            !json.contains("secret"),
+            "conversation text leaked into {json}"
+        );
+    }
+
+    #[test]
+    fn context_percent_is_zero_without_a_known_window() {
+        let context = ContextUsage {
+            used_tokens: 500,
+            window_tokens: 0,
+        };
+
+        assert_eq!(context.percent(), 0.0);
+    }
+
+    #[test]
+    fn context_percent_relates_used_tokens_to_the_window() {
+        let context = ContextUsage {
+            used_tokens: 50_000,
+            window_tokens: 200_000,
+        };
+
+        assert_eq!(context.percent(), 25.0);
     }
 
     fn serialized_task(current_task: &str) -> serde_json::Value {
