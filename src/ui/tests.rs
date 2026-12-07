@@ -311,7 +311,7 @@ fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
         &[
             "ᵛᵥᵛ flock · 6 sessions · 2 need you · ≈$15.95+ · view: flat · sort: attention ▲",
             "STATE▲",
-            "CTX%",
+            "CMP%",
             "Fix login form validation",
             "permission",
             "82%",
@@ -323,7 +323,7 @@ fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
             "⚙ Bash npm test",
         ],
     );
-    for dropped in [" usage ", "TOKENS", "BRANCH", "HOST"] {
+    for dropped in [" usage ", "CTX%", "TOKENS", "BRANCH", "HOST"] {
         assert!(!screen.contains(dropped), "{dropped:?} in\n{screen}");
     }
 }
@@ -346,7 +346,7 @@ fn medium_dashboard_adds_the_overview_band_and_every_column() {
             "cache rd",
             "BRANCH",
             "HOST",
-            "feat/retry-429",
+            "feat/retry",
             "93%",
         ],
     );
@@ -384,6 +384,18 @@ fn context_percentages_are_coloured_by_how_full_the_window_is() {
 }
 
 #[test]
+fn an_estimated_compaction_window_is_marked_with_a_tilde() {
+    let mut app = app_with(realistic_sessions());
+    select_row_containing(&mut app, MEDIUM, "Dashboard");
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    let row = line_containing(&screen, "Dashboard layout");
+    assert!(row.contains("~40%   16%"), "{row}");
+    assert_shows(&screen, &["40%  160k/~400k", "16%  160k/1.0M"]);
+}
+
+#[test]
 fn session_without_usage_renders_placeholders() {
     let mut app = app_with(vec![named("scratch")]);
 
@@ -397,7 +409,7 @@ fn session_without_usage_renders_placeholders() {
 #[test]
 fn sorting_by_cost_marks_the_column_and_the_header() {
     let mut app = app_with(realistic_sessions());
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(&mut app, KeyCode::Char('s'));
     }
 
@@ -460,7 +472,7 @@ fn detail_view_scrolls_to_the_end_of_a_long_answer() {
     let bottom = render_to_text(&mut app, SMALL);
 
     assert!(!top.contains("line 60"), "{top}");
-    assert_shows(&bottom, &["  line 60", "53-72/72"]);
+    assert_shows(&bottom, &["  line 60", "54-73/73"]);
     assert!(!bottom.contains("chat (1)"), "{bottom}");
 }
 

@@ -80,18 +80,52 @@ impl TokenUsage {
 }
 
 /// How full the model's context window was at the latest reply.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ContextUsage {
     pub used_tokens: u64,
     pub window_tokens: u64,
+    pub auto_compact_window: AutoCompactWindow,
 }
 
 impl ContextUsage {
     pub fn percent(self) -> f64 {
-        if self.window_tokens == 0 {
-            return 0.0;
-        }
-        self.used_tokens as f64 * 100.0 / self.window_tokens as f64
+        share_percent(self.used_tokens, self.window_tokens)
+    }
+
+    /// How close the session is to compacting, capped at 100% like Claude Code's status line.
+    pub fn auto_compact_percent(self) -> f64 {
+        share_percent(self.used_tokens, self.auto_compact_window.tokens).min(100.0)
+    }
+}
+
+fn share_percent(part: u64, whole: u64) -> f64 {
+    if whole == 0 {
+        return 0.0;
+    }
+    part as f64 * 100.0 / whole as f64
+}
+
+/// The prompt size at which the agent compacts its conversation; never above the full window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AutoCompactWindow {
+    pub tokens: u64,
+    pub source: AutoCompactWindowSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoCompactWindowSource {
+    /// The user set it in the environment or a settings file.
+    Configured,
+    /// The agent compacts near the end of the model's full window.
+    FullWindow,
+    /// The agent's built-in default, which its server may override out of flock's sight.
+    EstimatedDefault,
+}
+
+impl AutoCompactWindowSource {
+    pub fn is_estimate(self) -> bool {
+        self == AutoCompactWindowSource::EstimatedDefault
     }
 }
 
@@ -321,24 +355,63 @@ mod tests {
         );
     }
 
+    fn context_with(used_tokens: u64, window_tokens: u64, compact_tokens: u64) -> ContextUsage {
+        ContextUsage {
+            used_tokens,
+            window_tokens,
+            auto_compact_window: AutoCompactWindow {
+                tokens: compact_tokens,
+                source: AutoCompactWindowSource::Configured,
+            },
+        }
+    }
+
     #[test]
-    fn context_percent_is_zero_without_a_known_window() {
-        let context = ContextUsage {
-            used_tokens: 500,
-            window_tokens: 0,
-        };
+    fn context_percents_are_zero_without_a_known_window() {
+        let context = context_with(500, 0, 0);
 
         assert_eq!(context.percent(), 0.0);
+        assert_eq!(context.auto_compact_percent(), 0.0);
     }
 
     #[test]
     fn context_percent_relates_used_tokens_to_the_window() {
-        let context = ContextUsage {
-            used_tokens: 50_000,
-            window_tokens: 200_000,
-        };
+        let context = context_with(50_000, 200_000, 200_000);
 
         assert_eq!(context.percent(), 25.0);
+    }
+
+    #[test]
+    fn auto_compact_percent_relates_used_tokens_to_the_compact_window() {
+        let context = context_with(100_000, 1_000_000, 400_000);
+
+        assert_eq!(context.auto_compact_percent(), 25.0);
+        assert_eq!(context.percent(), 10.0);
+    }
+
+    #[test]
+    fn auto_compact_percent_stops_at_100() {
+        let context = context_with(500_000, 1_000_000, 400_000);
+
+        assert_eq!(context.auto_compact_percent(), 100.0);
+    }
+
+    #[test]
+    fn json_names_the_auto_compact_window_source() {
+        let context = ContextUsage {
+            auto_compact_window: AutoCompactWindow {
+                tokens: 400_000,
+                source: AutoCompactWindowSource::EstimatedDefault,
+            },
+            ..context_with(1, 1_000_000, 0)
+        };
+
+        let json = serde_json::to_value(context).expect("context serializes");
+
+        assert_eq!(
+            json["auto_compact_window"],
+            serde_json::json!({"tokens": 400_000, "source": "estimated_default"})
+        );
     }
 
     fn serialized_task(current_task: &str) -> serde_json::Value {

@@ -1192,7 +1192,7 @@ mod tests {
         let mut app = app_with_sessions(1);
         let mut visited = Vec::new();
 
-        for _ in 0..6 {
+        for _ in 0..7 {
             app.handle_key(press(KeyCode::Char('s')));
             visited.push(app.sort_order().column);
         }
@@ -1203,6 +1203,7 @@ mod tests {
             [
                 SortColumn::Name,
                 SortColumn::Age,
+                SortColumn::Compaction,
                 SortColumn::Context,
                 SortColumn::Tokens,
                 SortColumn::Cost,
@@ -1219,7 +1220,7 @@ mod tests {
             costing("cheap", Some(0.5)),
             costing("pricey", Some(8.0)),
         ]);
-        press_times(&mut app, 's', 5);
+        press_times(&mut app, 's', 6);
         let descending = visible_session_ids(&app)
             .into_iter()
             .map(str::to_owned)
@@ -1240,7 +1241,7 @@ mod tests {
         ]);
         app.handle_key(press(KeyCode::Char('j')));
 
-        press_times(&mut app, 's', 5);
+        press_times(&mut app, 's', 6);
         let selected_after_sort = selected_session_id(&app).map(str::to_owned);
         app.handle_key(press(KeyCode::Char('S')));
 
@@ -1259,7 +1260,7 @@ mod tests {
                 costing("c", Some(3.0)),
             ],
         ]);
-        press_times(&mut app, 's', 5);
+        press_times(&mut app, 's', 6);
         app.handle_key(press(KeyCode::Char('j')));
 
         app.refresh();
@@ -1277,7 +1278,7 @@ mod tests {
             },
             costing("flock", Some(1.0)),
         ]);
-        press_times(&mut app, 's', 5);
+        press_times(&mut app, 's', 6);
         app.handle_key(press(KeyCode::Char('/')));
         type_text(&mut app, "flock");
         let while_searching = visible_session_ids(&app)
@@ -1866,7 +1867,7 @@ mod tests {
             ],
         );
 
-        press_times(&mut app, 's', 5);
+        press_times(&mut app, 's', 6);
 
         assert_eq!(
             row_labels(&app),

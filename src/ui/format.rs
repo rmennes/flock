@@ -14,6 +14,8 @@ const TAB_AS_SPACES: &str = "    ";
 pub const MISSING: &str = "-";
 /// Costs are estimates at API list prices, never a bill.
 pub const COST_PREFIX: &str = "≈$";
+/// Marks a value flock assumed because it cannot see the real one.
+pub const ESTIMATE_MARKER: &str = "~";
 
 /// Token counts the way abtop prints them: `950`, `4.2k`, `340k`, `1.2M`.
 pub fn compact_count(count: u64) -> String {

@@ -38,6 +38,7 @@ enum Column {
     Directory,
     Branch,
     Host,
+    Compaction,
     Context,
     Tokens,
     Cost,
@@ -46,15 +47,16 @@ enum Column {
 }
 
 /// As the table narrows, columns drop from the end of this list first.
-const COLUMNS_BY_PRIORITY: [Column; 10] = [
+const COLUMNS_BY_PRIORITY: [Column; 11] = [
     Column::State,
     Column::Name,
     Column::Task,
-    Column::Context,
+    Column::Compaction,
     Column::Cost,
     Column::Directory,
     Column::Age,
     Column::Tokens,
+    Column::Context,
     Column::Branch,
     Column::Host,
 ];
@@ -67,6 +69,7 @@ impl Column {
             Column::Directory => "DIR",
             Column::Branch => "BRANCH",
             Column::Host => "HOST",
+            Column::Compaction => "CMP%",
             Column::Context => "CTX%",
             Column::Tokens => "TOKENS",
             Column::Cost => format::COST_PREFIX,
@@ -83,6 +86,7 @@ impl Column {
             Column::Directory => 10,
             Column::Branch => 10,
             Column::Host => 4,
+            Column::Compaction => 5,
             Column::Context => 5,
             Column::Tokens => 7,
             Column::Cost => 5,
@@ -105,6 +109,7 @@ impl Column {
         match self {
             Column::State => Some(SortColumn::Attention),
             Column::Name => Some(SortColumn::Name),
+            Column::Compaction => Some(SortColumn::Compaction),
             Column::Context => Some(SortColumn::Context),
             Column::Tokens => Some(SortColumn::Tokens),
             Column::Cost => Some(SortColumn::Cost),
@@ -116,7 +121,7 @@ impl Column {
     fn is_numeric(self) -> bool {
         matches!(
             self,
-            Column::Context | Column::Tokens | Column::Cost | Column::Age
+            Column::Compaction | Column::Context | Column::Tokens | Column::Cost | Column::Age
         )
     }
 
@@ -530,6 +535,7 @@ impl CellContext<'_> {
                 self.session_match.highlights(Field::GitBranch),
             ))),
             Column::Host => Cell::from(format::location_tag(&session.location)),
+            Column::Compaction => aligned_cell(column, compaction_line(session)),
             Column::Context => aligned_cell(column, context_line(session)),
             Column::Tokens => aligned_cell(
                 column,
@@ -642,6 +648,19 @@ fn context_line(session: &Session) -> Line<'static> {
     };
     let percent = context.percent();
     Line::from(format::percent(percent).fg(charts::context_colour(percent)))
+}
+
+fn compaction_line(session: &Session) -> Line<'static> {
+    let Some(context) = session.context else {
+        return Line::from(MISSING);
+    };
+    let percent = context.auto_compact_percent();
+    let mut spans = Vec::new();
+    if context.auto_compact_window.source.is_estimate() {
+        spans.push(format::ESTIMATE_MARKER.dim());
+    }
+    spans.push(format::percent(percent).fg(charts::context_colour(percent)));
+    Line::from(spans)
 }
 
 fn owned_line(line: Line<'_>) -> Line<'static> {
@@ -770,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn an_80_column_terminal_drops_tokens_branch_and_host() {
+    fn an_80_column_terminal_keeps_compaction_but_drops_context_tokens_branch_and_host() {
         let columns = visible_columns(78);
 
         assert_eq!(
@@ -779,7 +798,7 @@ mod tests {
                 Column::State,
                 Column::Name,
                 Column::Directory,
-                Column::Context,
+                Column::Compaction,
                 Column::Cost,
                 Column::Age,
                 Column::Task,

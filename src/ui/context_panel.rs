@@ -14,12 +14,12 @@ const PERCENT_WIDTH: usize = 5;
 const BORDER_COLOUR: Color = Color::Magenta;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let block = panel(" context ", BORDER_COLOUR);
+    let block = panel(" context · cmp% ctx% ", BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let row_count = usize::from(inner.height);
     let sessions: Vec<&Session> = app.visible_sessions().map(|(session, _)| session).collect();
-    let bar_width = usize::from(inner.width).saturating_sub(NAME_WIDTH + PERCENT_WIDTH + 1);
+    let bar_width = usize::from(inner.width).saturating_sub(NAME_WIDTH + 2 * PERCENT_WIDTH + 1);
     let shown_count = if sessions.len() <= row_count {
         sessions.len()
     } else {
@@ -46,9 +46,19 @@ fn context_line(session: &Session, bar_width: usize) -> Line<'static> {
         spans.push(MISSING.dim());
         return Line::from(spans);
     };
-    let percent = context.percent();
-    let colour = charts::context_colour(percent);
-    spans.extend(charts::meter(percent, bar_width, colour));
-    spans.push(Span::raw(format!("{:>PERCENT_WIDTH$}", format::percent(percent))).fg(colour));
+    let compact_percent = context.auto_compact_percent();
+    let compact_colour = charts::context_colour(compact_percent);
+    spans.extend(charts::meter(compact_percent, bar_width, compact_colour));
+    let estimate_marker = if context.auto_compact_window.source.is_estimate() {
+        format::ESTIMATE_MARKER
+    } else {
+        ""
+    };
+    let compact_text = format::percent(compact_percent);
+    let padding = PERCENT_WIDTH.saturating_sub(estimate_marker.len() + compact_text.len());
+    spans.push(Span::raw(" ".repeat(padding)));
+    spans.push(estimate_marker.dim());
+    spans.push(compact_text.fg(compact_colour));
+    spans.push(format!("{:>PERCENT_WIDTH$}", format::percent(context.percent())).dim());
     Line::from(spans)
 }

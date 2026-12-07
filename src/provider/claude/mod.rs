@@ -1,4 +1,5 @@
 mod attention;
+mod auto_compact;
 mod capped_text;
 mod chat;
 mod config_roots;
@@ -30,6 +31,7 @@ use attention::assess_attention;
 use liveness::{ProcessIdentity, ProcessStartTimes};
 use locations::LocationCache;
 use session_file::SessionFile;
+use settings::SessionSettings;
 use subagents::SessionSubagents;
 use transcript::{TranscriptSummary, TranscriptTail};
 
@@ -38,6 +40,9 @@ use transcript::{TranscriptSummary, TranscriptTail};
 pub struct ClaudeProvider {
     home: Option<PathBuf>,
     config_dir_override: Option<PathBuf>,
+    /// Claude Code runs in other processes, so flock can only see this when the user exports
+    /// it to every shell.
+    auto_compact_window_override: Option<u64>,
     transcripts_by_session_id: HashMap<String, TranscriptTail>,
     subagents_by_session_id: HashMap<String, SessionSubagents>,
     locations: LocationCache,
@@ -55,16 +60,23 @@ struct LiveSession {
 
 impl ClaudeProvider {
     pub fn new() -> Self {
-        Self::with_locations(
-            dirs::home_dir(),
-            std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
-        )
+        Self {
+            auto_compact_window_override: std::env::var(auto_compact::WINDOW_ENV_VAR)
+                .ok()
+                .as_deref()
+                .and_then(auto_compact::parse_window_env),
+            ..Self::with_locations(
+                dirs::home_dir(),
+                std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
+            )
+        }
     }
 
     fn with_locations(home: Option<PathBuf>, config_dir_override: Option<PathBuf>) -> Self {
         Self {
             home,
             config_dir_override,
+            auto_compact_window_override: None,
             transcripts_by_session_id: HashMap::new(),
             subagents_by_session_id: HashMap::new(),
             locations: LocationCache::default(),
@@ -165,12 +177,14 @@ impl ClaudeProvider {
                 "no list price known for model {model}, so the cost is not estimated"
             ));
         }
-        let configured_model =
-            settings::configured_model(&live.discovered.config_root, &live.discovered.file.cwd)
-                .unwrap_or_else(|error| {
-                    collect_errors.push(format!("reading the configured model: {error:#}"));
-                    None
-                });
+        let settings = settings::read_session_settings(
+            &live.discovered.config_root,
+            &live.discovered.file.cwd,
+        )
+        .unwrap_or_else(|error| {
+            collect_errors.push(format!("reading Claude Code settings: {error:#}"));
+            SessionSettings::default()
+        });
         let location = self
             .locations
             .locate(&live.process, processes)
@@ -181,7 +195,7 @@ impl ClaudeProvider {
         Session {
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
-            context: context_usage(&transcript, configured_model.as_deref()),
+            context: context_usage(&transcript, &settings, self.auto_compact_window_override),
             subagents,
             location,
             collect_errors,
@@ -366,19 +380,22 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
 /// model name does not say so.
 fn context_usage(
     transcript: &TranscriptSummary,
-    configured_model: Option<&str>,
+    settings: &SessionSettings,
+    auto_compact_window_override: Option<u64>,
 ) -> Option<ContextUsage> {
     let used_tokens = transcript.context_tokens()?;
     let model = transcript.model.as_deref()?;
-    let is_extended_context_selected =
-        configured_model.is_some_and(pricing::is_extended_context_model);
+    let is_extended_context_selected = settings
+        .model()
+        .is_some_and(pricing::is_extended_context_model);
+    let window_tokens =
+        pricing::context_window_tokens(model, is_extended_context_selected, used_tokens);
+    let configured_compact_tokens = auto_compact_window_override
+        .or_else(|| settings.auto_compact_window_tokens(pricing::base_model_id(model)));
     Some(ContextUsage {
         used_tokens,
-        window_tokens: pricing::context_window_tokens(
-            model,
-            is_extended_context_selected,
-            used_tokens,
-        ),
+        window_tokens,
+        auto_compact_window: auto_compact::resolve_window(window_tokens, configured_compact_tokens),
     })
 }
 
@@ -399,7 +416,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::{Attention, AttentionSource};
+    use crate::model::{Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource};
 
     struct ConfigRoot {
         home: tempfile::TempDir,
@@ -598,6 +615,56 @@ mod tests {
             Some(25.0)
         );
         assert_eq!(extended.context.map(|context| context.percent()), Some(5.0));
+    }
+
+    fn auto_compact_window_of(config: &ConfigRoot, model: &str) -> Option<AutoCompactWindow> {
+        config.write_live_session("s-1", &reply_with_usage("msg_1", model, 10, 100_000, 5));
+        let session = config.provider().collect().expect("collect").remove(0);
+        session.context.map(|context| context.auto_compact_window)
+    }
+
+    #[test]
+    fn auto_compact_window_comes_from_the_models_settings() {
+        let config = ConfigRoot::new();
+        config.write_user_settings(json!({
+            "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1_000_000}},
+        }));
+
+        assert_eq!(
+            auto_compact_window_of(&config, "claude-sonnet-5-5-20261001"),
+            Some(AutoCompactWindow {
+                tokens: 1_000_000,
+                source: AutoCompactWindowSource::Configured,
+            })
+        );
+        assert_eq!(
+            auto_compact_window_of(&config, "claude-opus-5-5"),
+            Some(AutoCompactWindow {
+                tokens: 400_000,
+                source: AutoCompactWindowSource::EstimatedDefault,
+            })
+        );
+    }
+
+    #[test]
+    fn auto_compact_window_from_the_environment_wins_over_settings() {
+        let config = ConfigRoot::new();
+        config.write_user_settings(json!({"autoCompactWindow": 600_000}));
+        config.write_live_session(
+            "s-1",
+            &reply_with_usage("msg_1", "claude-opus-5-5", 10, 100_000, 5),
+        );
+        let mut provider = config.provider();
+        provider.auto_compact_window_override = Some(300_000);
+
+        let session = provider.collect().expect("collect").remove(0);
+
+        assert_eq!(
+            session
+                .context
+                .map(|context| context.auto_compact_window.tokens),
+            Some(300_000)
+        );
     }
 
     #[test]

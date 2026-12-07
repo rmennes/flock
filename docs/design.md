@@ -87,6 +87,7 @@ Each session shows how much it has consumed and how close it is to its context l
 - **Tokens** are summed from the usage the transcript records on every reply, including subagent transcripts. Replies split over several transcript lines are counted once.
 - **Cost** is an estimate: tokens at API list prices per model. On a subscription it reads as "what this would have cost", not as a bill. Claude Code writes its own exact cost total only when a session ends or a turn finishes, so flock can't rely on it for live sessions. It is used as a cross-check where it exists.
 - **Context** is the size of the latest reply's input relative to the model's context window. Compactions are counted, so a session that has compacted several times stands out.
+- **Compaction** is the same input relative to the auto-compact window: the point where Claude Code compacts, which on large-window models sits well below the full window. It matches the percentage in Claude Code's own status line. flock takes the window from the user's settings or environment where it can. Otherwise it assumes Claude Code's client default and marks the figure with `~`, because the server can push a different default that flock cannot see.
 
 ## Session summary
 
@@ -99,9 +100,9 @@ The layout borrows abtop's shape: a dense, btop-style dashboard rather than a pl
 - **Header**: session count, how many need you, and the combined estimated cost of all live sessions.
 - **Overview band**, shown when the terminal is tall enough:
   - A usage panel with total tokens by kind and a token-rate sparkline.
-  - A context panel with a bar per session.
-- **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals.
-- **Detail pane** for the selected session: title, where it runs, model, context gauge, tokens with a per-turn sparkline, cost, compactions, PR link, and a **chat log**.
+  - A context panel with a bar per session showing how close it is to compacting, plus how full its whole window is.
+- **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, compaction, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals; compaction outlasts context.
+- **Detail pane** for the selected session: title, where it runs, model, compaction and context gauges, tokens with a per-turn sparkline, cost, compactions, PR link, and a **chat log**.
 - **Full detail view**, opened from the pane, showing the chat tail in full and scrollable.
 
 ## Views

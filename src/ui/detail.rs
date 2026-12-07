@@ -163,6 +163,7 @@ pub fn stat_lines(session: &Session, width: u16) -> Vec<Line<'static>> {
         directory_line(session),
         labelled("where", format::location_description(&session.location)),
         process_line(session),
+        compaction_line(session),
         context_line(session),
         tokens_line(session, width),
         cost_line(session),
@@ -206,29 +207,49 @@ fn process_line(session: &Session) -> Line<'static> {
     )
 }
 
+/// `compact  ████░░ 57%  229k/~400k`, with `~` when flock assumed Claude Code's default.
+fn compaction_line(session: &Session) -> Line<'static> {
+    let mut spans = vec![label("compact")];
+    let Some(context) = session.context else {
+        spans.push(MISSING.into());
+        return Line::from(spans);
+    };
+    let window = context.auto_compact_window;
+    let estimate_marker = if window.source.is_estimate() {
+        format::ESTIMATE_MARKER
+    } else {
+        ""
+    };
+    spans.extend(gauge_spans(
+        context.auto_compact_percent(),
+        context.used_tokens,
+        format!("{estimate_marker}{}", format::compact_count(window.tokens)),
+    ));
+    Line::from(spans)
+}
+
 fn context_line(session: &Session) -> Line<'static> {
     let mut spans = vec![label("context")];
     match session.context {
-        Some(context) => {
-            let percent = context.percent();
-            let colour = charts::context_colour(percent);
-            spans.extend(charts::meter(percent, CONTEXT_METER_WIDTH, colour));
-            spans.push(format!(" {}", format::percent(percent)).fg(colour).bold());
-            spans.push(
-                format!(
-                    "  {}/{}",
-                    format::compact_count(context.used_tokens),
-                    format::compact_count(context.window_tokens)
-                )
-                .dim(),
-            );
-        }
+        Some(context) => spans.extend(gauge_spans(
+            context.percent(),
+            context.used_tokens,
+            format::compact_count(context.window_tokens),
+        )),
         None => spans.push(MISSING.into()),
     }
     if session.compactions > 0 {
         spans.push(format!("  compacted {}×", session.compactions).into());
     }
     Line::from(spans)
+}
+
+fn gauge_spans(percent: f64, used_tokens: u64, window: String) -> Vec<Span<'static>> {
+    let colour = charts::context_colour(percent);
+    let mut spans = charts::meter(percent, CONTEXT_METER_WIDTH, colour);
+    spans.push(format!(" {}", format::percent(percent)).fg(colour).bold());
+    spans.push(format!("  {}/{window}", format::compact_count(used_tokens)).dim());
+    spans
 }
 
 fn tokens_line(session: &Session, width: u16) -> Line<'static> {

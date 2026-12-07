@@ -6,7 +6,7 @@ use super::usage::ReplyTokens;
 
 const TOKENS_PER_MILLION: f64 = 1_000_000.0;
 const STANDARD_CONTEXT_WINDOW: u64 = 200_000;
-const EXTENDED_CONTEXT_WINDOW: u64 = 1_000_000;
+pub const EXTENDED_CONTEXT_WINDOW: u64 = 1_000_000;
 const WINDOW_SIZES_ASCENDING: [u64; 2] = [STANDARD_CONTEXT_WINDOW, EXTENDED_CONTEXT_WINDOW];
 const EXTENDED_CONTEXT_MARKER: &str = "[1m]";
 const SNAPSHOT_DATE_DIGITS: usize = 8;
@@ -194,7 +194,7 @@ fn find_known_model(model: &str) -> Option<&'static KnownModel> {
 
 /// `claude-haiku-4-5-20251001` and `claude-sonnet-5[1m]` price as `claude-haiku-4-5` and
 /// `claude-sonnet-5`.
-fn base_model_id(model: &str) -> &str {
+pub fn base_model_id(model: &str) -> &str {
     let without_marker = model.strip_suffix(EXTENDED_CONTEXT_MARKER).unwrap_or(model);
     match without_marker.rsplit_once('-') {
         Some((base, date))

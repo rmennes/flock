@@ -1,12 +1,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::model::{
-    Attention, AttentionSource, ChatEntry, ChatRole, ContextUsage, EpochMillis, Location, Session,
-    Subagent, TokenUsage,
+    Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
+    ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
 };
 
 const MINUTE_MILLIS: u64 = 60_000;
 const CONTEXT_WINDOW: u64 = 200_000;
+const EXTENDED_CONTEXT_WINDOW: u64 = 1_000_000;
+const DEFAULT_AUTO_COMPACT_WINDOW: u64 = 400_000;
 
 /// Six live sessions covering every attention state, with usage, cost, context, chat and
 /// subagents filled in the way the Claude provider reports them. The webapp session has 27
@@ -127,7 +129,7 @@ pub fn realistic_sessions() -> Vec<Session> {
             session_id: "a91b-flock".into(),
             name: "flock-ui".into(),
             title: Some("Dashboard layout".into()),
-            model: Some("claude-opus-4-5".into()),
+            model: Some("claude-opus-5-5".into()),
             tokens: TokenUsage {
                 input: 21_000,
                 output: 8_400,
@@ -135,7 +137,7 @@ pub fn realistic_sessions() -> Vec<Session> {
                 cache_write: 900,
             },
             estimated_cost_usd: None,
-            context: Some(context_of(80_000)),
+            context: Some(extended_context_of(160_000)),
             recent_turn_tokens: vec![2_000, 5_000],
             cwd: "/work/rmennes/flock".into(),
             git_branch: Some("flock-v1".into()),
@@ -363,6 +365,21 @@ fn context_of(used_tokens: u64) -> ContextUsage {
     ContextUsage {
         used_tokens,
         window_tokens: CONTEXT_WINDOW,
+        auto_compact_window: AutoCompactWindow {
+            tokens: CONTEXT_WINDOW,
+            source: AutoCompactWindowSource::FullWindow,
+        },
+    }
+}
+
+fn extended_context_of(used_tokens: u64) -> ContextUsage {
+    ContextUsage {
+        used_tokens,
+        window_tokens: EXTENDED_CONTEXT_WINDOW,
+        auto_compact_window: AutoCompactWindow {
+            tokens: DEFAULT_AUTO_COMPACT_WINDOW,
+            source: AutoCompactWindowSource::EstimatedDefault,
+        },
     }
 }
 

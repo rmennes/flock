@@ -8,16 +8,18 @@ pub enum SortColumn {
     Attention,
     Name,
     Age,
+    Compaction,
     Context,
     Tokens,
     Cost,
 }
 
 impl SortColumn {
-    pub const ALL: [SortColumn; 6] = [
+    pub const ALL: [SortColumn; 7] = [
         SortColumn::Attention,
         SortColumn::Name,
         SortColumn::Age,
+        SortColumn::Compaction,
         SortColumn::Context,
         SortColumn::Tokens,
         SortColumn::Cost,
@@ -29,6 +31,7 @@ impl SortColumn {
             SortColumn::Attention => "attention",
             SortColumn::Name => "name",
             SortColumn::Age => "age",
+            SortColumn::Compaction => "compaction",
             SortColumn::Context => "context",
             SortColumn::Tokens => "tokens",
             SortColumn::Cost => "cost",
@@ -43,7 +46,8 @@ impl SortColumn {
         match self {
             SortColumn::Attention => SortColumn::Name,
             SortColumn::Name => SortColumn::Age,
-            SortColumn::Age => SortColumn::Context,
+            SortColumn::Age => SortColumn::Compaction,
+            SortColumn::Compaction => SortColumn::Context,
             SortColumn::Context => SortColumn::Tokens,
             SortColumn::Tokens => SortColumn::Cost,
             SortColumn::Cost => SortColumn::Attention,
@@ -53,9 +57,11 @@ impl SortColumn {
     fn default_direction(self) -> SortDirection {
         match self {
             SortColumn::Attention | SortColumn::Name => SortDirection::Ascending,
-            SortColumn::Age | SortColumn::Context | SortColumn::Tokens | SortColumn::Cost => {
-                SortDirection::Descending
-            }
+            SortColumn::Age
+            | SortColumn::Compaction
+            | SortColumn::Context
+            | SortColumn::Tokens
+            | SortColumn::Cost => SortDirection::Descending,
         }
     }
 }
@@ -109,6 +115,11 @@ impl SortOrder {
             SortColumn::Age => {
                 self.compare_known(right.status_updated_at, left.status_updated_at, Ord::cmp)
             }
+            SortColumn::Compaction => self.compare_known(
+                auto_compact_percent(left),
+                auto_compact_percent(right),
+                f64::total_cmp,
+            ),
             SortColumn::Context => self.compare_known(
                 context_percent(left),
                 context_percent(right),
@@ -162,6 +173,12 @@ fn context_percent(session: &Session) -> Option<f64> {
     session.context.map(|context| context.percent())
 }
 
+fn auto_compact_percent(session: &Session) -> Option<f64> {
+    session
+        .context
+        .map(|context| context.auto_compact_percent())
+}
+
 fn name_key(session: &Session) -> String {
     display_name(session).to_lowercase()
 }
@@ -169,7 +186,9 @@ fn name_key(session: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ContextUsage, EpochMillis, TokenUsage};
+    use crate::model::{
+        AutoCompactWindow, AutoCompactWindowSource, ContextUsage, EpochMillis, TokenUsage,
+    };
 
     fn costing(cost: Option<f64>) -> Session {
         Session {
@@ -225,24 +244,36 @@ mod tests {
         assert_eq!(ordering, Ordering::Greater);
     }
 
+    fn using_context(used_tokens: u64, window_tokens: u64, compact_tokens: u64) -> Session {
+        Session {
+            context: Some(ContextUsage {
+                used_tokens,
+                window_tokens,
+                auto_compact_window: AutoCompactWindow {
+                    tokens: compact_tokens,
+                    source: AutoCompactWindowSource::Configured,
+                },
+            }),
+            ..Session::default()
+        }
+    }
+
     #[test]
     fn context_sorts_fullest_first() {
-        let fuller = Session {
-            context: Some(ContextUsage {
-                used_tokens: 180,
-                window_tokens: 200,
-            }),
-            ..Session::default()
-        };
-        let emptier = Session {
-            context: Some(ContextUsage {
-                used_tokens: 20,
-                window_tokens: 200,
-            }),
-            ..Session::default()
-        };
+        let fuller = using_context(180, 200, 200);
+        let emptier = using_context(20, 200, 200);
 
         let ordering = order_by(SortColumn::Context).compare(&fuller, &emptier);
+
+        assert_eq!(ordering, Ordering::Less);
+    }
+
+    #[test]
+    fn compaction_sorts_closest_to_compacting_first() {
+        let near_compaction = using_context(300, 1_000, 400);
+        let fuller_window = using_context(500, 1_000, 1_000);
+
+        let ordering = order_by(SortColumn::Compaction).compare(&near_compaction, &fuller_window);
 
         assert_eq!(ordering, Ordering::Less);
     }
@@ -285,7 +316,7 @@ mod tests {
         let mut order = SortOrder::default().reversed();
         let mut visited = Vec::new();
 
-        for _ in 0..6 {
+        for _ in 0..7 {
             order = order.with_next_column();
             visited.push((order.column, order.direction));
         }
@@ -295,6 +326,7 @@ mod tests {
             [
                 (SortColumn::Name, SortDirection::Ascending),
                 (SortColumn::Age, SortDirection::Descending),
+                (SortColumn::Compaction, SortDirection::Descending),
                 (SortColumn::Context, SortDirection::Descending),
                 (SortColumn::Tokens, SortDirection::Descending),
                 (SortColumn::Cost, SortDirection::Descending),
