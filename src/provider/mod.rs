@@ -1,3 +1,7 @@
+pub mod claude;
+
+use std::path::PathBuf;
+
 use anyhow::Context;
 
 use crate::model::{self, Session};
@@ -9,10 +13,16 @@ pub trait Provider {
     /// Returns every session this provider currently sees. Called once per tick, so
     /// implementations may keep state between calls (file offsets, caches).
     fn collect(&mut self) -> anyhow::Result<Vec<Session>>;
+
+    /// Directories whose changes should trigger an immediate refresh instead of waiting for
+    /// the next tick.
+    fn watch_paths(&self) -> anyhow::Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
 }
 
 pub fn default_providers() -> Vec<Box<dyn Provider>> {
-    Vec::new()
+    vec![Box::new(claude::ClaudeProvider::new())]
 }
 
 /// Collects from every provider, sorted with the sessions that need the user first.
