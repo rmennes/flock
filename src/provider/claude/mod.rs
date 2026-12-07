@@ -1,9 +1,15 @@
 mod attention;
 mod config_roots;
+mod jsonl_follower;
 mod liveness;
 mod locations;
+mod pricing;
 mod session_file;
+mod settings;
+mod subagents;
 mod transcript;
+mod transcript_line;
+mod usage;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -13,14 +19,16 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::jump::{LiveProcessTable, ProcessTable};
-use crate::model::{EpochMillis, Location, Session};
+use crate::model::{ContextUsage, EpochMillis, Location, Session};
 use crate::provider::Provider;
 
 use attention::assess_attention;
 use liveness::{ProcessIdentity, ProcessStartTimes};
 use locations::LocationCache;
 use session_file::SessionFile;
+use subagents::SubagentUsage;
 use transcript::{TranscriptSummary, TranscriptTail};
+use usage::UsageTotals;
 
 /// Sessions of Claude Code, read from the session files and transcripts it keeps in its
 /// config directories.
@@ -28,6 +36,7 @@ pub struct ClaudeProvider {
     home: Option<PathBuf>,
     config_dir_override: Option<PathBuf>,
     transcripts_by_session_id: HashMap<String, TranscriptTail>,
+    subagents_by_session_id: HashMap<String, SubagentUsage>,
     locations: LocationCache,
 }
 
@@ -54,6 +63,7 @@ impl ClaudeProvider {
             home,
             config_dir_override,
             transcripts_by_session_id: HashMap::new(),
+            subagents_by_session_id: HashMap::new(),
             locations: LocationCache::default(),
         }
     }
@@ -92,6 +102,26 @@ impl ClaudeProvider {
         }
     }
 
+    /// Reads the subagent transcripts of a session whose own transcript was located.
+    fn read_subagent_usage(&mut self, session_id: &str) -> anyhow::Result<UsageTotals> {
+        let Some(tail) = self.transcripts_by_session_id.get(session_id) else {
+            return Ok(UsageTotals::default());
+        };
+        let subagents = self
+            .subagents_by_session_id
+            .entry(session_id.to_owned())
+            .or_insert_with(|| SubagentUsage::of_session_transcript(tail.path()));
+        subagents.read_appended()?;
+        Ok(subagents.totals())
+    }
+
+    fn last_known_subagent_usage(&self, session_id: &str) -> UsageTotals {
+        self.subagents_by_session_id
+            .get(session_id)
+            .map(SubagentUsage::totals)
+            .unwrap_or_default()
+    }
+
     fn discover_live_sessions(&self) -> anyhow::Result<Vec<LiveSession>> {
         let mut discovered = Vec::new();
         for config_root in self.config_roots()? {
@@ -116,13 +146,33 @@ impl ClaudeProvider {
 
     /// Failures are recorded on the session, so one unreadable session never hides the others.
     fn read_session(&mut self, live: &LiveSession, processes: &mut impl ProcessTable) -> Session {
+        let session_id = &live.discovered.file.session_id;
         let mut collect_errors = Vec::new();
         let transcript = self
             .summarize_transcript(&live.discovered)
             .unwrap_or_else(|error| {
                 collect_errors.push(format!("{error:#}"));
-                self.last_known_summary(&live.discovered.file.session_id)
+                self.last_known_summary(session_id)
             });
+        let subagent_usage = self
+            .read_subagent_usage(session_id)
+            .unwrap_or_else(|error| {
+                collect_errors.push(format!("{error:#}"));
+                self.last_known_subagent_usage(session_id)
+            });
+        let mut usage = transcript.usage().clone();
+        usage.add(&subagent_usage);
+        for model in usage.unpriced_models() {
+            collect_errors.push(format!(
+                "no list price known for model {model}, so the cost is not estimated"
+            ));
+        }
+        let configured_model =
+            settings::configured_model(&live.discovered.config_root, &live.discovered.file.cwd)
+                .unwrap_or_else(|error| {
+                    collect_errors.push(format!("reading the configured model: {error:#}"));
+                    None
+                });
         let location = self
             .locations
             .locate(&live.process, processes)
@@ -131,6 +181,9 @@ impl ClaudeProvider {
                 Location::Unknown
             });
         Session {
+            tokens: usage.tokens(),
+            estimated_cost_usd: usage.estimated_cost_usd(),
+            context: context_usage(&transcript, configured_model.as_deref()),
             location,
             collect_errors,
             ..build_session(&live.discovered.file, &transcript)
@@ -138,11 +191,15 @@ impl ClaudeProvider {
     }
 
     fn forget_ended_sessions(&mut self, live_sessions: &[LiveSession]) {
-        self.transcripts_by_session_id.retain(|session_id, _| {
+        let is_live = |session_id: &String| {
             live_sessions
                 .iter()
                 .any(|session| &session.discovered.file.session_id == session_id)
-        });
+        };
+        self.transcripts_by_session_id
+            .retain(|session_id, _| is_live(session_id));
+        self.subagents_by_session_id
+            .retain(|session_id, _| is_live(session_id));
         let live_processes: Vec<&ProcessIdentity> = live_sessions
             .iter()
             .map(|session| &session.process)
@@ -291,12 +348,38 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         attention_source: assessment.source,
         waiting_reason: assessment.waiting_reason,
         current_task: transcript.current_task().map(str::to_owned),
+        title: transcript.title().map(str::to_owned),
+        model: transcript.model.clone(),
+        compactions: transcript.compactions,
+        pr_url: transcript.pr_url.clone(),
+        recent_turn_tokens: transcript.recent_turn_tokens(),
         first_prompt: transcript.first_prompt.clone(),
         last_prompt: transcript.last_prompt.clone(),
+        last_answer: transcript.last_answer().map(str::to_owned),
         location: Location::Unknown,
         collect_errors: Vec::new(),
         ..Session::default()
     }
+}
+
+/// A `[1m]` model in the user's settings selects the 1M window even when the transcript's
+/// model name does not say so.
+fn context_usage(
+    transcript: &TranscriptSummary,
+    configured_model: Option<&str>,
+) -> Option<ContextUsage> {
+    let used_tokens = transcript.context_tokens()?;
+    let model = transcript.model.as_deref()?;
+    let is_extended_context_selected =
+        configured_model.is_some_and(pricing::is_extended_context_model);
+    Some(ContextUsage {
+        used_tokens,
+        window_tokens: pricing::context_window_tokens(
+            model,
+            is_extended_context_selected,
+            used_tokens,
+        ),
+    })
 }
 
 fn session_name(file: &SessionFile) -> String {
@@ -351,9 +434,56 @@ mod tests {
                 .expect("write transcript");
         }
 
+        fn write_subagent_transcript(&self, cwd: &str, session_id: &str, jsonl: &str) {
+            let subagents_dir = self
+                .root()
+                .join("projects")
+                .join(encode_project_dir_name(Path::new(cwd)))
+                .join(session_id)
+                .join("subagents");
+            std::fs::create_dir_all(&subagents_dir).expect("subagents dir");
+            std::fs::write(subagents_dir.join("agent-a1.jsonl"), jsonl)
+                .expect("write subagent transcript");
+        }
+
+        fn write_user_settings(&self, settings: serde_json::Value) {
+            std::fs::write(self.root().join("settings.json"), settings.to_string())
+                .expect("write settings");
+        }
+
+        /// A working directory inside the temporary home, so no real project settings apply.
+        fn cwd(&self) -> String {
+            self.home.path().join("work/repo").display().to_string()
+        }
+
+        fn write_live_session(&self, session_id: &str, transcript: &str) {
+            self.write_session(
+                &format!("{session_id}.json"),
+                json!({"pid": own_pid(), "sessionId": session_id, "cwd": self.cwd()}),
+            );
+            self.write_transcript(&self.cwd(), session_id, transcript);
+        }
+
         fn provider(&self) -> ClaudeProvider {
             ClaudeProvider::with_locations(Some(self.home.path().to_path_buf()), None)
         }
+    }
+
+    fn reply_with_usage(id: &str, model: &str, input: u64, cache_read: u64, output: u64) -> String {
+        json!({
+            "type": "assistant",
+            "message": {
+                "id": id, "model": model,
+                "content": [{"type": "text", "text": "done"}],
+                "usage": {
+                    "input_tokens": input,
+                    "cache_read_input_tokens": cache_read,
+                    "output_tokens": output,
+                },
+            },
+        })
+        .to_string()
+            + "\n"
     }
 
     fn own_pid() -> u32 {
@@ -389,6 +519,74 @@ mod tests {
         assert_eq!(session.current_task.as_deref(), Some("Edit src/login.rs"));
         assert_eq!(session.version.as_deref(), Some("2.1.337"));
         assert_eq!(session.status_updated_at, Some(EpochMillis(1_000)));
+    }
+
+    #[test]
+    fn session_totals_include_subagent_tokens_and_cost() {
+        let config = ConfigRoot::new();
+        let main_reply = reply_with_usage("msg_1", "claude-opus-5-5", 1_000, 0, 100);
+        let subagent_reply = reply_with_usage("msg_9", "claude-haiku-5-5", 10_000, 0, 1_000);
+        config.write_live_session("s-1", &main_reply);
+        config.write_subagent_transcript(&config.cwd(), "s-1", &subagent_reply);
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(session.tokens.input, 11_000);
+        assert_eq!(session.tokens.output, 1_100);
+        let expected_cost = (1_000.0 * 4.0 + 100.0 * 20.0 + 10_000.0 * 0.10 + 1_000.0 * 0.50) / 1e6;
+        let cost = session.estimated_cost_usd.expect("all models priced");
+        assert!(
+            (cost - expected_cost).abs() < 1e-12,
+            "{cost} != {expected_cost}"
+        );
+        assert_eq!(
+            session.context.map(|context| context.used_tokens),
+            Some(1_000),
+            "context counts the main thread only"
+        );
+    }
+
+    #[test]
+    fn configured_1m_model_widens_the_context_window() {
+        let config = ConfigRoot::new();
+        config.write_live_session(
+            "s-1",
+            &reply_with_usage("msg_1", "claude-haiku-4-5-20251001", 10, 49_990, 5),
+        );
+        let standard = config.provider().collect().expect("collect").remove(0);
+        config.write_user_settings(json!({"model": "haiku[1m]"}));
+
+        let extended = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(
+            standard.context.map(|context| context.percent()),
+            Some(25.0)
+        );
+        assert_eq!(extended.context.map(|context| context.percent()), Some(5.0));
+    }
+
+    #[test]
+    fn unknown_model_leaves_the_cost_unknown_and_is_reported_once() {
+        let config = ConfigRoot::new();
+        let transcript = [
+            reply_with_usage("msg_1", "claude-opus-5-5", 10, 0, 1),
+            reply_with_usage("msg_2", "claude-unreleased", 10, 0, 1),
+            reply_with_usage("msg_3", "claude-unreleased", 10, 0, 1),
+        ]
+        .concat();
+        config.write_live_session("s-1", &transcript);
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(session.estimated_cost_usd, None);
+        assert_eq!(session.tokens.total(), 33);
+        assert_eq!(
+            session.collect_errors.len(),
+            1,
+            "{:?}",
+            session.collect_errors
+        );
+        assert!(session.collect_errors[0].contains("claude-unreleased"));
     }
 
     #[test]

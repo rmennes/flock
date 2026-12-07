@@ -1,0 +1,187 @@
+//! The parts of a transcript line flock reads. Strings borrow from the line where they can,
+//! and message bodies stay raw until a line's type shows they matter, so a pass over a large
+//! transcript allocates little.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use serde::Deserialize;
+use serde_json::value::RawValue;
+
+use super::usage::ReplyTokens;
+
+pub const SYNTHETIC_MODEL: &str = "<synthetic>";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptLine<'a> {
+    #[serde(rename = "type", borrow)]
+    pub kind: Cow<'a, str>,
+    #[serde(borrow)]
+    pub subtype: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub is_sidechain: bool,
+    #[serde(default)]
+    pub is_meta: bool,
+    #[serde(borrow)]
+    pub version: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub git_branch: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub message: Option<&'a RawValue>,
+    pub custom_title: Option<String>,
+    pub ai_title: Option<String>,
+    pub agent_name: Option<String>,
+    pub pr_url: Option<String>,
+    pub compact_metadata: Option<CompactMetadata>,
+}
+
+impl<'a> TranscriptLine<'a> {
+    pub fn parse(line: &'a [u8]) -> Option<Self> {
+        serde_json::from_slice(line).ok()
+    }
+
+    pub fn assistant_message(&self) -> Option<AssistantMessage<'a>> {
+        serde_json::from_str(self.message?.get()).ok()
+    }
+
+    pub fn user_message(&self) -> Option<UserMessage<'a>> {
+        serde_json::from_str(self.message?.get()).ok()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactMetadata {
+    pub post_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct AssistantMessage<'a> {
+    #[serde(borrow)]
+    pub id: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub model: Option<Cow<'a, str>>,
+    usage: Option<RecordedUsage>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+impl<'a> AssistantMessage<'a> {
+    pub fn is_synthetic(&self) -> bool {
+        self.model.as_deref() == Some(SYNTHETIC_MODEL)
+    }
+
+    pub fn tokens(&self) -> Option<ReplyTokens> {
+        self.usage.as_ref().map(RecordedUsage::reply_tokens)
+    }
+
+    pub fn blocks(&self) -> Vec<AssistantBlock<'a>> {
+        self.content.and_then(parse_block_list).unwrap_or_default()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AssistantBlock<'a> {
+    #[serde(rename = "type", borrow)]
+    pub kind: Cow<'a, str>,
+    #[serde(borrow)]
+    pub text: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub id: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub name: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    input: Option<&'a RawValue>,
+}
+
+impl AssistantBlock<'_> {
+    /// The first of `keys` that has a string value in the tool call's input, with that value.
+    pub fn first_string_input(&self, keys: &[&'static str]) -> Option<(&'static str, String)> {
+        let fields: HashMap<Cow<'_, str>, &RawValue> =
+            serde_json::from_str(self.input?.get()).ok()?;
+        keys.iter().find_map(|key| {
+            let value = serde_json::from_str(fields.get(*key)?.get()).ok()?;
+            Some((*key, value))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UserMessage<'a> {
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+pub enum UserContent<'a> {
+    Text(String),
+    Blocks(Vec<UserBlock<'a>>),
+}
+
+#[derive(Deserialize)]
+pub struct UserBlock<'a> {
+    #[serde(rename = "type", borrow)]
+    pub kind: Cow<'a, str>,
+    #[serde(borrow)]
+    pub text: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub tool_use_id: Option<Cow<'a, str>>,
+}
+
+impl<'a> UserMessage<'a> {
+    pub fn content(&self) -> Option<UserContent<'a>> {
+        let raw = self.content?;
+        if raw.get().starts_with('"') {
+            return serde_json::from_str(raw.get()).ok().map(UserContent::Text);
+        }
+        parse_block_list(raw).map(UserContent::Blocks)
+    }
+}
+
+fn parse_block_list<'a, Block: Deserialize<'a>>(raw: &'a RawValue) -> Option<Vec<Block>> {
+    if !raw.get().starts_with('[') {
+        return None;
+    }
+    serde_json::from_str(raw.get()).ok()
+}
+
+#[derive(Deserialize, Clone)]
+struct RecordedUsage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_input_tokens: Option<u64>,
+    cache_creation_input_tokens: Option<u64>,
+    cache_creation: Option<CacheCreation>,
+}
+
+#[derive(Deserialize, Clone)]
+struct CacheCreation {
+    ephemeral_5m_input_tokens: Option<u64>,
+    ephemeral_1h_input_tokens: Option<u64>,
+}
+
+impl RecordedUsage {
+    /// Cache writes without a TTL breakdown, and any part the breakdown leaves out, are
+    /// counted as 5-minute writes, the API default.
+    fn reply_tokens(&self) -> ReplyTokens {
+        let cache_write_total = self.cache_creation_input_tokens.unwrap_or_default();
+        let cache_write_1h = self
+            .cache_creation
+            .as_ref()
+            .and_then(|breakdown| breakdown.ephemeral_1h_input_tokens)
+            .unwrap_or_default();
+        let cache_write_5m = self
+            .cache_creation
+            .as_ref()
+            .and_then(|breakdown| breakdown.ephemeral_5m_input_tokens)
+            .unwrap_or_default()
+            .max(cache_write_total.saturating_sub(cache_write_1h));
+        ReplyTokens {
+            input: self.input_tokens.unwrap_or_default(),
+            output: self.output_tokens.unwrap_or_default(),
+            cache_read: self.cache_read_input_tokens.unwrap_or_default(),
+            cache_write_5m,
+            cache_write_1h,
+        }
+    }
+}
