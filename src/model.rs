@@ -1,6 +1,9 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
+
+const SHELL_TOOL_PREFIX: &str = "Bash ";
 
 /// One live agent session, merged from every signal a provider has about it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -19,6 +22,9 @@ pub struct Session {
     pub attention_source: AttentionSource,
     /// The agent's own explanation of why it is waiting, verbatim.
     pub waiting_reason: Option<String>,
+    /// The pending tool call, such as `Edit src/main.rs`. Serialized without the arguments of
+    /// a shell command, which may hold secrets.
+    #[serde(serialize_with = "serialize_redacted_task")]
     pub current_task: Option<String>,
     #[serde(skip_serializing)]
     pub first_prompt: Option<String>,
@@ -105,6 +111,36 @@ pub enum Location {
 
 pub fn sort_by_attention(sessions: &mut [Session]) {
     sessions.sort_by_key(|session| session.attention.sort_rank());
+}
+
+fn serialize_redacted_task<S: Serializer>(
+    task: &Option<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    task.as_deref()
+        .map(redact_shell_command)
+        .serialize(serializer)
+}
+
+/// `Bash cargo test` becomes `Bash cargo`. A command that does not start with a plain
+/// program, such as `TOKEN=x cargo test`, keeps only the tool name.
+fn redact_shell_command(task: &str) -> Cow<'_, str> {
+    let Some(command) = task.strip_prefix(SHELL_TOOL_PREFIX) else {
+        return Cow::Borrowed(task);
+    };
+    let program_path = command.split_whitespace().next().unwrap_or_default();
+    let program = program_path.rsplit('/').next().unwrap_or_default();
+    if !is_plain_program_name(program) {
+        return Cow::Borrowed(SHELL_TOOL_PREFIX.trim_end());
+    }
+    Cow::Owned(format!("{SHELL_TOOL_PREFIX}{program}"))
+}
+
+fn is_plain_program_name(program: &str) -> bool {
+    !program.is_empty()
+        && program
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._+-".contains(character))
 }
 
 #[cfg(test)]
@@ -195,6 +231,33 @@ mod tests {
         let json = serde_json::to_string(&session).expect("session serializes");
 
         assert!(!json.contains("prompt"), "prompt leaked into {json}");
+    }
+
+    fn serialized_task(current_task: &str) -> serde_json::Value {
+        let session = Session {
+            current_task: Some(current_task.into()),
+            ..Session::default()
+        };
+        serde_json::to_value(&session).expect("session serializes")["current_task"].clone()
+    }
+
+    #[test]
+    fn json_keeps_only_the_program_of_a_shell_command() {
+        assert_eq!(
+            serialized_task("Bash curl -H 'Authorization: Bearer s3cret' x"),
+            "Bash curl"
+        );
+        assert_eq!(serialized_task("Bash /usr/local/bin/gh pr list"), "Bash gh");
+    }
+
+    #[test]
+    fn json_drops_a_shell_command_that_starts_with_an_assignment() {
+        assert_eq!(serialized_task("Bash TOKEN=s3cret cargo test"), "Bash");
+    }
+
+    #[test]
+    fn json_keeps_other_tool_calls() {
+        assert_eq!(serialized_task("Edit src/main.rs"), "Edit src/main.rs");
     }
 
     #[test]
