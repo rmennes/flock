@@ -286,6 +286,33 @@ fn jump_outcome_replaces_the_key_hints() {
 }
 
 #[test]
+fn kill_confirmation_replaces_the_key_hints() {
+    let mut app = app_with(vec![Session {
+        pid: 4242,
+        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+        ..named("one")
+    }]);
+    press(&mut app, KeyCode::Char('x'));
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["kill one (pid 4242)? y/n"]);
+    assert!(!screen.contains("j/k move"), "{screen}");
+}
+
+#[test]
+fn footer_mentions_kill() {
+    let mut app = app_with(vec![named("one")]);
+    let browsing = render_to_text(&mut app, MEDIUM);
+    press(&mut app, KeyCode::Tab);
+
+    let detail = render_to_text(&mut app, SMALL);
+
+    assert_shows(&browsing, &["x kill"]);
+    assert_shows(&detail, &["x kill"]);
+}
+
+#[test]
 fn session_with_collect_errors_is_marked_and_explained() {
     let mut app = app_with(vec![Session {
         collect_errors: vec!["reading transcript: permission denied".into()],

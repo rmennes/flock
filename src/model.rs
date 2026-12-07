@@ -9,6 +9,10 @@ const SHELL_TOOL_PREFIX: &str = "Bash ";
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Session {
     pub pid: u32,
+    /// When the process `pid` started, as `ps -o lstart=` prints it in UTC; tells it apart
+    /// from a later process that reuses the PID.
+    #[serde(skip_serializing)]
+    pub process_start_time: Option<String>,
     pub session_id: String,
     pub name: String,
     /// The agent's own one-line summary of the session; a title the user set wins over a

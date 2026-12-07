@@ -35,7 +35,7 @@ impl ProcessStartTimes {
         Ok(Self::parse(&stdout))
     }
 
-    fn parse(ps_output: &str) -> Self {
+    pub(crate) fn parse(ps_output: &str) -> Self {
         let start_times = ps_output
             .lines()
             .filter_map(|line| {

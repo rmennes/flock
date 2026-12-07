@@ -9,6 +9,7 @@ use ratatui::DefaultTerminal;
 
 use crate::app::{App, JumpRequest};
 use crate::jump::{self, JumpOutcome};
+use crate::kill;
 use crate::ui;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -62,6 +63,10 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
         next_refresh = handle_next_event(app, &events, next_refresh)?;
         if let Some(request) = app.take_jump_request() {
             run_jump_in_background(request, sender.clone());
+        }
+        if let Some(request) = app.take_kill_request() {
+            let result = kill::terminate(request.pid, &request.process_start_time);
+            app.finish_kill(&request, result);
         }
     }
     Ok(())
