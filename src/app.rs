@@ -26,7 +26,7 @@ use folding::{FoldKey, FoldState};
 use grouping::ProjectResolver;
 use rows::RowSource;
 
-const JUMP_STATUS_LIFETIME: Duration = Duration::from_secs(5);
+const ACTION_STATUS_LIFETIME: Duration = Duration::from_secs(5);
 
 pub struct App {
     providers: Vec<Box<dyn Provider>>,
@@ -53,7 +53,10 @@ pub struct App {
     watch_error: Option<String>,
     requested_jump: Option<JumpRequest>,
     running_jump_target: Option<String>,
-    jump_status: Option<JumpStatus>,
+    /// `Some` while the footer asks the user to confirm killing a session.
+    kill_confirmation: Option<KillRequest>,
+    requested_kill: Option<KillRequest>,
+    action_status: Option<ActionStatus>,
     should_exit_on_jump: bool,
     should_quit: bool,
 }
@@ -64,6 +67,15 @@ pub struct App {
 pub struct JumpRequest {
     pub location: Location,
     pub cwd: PathBuf,
+}
+
+/// A session's process to stop; once confirmed, the event loop signals it and reports with
+/// [`App::finish_kill`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KillRequest {
+    pub session_name: String,
+    pub pid: u32,
+    pub process_start_time: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,14 +99,14 @@ pub struct DetailViewport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JumpStatus {
-    pub kind: JumpStatusKind,
+pub struct ActionStatus {
+    pub kind: ActionStatusKind,
     pub message: String,
     shown_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JumpStatusKind {
+pub enum ActionStatusKind {
     Running,
     Succeeded,
     /// The jump worked, but not completely; the message says what the user can change.
@@ -125,7 +137,9 @@ impl App {
             watch_error: None,
             requested_jump: None,
             running_jump_target: None,
-            jump_status: None,
+            kill_confirmation: None,
+            requested_kill: None,
+            action_status: None,
             should_exit_on_jump: false,
             should_quit: false,
         }
@@ -188,7 +202,9 @@ impl App {
             self.should_quit = true;
             return;
         }
-        if self.detail_view.is_some() {
+        if self.kill_confirmation.is_some() {
+            self.answer_kill_confirmation(key);
+        } else if self.detail_view.is_some() {
             self.handle_detail_view_key(key);
         } else if self.search_query.is_some() {
             self.handle_search_key(key);
@@ -213,32 +229,61 @@ impl App {
     pub fn finish_jump(&mut self, result: anyhow::Result<JumpOutcome>) {
         let target = self.running_jump_target.take().unwrap_or_default();
         let (kind, message) = match result {
-            Ok(JumpOutcome::Focused) => (JumpStatusKind::Succeeded, format!("jumped to {target}")),
+            Ok(JumpOutcome::Focused) => {
+                (ActionStatusKind::Succeeded, format!("jumped to {target}"))
+            }
             Ok(JumpOutcome::AppActivated) => (
-                JumpStatusKind::Succeeded,
+                ActionStatusKind::Succeeded,
                 format!("jumped to {target}'s app; its window was not selected"),
             ),
             Ok(JumpOutcome::FocusedWithHint(hint)) => (
-                JumpStatusKind::SucceededWithHint,
+                ActionStatusKind::SucceededWithHint,
                 format!("jumped to {target}; {hint}"),
             ),
             Err(error) => (
-                JumpStatusKind::Failed,
+                ActionStatusKind::Failed,
                 format!("jump to {target} failed: {error:#}"),
             ),
         };
-        if kind != JumpStatusKind::Failed && self.should_exit_on_jump {
+        if kind != ActionStatusKind::Failed && self.should_exit_on_jump {
             self.should_quit = true;
         }
-        self.show_jump_status(kind, message);
+        self.show_action_status(kind, message);
     }
 
-    /// The outcome of the latest jump, until it is a few seconds old. A running jump
-    /// stays until it finishes.
-    pub fn jump_status(&self, now: Instant) -> Option<&JumpStatus> {
-        self.jump_status.as_ref().filter(|status| {
-            status.kind == JumpStatusKind::Running
-                || now.saturating_duration_since(status.shown_at) < JUMP_STATUS_LIFETIME
+    /// The kill the footer is asking the user to confirm.
+    pub fn kill_confirmation(&self) -> Option<&KillRequest> {
+        self.kill_confirmation.as_ref()
+    }
+
+    /// Hands the event loop the kill the user confirmed, if any.
+    pub fn take_kill_request(&mut self) -> Option<KillRequest> {
+        self.requested_kill.take()
+    }
+
+    pub fn finish_kill(&mut self, request: &KillRequest, result: anyhow::Result<()>) {
+        let (kind, message) = match result {
+            Ok(()) => (
+                ActionStatusKind::Succeeded,
+                format!(
+                    "sent SIGTERM to {} (pid {})",
+                    request.session_name, request.pid
+                ),
+            ),
+            Err(error) => (
+                ActionStatusKind::Failed,
+                format!("kill {} failed: {error:#}", request.session_name),
+            ),
+        };
+        self.show_action_status(kind, message);
+    }
+
+    /// The outcome of the latest jump or kill, until it is a few seconds old. A running
+    /// jump stays until it finishes.
+    pub fn action_status(&self, now: Instant) -> Option<&ActionStatus> {
+        self.action_status.as_ref().filter(|status| {
+            status.kind == ActionStatusKind::Running
+                || now.saturating_duration_since(status.shown_at) < ACTION_STATUS_LIFETIME
         })
     }
 
@@ -359,7 +404,44 @@ impl App {
             KeyCode::Char('-') => self.set_every_fold(false),
             KeyCode::Tab | KeyCode::Char('i') => self.open_detail_view(),
             KeyCode::Enter => self.activate_selected(),
+            KeyCode::Char('x') => self.ask_to_kill_selected(),
             _ => {}
+        }
+    }
+
+    /// A subagent runs inside its session's process, so it cannot be killed on its own.
+    fn ask_to_kill_selected(&mut self) {
+        let Some(session) = self.session_to_kill() else {
+            let message = "select a single session to kill".to_owned();
+            self.show_action_status(ActionStatusKind::Failed, message);
+            return;
+        };
+        let Some(process_start_time) = session.process_start_time.clone() else {
+            let message = format!(
+                "cannot kill {}: its process start time is unknown",
+                session.name
+            );
+            self.show_action_status(ActionStatusKind::Failed, message);
+            return;
+        };
+        self.kill_confirmation = Some(KillRequest {
+            session_name: session.name.clone(),
+            pid: session.pid,
+            process_start_time,
+        });
+    }
+
+    fn session_to_kill(&self) -> Option<&Session> {
+        if let TableRow::EarlierSubagents(_) = self.selected_row()? {
+            return None;
+        }
+        self.selected_session()
+    }
+
+    fn answer_kill_confirmation(&mut self, key: KeyEvent) {
+        let confirmation = self.kill_confirmation.take();
+        if key.code == KeyCode::Char('y') {
+            self.requested_kill = confirmation;
         }
     }
 
@@ -477,6 +559,7 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.detail_view = None,
             KeyCode::Enter => self.request_jump_to_selected(),
+            KeyCode::Char('x') => self.ask_to_kill_selected(),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
             KeyCode::PageDown => self.scroll_detail_view_by(page_height),
@@ -700,12 +783,12 @@ impl App {
             location: session.location.clone(),
             cwd: session.cwd.clone(),
         });
-        self.show_jump_status(JumpStatusKind::Running, format!("jumping to {target}…"));
+        self.show_action_status(ActionStatusKind::Running, format!("jumping to {target}…"));
         self.running_jump_target = Some(target);
     }
 
-    fn show_jump_status(&mut self, kind: JumpStatusKind, message: String) {
-        self.jump_status = Some(JumpStatus {
+    fn show_action_status(&mut self, kind: ActionStatusKind, message: String) {
+        self.action_status = Some(ActionStatus {
             kind,
             message,
             shown_at: Instant::now(),
@@ -1120,8 +1203,8 @@ mod tests {
         app.handle_key(press(KeyCode::Enter));
 
         assert!(app.take_jump_request().is_some());
-        let status = app.jump_status(Instant::now()).expect("running status");
-        assert_eq!(status.kind, JumpStatusKind::Running);
+        let status = app.action_status(Instant::now()).expect("running status");
+        assert_eq!(status.kind, ActionStatusKind::Running);
         assert_eq!(status.message, "jumping to s2…");
     }
 
@@ -1417,11 +1500,11 @@ mod tests {
         assert_eq!(selected_session_id(&app), Some("b"));
     }
 
-    fn finished_jump_status(app: &mut App, result: anyhow::Result<JumpOutcome>) -> JumpStatus {
+    fn finished_jump_status(app: &mut App, result: anyhow::Result<JumpOutcome>) -> ActionStatus {
         app.handle_key(press(KeyCode::Enter));
         app.take_jump_request();
         app.finish_jump(result);
-        app.jump_status(Instant::now())
+        app.action_status(Instant::now())
             .cloned()
             .expect("jump status is shown")
     }
@@ -1432,7 +1515,7 @@ mod tests {
 
         let status = finished_jump_status(&mut app, Ok(JumpOutcome::Focused));
 
-        assert_eq!(status.kind, JumpStatusKind::Succeeded);
+        assert_eq!(status.kind, ActionStatusKind::Succeeded);
         assert_eq!(status.message, "jumped to s1");
     }
 
@@ -1442,7 +1525,7 @@ mod tests {
 
         let status = finished_jump_status(&mut app, Ok(JumpOutcome::AppActivated));
 
-        assert_eq!(status.kind, JumpStatusKind::Succeeded);
+        assert_eq!(status.kind, ActionStatusKind::Succeeded);
         assert_eq!(
             status.message,
             "jumped to s1's app; its window was not selected"
@@ -1458,7 +1541,7 @@ mod tests {
             Ok(JumpOutcome::FocusedWithHint("enable remote control")),
         );
 
-        assert_eq!(status.kind, JumpStatusKind::SucceededWithHint);
+        assert_eq!(status.kind, ActionStatusKind::SucceededWithHint);
         assert_eq!(status.message, "jumped to s1; enable remote control");
     }
 
@@ -1468,7 +1551,7 @@ mod tests {
 
         let status = finished_jump_status(&mut app, Err(anyhow::anyhow!("no such pane")));
 
-        assert_eq!(status.kind, JumpStatusKind::Failed);
+        assert_eq!(status.kind, ActionStatusKind::Failed);
         assert_eq!(status.message, "jump to s1 failed: no such pane");
         assert_eq!(app.refresh_error(), None);
     }
@@ -1478,9 +1561,9 @@ mod tests {
         let mut app = app_with_sessions(1);
         finished_jump_status(&mut app, Ok(JumpOutcome::Focused));
 
-        let later = Instant::now() + JUMP_STATUS_LIFETIME;
+        let later = Instant::now() + ACTION_STATUS_LIFETIME;
 
-        assert_eq!(app.jump_status(later), None);
+        assert_eq!(app.action_status(later), None);
     }
 
     #[test]
@@ -1992,5 +2075,198 @@ mod tests {
         app.handle_key(press(KeyCode::Char('n')));
 
         assert_eq!(selected_label(&app), "group:beta");
+    }
+
+    const START_TIME: &str = "Mon Dec  7 14:26:39 2026";
+
+    fn killable(session_id: &str, pid: u32) -> Session {
+        Session {
+            pid,
+            process_start_time: Some(START_TIME.into()),
+            ..session(session_id)
+        }
+    }
+
+    fn kill_request(session_name: &str, pid: u32) -> KillRequest {
+        KillRequest {
+            session_name: session_name.into(),
+            pid,
+            process_start_time: START_TIME.into(),
+        }
+    }
+
+    fn status_message(app: &App) -> Option<String> {
+        app.action_status(Instant::now())
+            .map(|status| status.message.clone())
+    }
+
+    #[test]
+    fn x_asks_to_confirm_killing_the_selected_session() {
+        let mut app = app_with(vec![killable("a", 11), killable("b", 22)]);
+        app.handle_key(press(KeyCode::Char('j')));
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), Some(&kill_request("b", 22)));
+        assert_eq!(app.take_kill_request(), None);
+    }
+
+    #[test]
+    fn y_confirms_the_kill() {
+        let mut app = app_with(vec![killable("a", 11)]);
+        app.handle_key(press(KeyCode::Char('x')));
+
+        app.handle_key(press(KeyCode::Char('y')));
+
+        assert_eq!(app.take_kill_request(), Some(kill_request("a", 11)));
+        assert_eq!(app.kill_confirmation(), None);
+    }
+
+    #[test]
+    fn any_other_key_cancels_the_kill_without_acting_on_it() {
+        let mut app = app_with(vec![killable("a", 11), killable("b", 22)]);
+        app.handle_key(press(KeyCode::Char('x')));
+
+        app.handle_key(press(KeyCode::Char('j')));
+        app.handle_key(press(KeyCode::Char('y')));
+
+        assert_eq!(app.kill_confirmation(), None);
+        assert_eq!(app.take_kill_request(), None);
+        assert_eq!(selected_session_id(&app), Some("a"));
+    }
+
+    #[test]
+    fn q_while_confirming_cancels_instead_of_quitting() {
+        let mut app = app_with(vec![killable("a", 11)]);
+        app.handle_key(press(KeyCode::Char('x')));
+
+        app.handle_key(press(KeyCode::Char('q')));
+
+        assert!(!app.should_quit());
+        assert_eq!(app.kill_confirmation(), None);
+    }
+
+    #[test]
+    fn x_on_a_subagent_kills_its_session() {
+        let mut app = app_with(vec![Session {
+            subagents: vec![subagent("live", true)],
+            ..killable("busy", 33)
+        }]);
+        select_label(&mut app, "agent:live");
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), Some(&kill_request("busy", 33)));
+    }
+
+    #[test]
+    fn x_on_a_group_of_one_kills_its_session() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![in_project("alpha", killable("a", 11))],
+        );
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), Some(&kill_request("a", 11)));
+    }
+
+    #[test]
+    fn x_on_a_group_of_several_asks_for_a_single_session() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", killable("a", 11)),
+                in_project("alpha", killable("b", 22)),
+            ],
+        );
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("select a single session to kill")
+        );
+    }
+
+    #[test]
+    fn x_on_an_earlier_subagents_row_asks_for_a_single_session() {
+        let mut app = app_with(vec![Session {
+            subagents: finished_one_per_minute(5),
+            ..killable("busy", 33)
+        }]);
+        app.handle_key(press(KeyCode::Char('+')));
+        select_label(&mut app, "earlier:2");
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("select a single session to kill")
+        );
+    }
+
+    #[test]
+    fn a_session_without_a_known_start_time_is_not_offered_for_killing() {
+        let mut app = app_with(vec![session("a")]);
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("cannot kill a: its process start time is unknown")
+        );
+    }
+
+    #[test]
+    fn x_in_the_detail_view_kills_its_session_and_keeps_the_view_open() {
+        let mut app = app_with(vec![killable("a", 11), killable("b", 22)]);
+        app.handle_key(press(KeyCode::Char('j')));
+        app.handle_key(press(KeyCode::Tab));
+
+        app.handle_key(press(KeyCode::Char('x')));
+        app.handle_key(press(KeyCode::Char('y')));
+
+        assert_eq!(app.take_kill_request(), Some(kill_request("b", 22)));
+        assert!(app.detail_view().is_some());
+    }
+
+    #[test]
+    fn x_is_typed_into_the_query_while_searching() {
+        let mut app = app_with(vec![killable("a", 11)]);
+        app.handle_key(press(KeyCode::Char('/')));
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.search_query().map(QueryInput::text), Some("x"));
+        assert_eq!(app.kill_confirmation(), None);
+    }
+
+    #[test]
+    fn a_finished_kill_reports_the_signal_sent() {
+        let mut app = app_with(vec![killable("a", 11)]);
+
+        app.finish_kill(&kill_request("a", 11), Ok(()));
+
+        let status = app.action_status(Instant::now()).expect("kill status");
+        assert_eq!(status.kind, ActionStatusKind::Succeeded);
+        assert_eq!(status.message, "sent SIGTERM to a (pid 11)");
+    }
+
+    #[test]
+    fn a_failed_kill_reports_why() {
+        let mut app = app_with(vec![killable("a", 11)]);
+
+        app.finish_kill(
+            &kill_request("a", 11),
+            Err(anyhow::anyhow!("process 11 has exited")),
+        );
+
+        let status = app.action_status(Instant::now()).expect("kill status");
+        assert_eq!(status.kind, ActionStatusKind::Failed);
+        assert_eq!(status.message, "kill a failed: process 11 has exited");
     }
 }

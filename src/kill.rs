@@ -1,0 +1,118 @@
+//! Stopping an agent session by signalling its process.
+
+use std::process::Command;
+
+use anyhow::{Context, bail};
+
+use crate::provider::claude::liveness::ProcessStartTimes;
+
+/// Sends SIGTERM, on which Claude Code shuts down cleanly, to `pid`, but only while it is
+/// still the process that started at `process_start_time`.
+pub fn terminate(pid: u32, process_start_time: &str) -> anyhow::Result<()> {
+    let start_times = ProcessStartTimes::of_running_processes()?;
+    ensure_same_process(&start_times, pid, process_start_time)?;
+    send_sigterm(pid)
+}
+
+fn ensure_same_process(
+    start_times: &ProcessStartTimes,
+    pid: u32,
+    process_start_time: &str,
+) -> anyhow::Result<()> {
+    if start_times
+        .identify(pid, Some(process_start_time))
+        .is_none()
+    {
+        bail!("process {pid} has exited or its PID now belongs to another process");
+    }
+    Ok(())
+}
+
+fn send_sigterm(pid: u32) -> anyhow::Result<()> {
+    let output = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .output()
+        .context("running kill")?;
+    if !output.status.success() {
+        bail!(
+            "kill failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+
+    const PS_OUTPUT: &str = "19208 Mon Dec  7 14:26:39 2026\n";
+
+    #[test]
+    fn a_pid_with_its_recorded_start_time_is_the_same_process() {
+        let start_times = ProcessStartTimes::parse(PS_OUTPUT);
+
+        let result = ensure_same_process(&start_times, 19208, "Mon Dec  7 14:26:39 2026");
+
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn a_reused_pid_is_refused() {
+        let start_times = ProcessStartTimes::parse(PS_OUTPUT);
+
+        let error = ensure_same_process(&start_times, 19208, "Sun Dec  6 09:00:00 2026")
+            .expect_err("a different start time is another process");
+
+        assert_eq!(
+            error.to_string(),
+            "process 19208 has exited or its PID now belongs to another process"
+        );
+    }
+
+    #[test]
+    fn an_exited_pid_is_refused() {
+        let start_times = ProcessStartTimes::parse(PS_OUTPUT);
+
+        let result = ensure_same_process(&start_times, 5, "Mon Dec  7 14:26:39 2026");
+
+        assert!(result.is_err());
+    }
+
+    const SIGTERM: i32 = 15;
+
+    fn spawn_sleeper() -> std::process::Child {
+        Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep starts")
+    }
+
+    #[test]
+    fn terminate_leaves_a_process_alone_when_its_start_time_changed() {
+        let mut sleeper = spawn_sleeper();
+
+        let result = terminate(sleeper.id(), "Thu Jan  1 00:00:00 1970");
+
+        let is_still_running = sleeper.try_wait().expect("polling the sleeper").is_none();
+        sleeper.kill().expect("cleaning up the sleeper");
+        assert!(result.is_err());
+        assert!(is_still_running);
+    }
+
+    #[test]
+    fn terminate_sends_sigterm_to_the_recorded_process() {
+        let mut sleeper = spawn_sleeper();
+        let start_times = ProcessStartTimes::of_running_processes().expect("ps runs");
+        let sleeper_process = start_times
+            .identify(sleeper.id(), None)
+            .expect("the sleeper is running");
+
+        terminate(sleeper.id(), &sleeper_process.start_time).expect("terminate succeeds");
+
+        let exit_status = sleeper.wait().expect("the sleeper exits");
+        assert_eq!(exit_status.signal(), Some(SIGTERM));
+    }
+}
