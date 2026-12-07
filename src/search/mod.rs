@@ -5,5 +5,6 @@ mod matching;
 
 pub use input::QueryInput;
 pub use matching::{
-    Field, FieldMatch, HighlightSpan, Searcher, SessionMatch, display_cwd, highlight_spans,
+    Field, FieldMatch, HighlightSpan, Searcher, SessionMatch, SubagentMatch, display_cwd,
+    highlight_spans,
 };

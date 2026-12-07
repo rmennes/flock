@@ -3,7 +3,8 @@ use std::io::{self, Write};
 use anyhow::Context;
 use clap::Parser;
 
-use flock::app::App;
+use flock::app::{App, ViewMode};
+use flock::config::{self, Config};
 use flock::provider::{self, Provider};
 use flock::tui;
 
@@ -18,6 +19,10 @@ struct Cli {
     /// Quit after a successful jump, for running flock as a popup.
     #[arg(long)]
     exit_on_jump: bool,
+
+    /// Start in this view (flat, tree, project or host) instead of the config file's.
+    #[arg(long, value_parser = config::parse_view)]
+    view: Option<ViewMode>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -26,11 +31,18 @@ fn main() -> anyhow::Result<()> {
     if cli.json {
         return print_sessions_json(&mut providers);
     }
-    let mut app = App::new(providers);
+    let config = config::load()?;
+    let mut app = App::new(providers)
+        .with_view(starting_view(&cli, config))
+        .with_sort_order(config.sort_order());
     if cli.exit_on_jump {
         app = app.exit_on_jump();
     }
     tui::run(&mut app)
+}
+
+fn starting_view(cli: &Cli, config: Config) -> ViewMode {
+    cli.view.unwrap_or(config.view)
 }
 
 fn print_sessions_json(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<()> {
@@ -38,4 +50,55 @@ fn print_sessions_json(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<()
     let mut stdout = io::stdout().lock();
     serde_json::to_writer_pretty(&mut stdout, &sessions).context("writing sessions as JSON")?;
     writeln!(stdout).context("writing sessions as JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_flag_takes_a_view_name() {
+        let cli = Cli::try_parse_from(["flock", "--view", "host"]).expect("valid flag");
+
+        assert_eq!(cli.view, Some(ViewMode::Host));
+    }
+
+    #[test]
+    fn an_unknown_view_flag_is_rejected_with_the_choices() {
+        let error = Cli::try_parse_from(["flock", "--view", "forest"])
+            .err()
+            .expect("invalid flag");
+
+        assert!(
+            error.to_string().contains("flat, tree, project, host"),
+            "{error}"
+        );
+    }
+
+    fn configured_for(view: ViewMode) -> Config {
+        Config {
+            view,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn the_view_flag_overrides_the_config_file() {
+        let cli = Cli::try_parse_from(["flock", "--view", "flat"]).expect("valid flag");
+
+        assert_eq!(
+            starting_view(&cli, configured_for(ViewMode::Project)),
+            ViewMode::Flat
+        );
+    }
+
+    #[test]
+    fn without_the_flag_the_config_view_applies() {
+        let cli = Cli::try_parse_from(["flock"]).expect("no flags");
+
+        assert_eq!(
+            starting_view(&cli, configured_for(ViewMode::Project)),
+            ViewMode::Project
+        );
+    }
 }

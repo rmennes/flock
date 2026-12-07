@@ -5,9 +5,10 @@ use ratatui::layout::{Position, Size};
 use ratatui::style::Modifier;
 
 use super::*;
-use crate::app::test_sessions::realistic_sessions;
+use crate::app::ViewMode;
+use crate::app::test_sessions::{chat, realistic_sessions};
 use crate::jump::JumpOutcome;
-use crate::model::{Attention, AttentionSource, Location, Session};
+use crate::model::{Attention, AttentionSource, ChatRole, Location, Session};
 use crate::provider::FixedProvider;
 
 const SMALL: Size = Size::new(80, 24);
@@ -103,7 +104,7 @@ fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
             attention: Attention::NeedsPermission,
             attention_source: AttentionSource::Reported,
             waiting_reason: Some("permission prompt".into()),
-            last_prompt: Some("Also validate the email field".into()),
+            recent_chat: chat(&[(ChatRole::User, "Also validate the email field")]),
             ..Session::default()
         },
         Session {
@@ -128,7 +129,7 @@ fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
             "Edit src/lib.rs",
             "fix/login",
             "model   - · cli 2.1.337 · pid 41001",
-            "Also validate the email field",
+            "U Also validate the email field",
             "q quit",
         ],
     );
@@ -141,7 +142,7 @@ fn empty_dashboard_shows_header_placeholder_and_key_hints() {
 
     let screen = render_to_text(&mut app, SMALL);
 
-    assert_shows(&screen, &["flock", "No running agent sessions", "q quit"]);
+    assert_shows(&screen, &["flock", "no agents in the air", "q quit"]);
 }
 
 #[test]
@@ -301,14 +302,14 @@ fn session_with_collect_errors_is_marked_and_explained() {
 
 #[test]
 fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
 
     let screen = render_to_text(&mut app, SMALL);
 
     assert_shows(
         &screen,
         &[
-            "flock · 6 sessions · 2 need you · ≈$15.95+ · sort: attention ▲",
+            "ᵛᵥᵛ flock · 6 sessions · 2 need you · ≈$15.95+ · view: flat · sort: attention ▲",
             "STATE▲",
             "CTX%",
             "Fix login form validation",
@@ -318,8 +319,8 @@ fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
             "12.3",
             "compacted 2×",
             "PR https://github.com/acme/webapp/pull/482",
-            "asked   Also validate the email field",
-            "answer  I added an email validator",
+            "chat (9)",
+            "⚙ Bash npm test",
         ],
     );
     for dropped in [" usage ", "TOKENS", "BRANCH", "HOST"] {
@@ -363,7 +364,7 @@ fn large_dashboard_lists_every_session_in_the_context_panel() {
         .count();
     assert_eq!(scratch_lines, 2, "{screen}");
     assert!(!screen.contains("more"), "{screen}");
-    assert_shows(&screen, &["answer  I added an email validator"]);
+    assert_shows(&screen, &["A I added an email validator"]);
 }
 
 #[test]
@@ -418,7 +419,7 @@ fn search_replaces_the_sort_hint_with_relevance() {
 }
 
 #[test]
-fn detail_view_shows_the_full_question_and_answer() {
+fn detail_view_shows_the_whole_chat_tail_wrapped_and_labelled() {
     let mut app = app_with(realistic_sessions());
     press(&mut app, KeyCode::Tab);
 
@@ -428,10 +429,12 @@ fn detail_view_shows_the_full_question_and_answer() {
         &screen,
         &[
             "Fix login form validation · webapp-d0",
-            "last question",
-            "Also validate the email field and show the error inline",
-            "last answer",
-            "old toast.",
+            "chat (9)",
+            "U The login form accepts empty passwords",
+            "⚙ Read src/components/LoginForm.tsx",
+            "A I added an email validator next to the password check.",
+            "  The error now renders under the field instead of in a toast.",
+            "⚙ Bash npm test",
             "state   permission",
             "started 1h ago",
             "session 0c1d-webapp",
@@ -442,13 +445,12 @@ fn detail_view_shows_the_full_question_and_answer() {
 
 #[test]
 fn detail_view_scrolls_to_the_end_of_a_long_answer() {
+    let long_answer = (1..=60)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut app = app_with(vec![Session {
-        last_answer: Some(
-            (1..=60)
-                .map(|line| format!("line {line}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
+        recent_chat: chat(&[(ChatRole::Assistant, &long_answer)]),
         ..named("long")
     }]);
     press(&mut app, KeyCode::Char('i'));
@@ -458,8 +460,8 @@ fn detail_view_scrolls_to_the_end_of_a_long_answer() {
     let bottom = render_to_text(&mut app, SMALL);
 
     assert!(!top.contains("line 60"), "{top}");
-    assert_shows(&bottom, &["line 60", "56-75/75"]);
-    assert!(!bottom.contains("last answer"), "{bottom}");
+    assert_shows(&bottom, &["  line 60", "53-72/72"]);
+    assert!(!bottom.contains("chat (1)"), "{bottom}");
 }
 
 #[test]
@@ -484,4 +486,397 @@ fn narrow_terminal_keeps_the_state_and_name_visible() {
     let screen = render_to_text(&mut app, Size::new(40, 24));
 
     assert_shows(&screen, &["permission", "Fix login"]);
+}
+
+const CAPTURE: Size = Size::new(140, 45);
+
+fn app_in_view(view: ViewMode, sessions: Vec<Session>) -> App {
+    let mut app = App::new(vec![Box::new(FixedProvider(sessions))]).with_view(view);
+    app.refresh();
+    app
+}
+
+fn lines_containing<'a>(screen: &'a str, needle: &str) -> Vec<&'a str> {
+    screen
+        .lines()
+        .filter(|line| line.contains(needle))
+        .collect()
+}
+
+/// The line right below the first one containing `needle`.
+fn line_after<'a>(screen: &'a str, needle: &str) -> &'a str {
+    let mut lines = screen.lines().skip_while(|line| !line.contains(needle));
+    lines.next();
+    lines
+        .next()
+        .unwrap_or_else(|| panic!("nothing after {needle:?} in\n{screen}"))
+}
+
+fn select_row_containing(app: &mut App, size: Size, needle: &str) {
+    for _ in 0..app.rows().len() {
+        let screen = render_to_text(app, size);
+        let selected = app.selected_index().unwrap_or_default();
+        let table_line = screen
+            .lines()
+            .nth(table_body_top(&screen) + selected)
+            .unwrap_or_default();
+        if table_line.contains(needle) {
+            return;
+        }
+        press(app, KeyCode::Down);
+    }
+    panic!("no row with {needle:?}");
+}
+
+fn table_body_top(screen: &str) -> usize {
+    screen
+        .lines()
+        .position(|line| line.contains("STATE"))
+        .expect("table header")
+        + 1
+}
+
+#[test]
+fn header_starts_with_the_mark_in_the_accent_colour() {
+    let mut app = app_with(vec![named("one")]);
+
+    let terminal = render_to_terminal(&mut app, SMALL);
+    let screen = screen_text(&terminal);
+
+    assert!(screen.starts_with("ᵛᵥᵛ flock · 1 session"), "{screen}");
+    let flock = position_in_row(&screen, "ᵛᵥᵛ", "flock");
+    assert_eq!(flock.x, 4, "each bird is one column wide");
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(0, 0)].fg, Color::Cyan);
+    assert_eq!(buffer[(2, 0)].fg, Color::Cyan);
+}
+
+#[test]
+fn the_mark_glyphs_are_one_column_each() {
+    use unicode_width::UnicodeWidthStr;
+
+    assert_eq!(header::MARK.width(), 3);
+    assert_eq!("ᵛ".width(), 1);
+}
+
+#[test]
+fn empty_dashboard_centres_the_v_formation_over_its_text() {
+    let mut app = App::new(Vec::new());
+    app.refresh();
+
+    let terminal = render_to_terminal(&mut app, SMALL);
+    let screen = screen_text(&terminal);
+
+    let apex = position_in_row(&screen, "│", "ᵛ");
+    let wings = lines_containing(&screen, "ᵛ       ᵛ");
+    assert_eq!(wings.len(), 1, "{screen}");
+    let wing_line = wings[0];
+    let left_wing = wing_line[..wing_line.find('ᵛ').expect("left wing")]
+        .chars()
+        .count();
+    let right_wing = left_wing + 8;
+    assert_eq!(
+        usize::from(apex.x),
+        (left_wing + right_wing) / 2,
+        "{screen}"
+    );
+    let text = position_in_row(&screen, "air", "no agents in the air");
+    assert_eq!(text.y, apex.y + 4);
+    let buffer = terminal.backend().buffer();
+    assert!(buffer[(text.x, text.y)].modifier.contains(Modifier::DIM));
+    assert_eq!(buffer[(apex.x, apex.y)].fg, Color::Cyan);
+}
+
+#[test]
+fn header_names_the_current_view_and_v_cycles_it() {
+    let mut app = app_with(vec![named("one")]);
+    let mut headers = Vec::new();
+
+    for _ in 0..4 {
+        let screen = render_to_text(&mut app, SMALL);
+        headers.push(screen.lines().next().unwrap_or_default().to_owned());
+        press(&mut app, KeyCode::Char('v'));
+    }
+
+    for (header, view) in headers.iter().zip(["tree", "project", "host", "flat"]) {
+        assert!(header.contains(&format!("view: {view}")), "{header}");
+    }
+}
+
+#[test]
+fn footer_mentions_views_and_folding() {
+    let mut app = app_with(vec![named("one")]);
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["v view", "space fold"]);
+}
+
+#[test]
+fn tree_view_unfolds_running_subagents_and_folds_the_rest() {
+    for size in [SMALL, CAPTURE] {
+        let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+
+        let screen = render_to_text(&mut app, size);
+
+        assert_shows(
+            &screen,
+            &[
+                "▾ Fix login form",
+                "├─ +22 earlier",
+                "├─ ● Explore Find every form",
+                "└─ ● test-runner",
+                "├─ ✓ Plan Design",
+                "│  ├─ ● Explore Read abtop",
+                "│  └─ ✓ Explore Map",
+            ],
+        );
+        assert!(
+            line_after(&screen, "test-runner").contains("question"),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn a_folded_session_summarises_its_subagents() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(&screen, &["▸ Backfill partitions", "4 subagents"]);
+    press(&mut app, KeyCode::Char('-'));
+    let folded = render_to_text(&mut app, CAPTURE);
+    assert_shows(&folded, &["▸ Fix login form", "27 subagents · 2 running"]);
+    assert!(!folded.contains("├─"), "{folded}");
+}
+
+#[test]
+fn long_subagent_descriptions_are_cut_not_wrapped() {
+    let mut sessions = realistic_sessions();
+    sessions[0].subagents[25].description = Some("word ".repeat(80));
+
+    for size in [SMALL, CAPTURE] {
+        let mut app = app_in_view(ViewMode::Tree, sessions.clone());
+
+        let screen = render_to_text(&mut app, size);
+
+        let row = line_containing(&screen, "● Explore word word");
+        assert!(row.ends_with('│'), "{row}");
+        assert!(
+            line_after(&screen, "● Explore word").contains("test-runner"),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn subagent_rows_show_tokens_cost_and_age_in_their_columns() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    let row = line_containing(&screen, "● Explore Find every form");
+    assert!(row.contains(" 42k  0.04   1m"), "{row}");
+}
+
+#[test]
+fn project_view_groups_sessions_under_their_repository() {
+    for size in [SMALL, CAPTURE] {
+        let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+
+        let screen = render_to_text(&mut app, size);
+
+        assert_shows(
+            &screen,
+            &[
+                "▾ webapp  1 session · ≈$12.34 · 1 need",
+                "▾ pipeline  1 session",
+            ],
+        );
+        assert!(
+            line_after(&screen, "▾ webapp").contains("Fix login form"),
+            "{screen}"
+        );
+        assert!(!screen.contains("├─"), "{screen}");
+    }
+}
+
+#[test]
+fn host_view_groups_sessions_by_where_they_run() {
+    for size in [SMALL, CAPTURE] {
+        let mut app = app_in_view(ViewMode::Host, realistic_sessions());
+
+        let screen = render_to_text(&mut app, size);
+
+        assert_shows(
+            &screen,
+            &["▾ Rex  1 session", "▾ iTerm", "▾ tmux", "▾ Unknown"],
+        );
+    }
+}
+
+#[test]
+fn flat_view_shows_one_row_per_session_without_markers() {
+    for size in [SMALL, CAPTURE] {
+        let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+
+        let screen = render_to_text(&mut app, size);
+
+        assert!(!screen.contains('▾') && !screen.contains("├─"), "{screen}");
+        assert_shows(&screen, &["permission  Fix login form"]);
+    }
+}
+
+#[test]
+fn a_folded_group_hides_its_sessions() {
+    let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+
+    press(&mut app, KeyCode::Char(' '));
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(&screen, &["▸ webapp  1 session"]);
+    assert!(
+        line_after(&screen, "▸ webapp").contains("▾ connector"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn search_in_project_view_keeps_the_group_header_of_a_match() {
+    let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+    search_for(&mut app, "snowflake");
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["▾ connector", "Snowflake conne"]);
+    assert!(!screen.contains("▾ webapp"), "{screen}");
+}
+
+#[test]
+fn search_reveals_matching_subagents_under_their_session() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    search_for(&mut app, "toasts");
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(
+        &screen,
+        &[
+            "▾ Fix login form",
+            "✓ Explore List components that show toasts",
+        ],
+    );
+    assert!(!screen.contains("test-runner"), "{screen}");
+}
+
+#[test]
+fn chat_log_sits_beside_the_stats_on_a_wide_terminal() {
+    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    let first_detail_line = line_containing(&screen, "dir     /work/acme/webapp");
+    assert!(first_detail_line.contains("chat (9)"), "{screen}");
+    let newest = line_containing(&screen, "⚙ Bash npm test");
+    assert!(newest.contains("│"), "{newest}");
+    assert_shows(
+        &screen,
+        &[
+            "U The login form accepts empty passwords",
+            "A The password check only runs on blur, so submitting skips it.",
+        ],
+    );
+}
+
+#[test]
+fn chat_log_is_stacked_below_the_stats_on_a_narrow_terminal() {
+    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    let lines: Vec<&str> = screen.lines().collect();
+    let cost_row = lines
+        .iter()
+        .position(|line| line.contains("cost    ≈$12.3"))
+        .expect("cost line");
+    assert!(lines[cost_row + 1].contains("chat (9)"), "{screen}");
+    assert!(
+        lines[lines.len() - 3].contains("⚙ Bash npm test"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn chat_lines_are_cut_with_an_ellipsis_never_wrapped() {
+    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    let row = line_containing(&screen, "A The password check only runs");
+    assert!(row.contains('…'), "{row}");
+    assert!(
+        line_after(&screen, "A The password check").contains("⚙ Edit"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_selected_subagent_fills_the_detail_pane() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    select_row_containing(&mut app, CAPTURE, "test-runner");
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(
+        &screen,
+        &[
+            "test-runner · Fix login form validation",
+            "type    test-runner",
+            "task    Run the auth test suite and report failures",
+            "model   claude-sonnet-4-5",
+            "state   running",
+            "tokens  8.0k",
+            "cost    ≈$0.02",
+            "started 2m ago  last active 1m ago",
+        ],
+    );
+}
+
+#[test]
+fn a_selected_group_of_several_sessions_lists_its_members() {
+    let mut sessions = realistic_sessions();
+    sessions.push(Session {
+        attention: Attention::Idle,
+        attention_source: AttentionSource::Reported,
+        location: Location::Rex {
+            block_id: "block:0b77".into(),
+        },
+        ..named("docs-writer")
+    });
+    let mut app = app_in_view(ViewMode::Host, sessions);
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(
+        &screen,
+        &[
+            "▾ Rex  2 sessions",
+            "╭ Rex ",
+            "permission ≈$12.3   Fix login form validation",
+            "idle       ≈$-      docs-writer",
+        ],
+    );
+}
+
+#[test]
+fn every_view_renders_on_tiny_terminals() {
+    for view in ViewMode::ALL {
+        for (width, height) in [(1, 1), (10, 5), (20, 8), (40, 12)] {
+            let mut app = app_in_view(view, realistic_sessions());
+            render_to_text(&mut app, Size::new(width, height));
+            press(&mut app, KeyCode::Char('G'));
+            render_to_text(&mut app, Size::new(width, height));
+        }
+    }
 }

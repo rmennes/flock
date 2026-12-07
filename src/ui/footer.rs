@@ -7,8 +7,9 @@ use ratatui::text::{Line, Span};
 
 use crate::app::{App, JumpStatus, JumpStatusKind};
 
+/// Ordered so the hints that clip first on an 80-column terminal are the least needed.
 const DASHBOARD_KEY_HINTS: &str =
-    "q quit  j/k move  enter jump  tab detail  / search  n/N waiting  s/S sort";
+    "q quit  j/k move  enter jump  tab detail  / search  v view  space fold  s/S sort  n/N waiting";
 /// `s` is typed into the query, so the sort order cannot change while searching.
 const SEARCH_KEY_HINTS: &str =
     "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";

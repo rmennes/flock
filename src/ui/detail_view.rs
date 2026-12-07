@@ -1,16 +1,15 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Stylize};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::format::{self, MISSING};
 use super::{FOOTER_ROWS, HEADER_ROWS, detail, footer, header, panel, session_table};
 use crate::app::{App, DetailViewport};
-use crate::model::{EpochMillis, Session};
+use crate::model::{ChatEntry, EpochMillis, Session};
 
 const BORDER_COLOUR: Color = Color::Gray;
-const HEADING_COLOUR: Color = Color::Cyan;
 
 pub fn render(frame: &mut Frame, app: &App) {
     let [header_area, body_area, footer_area] = split_screen(frame.area());
@@ -61,16 +60,7 @@ fn split_screen(area: Rect) -> [Rect; 3] {
 fn content_lines(session: &Session, width: u16, now: EpochMillis) -> Vec<Line<'static>> {
     let mut lines = detail::stat_lines(session, width);
     lines.extend(state_lines(session, now));
-    lines.extend(conversation_section(
-        "last question",
-        session.last_prompt.as_deref(),
-        width,
-    ));
-    lines.extend(conversation_section(
-        "last answer",
-        session.last_answer.as_deref(),
-        width,
-    ));
+    lines.extend(chat_section(session, width));
     lines
 }
 
@@ -106,17 +96,37 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
     ]
 }
 
-fn conversation_section(heading: &str, text: Option<&str>, width: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        Line::default(),
-        Line::from(heading.to_owned().bold().fg(HEADING_COLOUR)),
-    ];
-    let Some(text) = text else {
+/// The whole chat tail, each message wrapped under its label and set apart by a blank line.
+fn chat_section(session: &Session, width: u16) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::default(), detail::chat_heading(session)];
+    if session.recent_chat.is_empty() {
         lines.push(Line::from(MISSING));
         return lines;
-    };
-    lines.extend(format::wrap(text, width.into()).into_iter().map(Line::from));
+    }
+    let text_width = usize::from(width).saturating_sub(detail::CHAT_LABEL_WIDTH);
+    for (position, entry) in session.recent_chat.iter().enumerate() {
+        if position > 0 {
+            lines.push(Line::default());
+        }
+        lines.extend(message_lines(entry, text_width));
+    }
     lines
+}
+
+fn message_lines(entry: &ChatEntry, text_width: usize) -> Vec<Line<'static>> {
+    let hanging_indent = " ".repeat(detail::CHAT_LABEL_WIDTH);
+    format::wrap(&entry.text, text_width)
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let prefix = if index == 0 {
+                detail::chat_label(entry.role)
+            } else {
+                Span::raw(hanging_indent.clone())
+            };
+            Line::from(vec![prefix, text.into()])
+        })
+        .collect()
 }
 
 fn scroll_position(scroll_offset: u16, page_height: u16, line_count: usize) -> Line<'static> {

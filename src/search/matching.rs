@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use nucleo_matcher::pattern::{Atom, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-use crate::model::Session;
+use crate::model::{Session, Subagent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -18,13 +18,20 @@ pub enum Field {
     WaitingReason,
     FirstPrompt,
     LastPrompt,
+    AgentType,
+    AgentDescription,
 }
 
 impl Field {
     fn weight(self) -> u32 {
         match self {
             Field::Name | Field::Title | Field::Cwd | Field::GitBranch => 2,
-            Field::CurrentTask | Field::WaitingReason | Field::FirstPrompt | Field::LastPrompt => 1,
+            Field::CurrentTask
+            | Field::WaitingReason
+            | Field::FirstPrompt
+            | Field::LastPrompt
+            | Field::AgentType
+            | Field::AgentDescription => 1,
         }
     }
 }
@@ -41,15 +48,28 @@ pub struct SessionMatch {
     /// Index into the slice passed to [`Searcher::search`].
     pub session_index: usize,
     pub score: u32,
+    /// Empty when the session matched only through its subagents.
+    pub field_matches: Vec<FieldMatch>,
+    /// Empty without a query: then every subagent counts as matching.
+    pub subagent_matches: Vec<SubagentMatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentMatch {
+    /// Index into the session's `subagents`.
+    pub subagent_index: usize,
     pub field_matches: Vec<FieldMatch>,
 }
 
 impl SessionMatch {
     pub fn highlights(&self, field: Field) -> &[u32] {
-        self.field_matches
+        highlights_of(&self.field_matches, field)
+    }
+
+    pub fn subagent_match(&self, subagent_index: usize) -> Option<&SubagentMatch> {
+        self.subagent_matches
             .iter()
-            .find(|field_match| field_match.field == field)
-            .map_or(&[], |field_match| &field_match.char_indices)
+            .find(|subagent_match| subagent_match.subagent_index == subagent_index)
     }
 
     fn unranked(session_index: usize) -> Self {
@@ -57,8 +77,22 @@ impl SessionMatch {
             session_index,
             score: 0,
             field_matches: Vec::new(),
+            subagent_matches: Vec::new(),
         }
     }
+}
+
+impl SubagentMatch {
+    pub fn highlights(&self, field: Field) -> &[u32] {
+        highlights_of(&self.field_matches, field)
+    }
+}
+
+fn highlights_of(field_matches: &[FieldMatch], field: Field) -> &[u32] {
+    field_matches
+        .iter()
+        .find(|field_match| field_match.field == field)
+        .map_or(&[], |field_match| &field_match.char_indices)
 }
 
 /// Fuzzy-matches sessions against a query. Keep one per search bar and reuse it on every
@@ -90,6 +124,10 @@ impl Searcher {
     /// A session scores, per query word, the best of its field scores with identity fields
     /// (name, title, directory, branch) counted double; the word scores are summed. Equal scores
     /// keep inbox sessions first, then the original order.
+    ///
+    /// A subagent matches on its type and description, with every word matching within that
+    /// one subagent. A session none of whose own fields match is still returned when one of
+    /// its subagents does, scored as its best subagent.
     pub fn search(&mut self, sessions: &[Session], query: &str) -> Vec<SessionMatch> {
         self.pattern
             .reparse(query, CaseMatching::Smart, Normalization::Smart);
@@ -114,16 +152,51 @@ impl Searcher {
 
     fn match_session(&mut self, session_index: usize, session: &Session) -> Option<SessionMatch> {
         let haystacks = session_haystacks(session, self.home.as_deref());
+        let own_match = self.match_haystacks(&haystacks);
+        let subagent_scores: Vec<(u32, SubagentMatch)> = session
+            .subagents
+            .iter()
+            .enumerate()
+            .filter_map(|(subagent_index, subagent)| {
+                let (score, field_matches) = self.match_haystacks(&subagent_haystacks(subagent))?;
+                Some((
+                    score,
+                    SubagentMatch {
+                        subagent_index,
+                        field_matches,
+                    },
+                ))
+            })
+            .collect();
+        let best_subagent_score = subagent_scores.iter().map(|(score, _)| *score).max();
+        let subagent_matches = subagent_scores
+            .into_iter()
+            .map(|(_, subagent_match)| subagent_match)
+            .collect();
+        let (score, field_matches) = match own_match {
+            Some(own_match) => own_match,
+            None => (best_subagent_score?, Vec::new()),
+        };
+        Some(SessionMatch {
+            session_index,
+            score,
+            field_matches,
+            subagent_matches,
+        })
+    }
+
+    /// Every positive word must match some haystack and no negated word may.
+    fn match_haystacks(&mut self, haystacks: &[Haystack]) -> Option<(u32, Vec<FieldMatch>)> {
         let mut field_matches = Vec::new();
         let mut score = 0;
         for atom in &self.pattern.atoms {
             if atom.negative {
-                if self.haystack_matcher.is_excluded_by(atom, &haystacks) {
+                if self.haystack_matcher.is_excluded_by(atom, haystacks) {
                     return None;
                 }
                 continue;
             }
-            let atom_match = self.haystack_matcher.match_atom(atom, &haystacks)?;
+            let atom_match = self.haystack_matcher.match_atom(atom, haystacks)?;
             score += atom_match.best_weighted_score;
             for hit in atom_match.best_hit_per_field {
                 merge_highlights(&mut field_matches, hit);
@@ -133,11 +206,7 @@ impl Searcher {
             field_match.char_indices.sort_unstable();
             field_match.char_indices.dedup();
         }
-        Some(SessionMatch {
-            session_index,
-            score,
-            field_matches,
-        })
+        Some((score, field_matches))
     }
 }
 
@@ -263,6 +332,14 @@ fn session_haystacks<'a>(session: &'a Session, home: Option<&Path>) -> Vec<Hayst
             .into_iter()
             .filter_map(|(field, text)| Some(plain_haystack(field, text.as_deref()?))),
     );
+    haystacks
+}
+
+fn subagent_haystacks(subagent: &Subagent) -> Vec<Haystack<'_>> {
+    let mut haystacks = vec![plain_haystack(Field::AgentType, &subagent.agent_type)];
+    if let Some(description) = &subagent.description {
+        haystacks.push(plain_haystack(Field::AgentDescription, description));
+    }
     haystacks
 }
 
@@ -574,6 +651,68 @@ mod tests {
         let matches = searcher().search(&sessions, "flock");
 
         assert_eq!(matched_indices(&matches), vec![2, 0, 1]);
+    }
+
+    fn with_subagent(name: &str, agent_type: &str, description: &str) -> Session {
+        Session {
+            subagents: vec![Subagent {
+                agent_type: agent_type.into(),
+                description: Some(description.into()),
+                ..Subagent::default()
+            }],
+            ..named(name)
+        }
+    }
+
+    #[test]
+    fn a_session_matches_through_its_subagent_description() {
+        let sessions = vec![
+            named("other"),
+            with_subagent("busy", "Explore", "find the auth handlers"),
+        ];
+
+        let matches = searcher().search(&sessions, "auth");
+
+        assert_eq!(matched_indices(&matches), vec![1]);
+        assert!(matches[0].field_matches.is_empty());
+        let subagent_match = matches[0].subagent_match(0).expect("subagent matched");
+        assert_eq!(
+            subagent_match.highlights(Field::AgentDescription),
+            &[9, 10, 11, 12]
+        );
+    }
+
+    #[test]
+    fn every_word_must_match_within_the_same_subagent() {
+        let sessions = vec![Session {
+            subagents: vec![
+                Subagent {
+                    agent_type: "Explore".into(),
+                    ..Subagent::default()
+                },
+                Subagent {
+                    agent_type: "reviewer".into(),
+                    ..Subagent::default()
+                },
+            ],
+            ..named("busy")
+        }];
+
+        let matches = searcher().search(&sessions, "Explore reviewer");
+
+        assert!(matches.is_empty());
+    }
+
+    #[test]
+    fn a_session_match_ranks_above_a_subagent_only_match() {
+        let sessions = vec![
+            with_subagent("busy", "flock-helper", "help"),
+            named("flock"),
+        ];
+
+        let matches = searcher().search(&sessions, "flock");
+
+        assert_eq!(matched_indices(&matches), vec![1, 0]);
     }
 
     #[test]

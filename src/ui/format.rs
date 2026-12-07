@@ -8,6 +8,7 @@ use crate::model::{EpochMillis, Location};
 use crate::search;
 
 const ELLIPSIS: char = '…';
+const ELLIPSIS_WIDTH: usize = 1;
 const TAB_AS_SPACES: &str = "    ";
 /// Shown where a value is unknown or not recorded yet.
 pub const MISSING: &str = "-";
@@ -59,17 +60,27 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// [`wrap`] cut to `max_lines`, ending in `…` when text was left out.
-pub fn wrap_truncated(text: &str, width: usize, max_lines: usize) -> Vec<String> {
-    let mut lines = wrap(text, width);
-    if lines.len() <= max_lines {
-        return lines;
+/// Cuts `text` to `width` columns, ending in `…` when anything was left out.
+pub fn truncate_to_width(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
     }
-    lines.truncate(max_lines);
-    if let Some(last) = lines.last_mut() {
-        *last = with_trailing_ellipsis(last, width);
+    if width == 0 {
+        return String::new();
     }
-    lines
+    let mut shortened = String::new();
+    let mut used_width = 0;
+    for character in text.chars() {
+        let character_width = character.width().unwrap_or(0);
+        if used_width + character_width + ELLIPSIS_WIDTH > width {
+            break;
+        }
+        shortened.push(character);
+        used_width += character_width;
+    }
+    shortened.truncate(shortened.trim_end().len());
+    shortened.push(ELLIPSIS);
+    shortened
 }
 
 fn wrap_paragraph(paragraph: &str, width: usize, lines: &mut Vec<String>) {
@@ -103,15 +114,6 @@ fn split_long_word(word: &str, width: usize, lines: &mut Vec<String>) -> String 
         piece.push(character);
     }
     piece
-}
-
-fn with_trailing_ellipsis(line: &str, width: usize) -> String {
-    let mut shortened = line.trim_end().to_owned();
-    while !shortened.is_empty() && shortened.width() + 1 > width {
-        shortened.pop();
-    }
-    shortened.push(ELLIPSIS);
-    shortened
 }
 
 pub fn now() -> EpochMillis {
@@ -293,17 +295,18 @@ mod tests {
     }
 
     #[test]
-    fn wrap_truncated_marks_the_cut_with_an_ellipsis() {
-        let lines = wrap_truncated("one two three four five", 9, 2);
-
-        assert_eq!(lines, ["one two", "three…"]);
+    fn truncate_to_width_marks_the_cut_with_an_ellipsis() {
+        assert_eq!(truncate_to_width("one two three", 9), "one two…");
     }
 
     #[test]
-    fn wrap_truncated_leaves_fitting_text_alone() {
-        let lines = wrap_truncated("one two", 9, 2);
+    fn truncate_to_width_counts_wide_characters_as_two_columns() {
+        assert_eq!(truncate_to_width("日本語のテキスト", 7), "日本語…");
+    }
 
-        assert_eq!(lines, ["one two"]);
+    #[test]
+    fn truncate_to_width_leaves_fitting_text_alone() {
+        assert_eq!(truncate_to_width("one two", 7), "one two");
     }
 
     #[test]
