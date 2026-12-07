@@ -100,9 +100,26 @@ The layout borrows abtop's shape: a dense, btop-style dashboard rather than a pl
 - **Overview band**, shown when the terminal is tall enough:
   - A usage panel with total tokens by kind and a token-rate sparkline.
   - A context panel with a bar per session.
-- **Session table**, sortable. Attention order is the default; `s` cycles the sort column (name, age, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals.
-- **Detail pane** for the selected session: title, where it runs, model, context gauge, tokens with a per-turn sparkline, cost, compactions, PR link, and the last question and answer, truncated.
-- **Full detail view**, opened from the pane, showing the last question and answer in full and scrollable.
+- **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals.
+- **Detail pane** for the selected session: title, where it runs, model, context gauge, tokens with a per-turn sparkline, cost, compactions, PR link, and a **chat log**.
+- **Full detail view**, opened from the pane, showing the chat tail in full and scrollable.
+
+## Views
+
+Like htop's tree mode, the table can be arranged in several **views**, cycled with a key. The default view comes from a small config file.
+
+- **Flat**: one row per session.
+- **Subagent tree**: each session can fold out the subagents it spawned, nested by who spawned whom. A folded session shows a summary (how many subagents, how many running). An unfolded one shows the running subagents and the most recent finished ones, with older finished ones behind a "+N earlier" row.
+- **By project**: sessions grouped under their repository, each group foldable, with its own count, cost and number of sessions needing you.
+- **By host**: sessions grouped by where they run (an IDE, a Rex session, a tmux session, and so on).
+
+Sorting applies within each group, and groups are ordered by their most urgent member, so anything waiting for you still floats to the top. Search keeps the group headers of matching sessions. Enter on a subagent or group row jumps to the owning session.
+
+Top-level sessions record no parent session, so there is no tree across sessions. Grouping is the closest substitute.
+
+## Chat log
+
+The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable.
 
 ## Key decisions
 
