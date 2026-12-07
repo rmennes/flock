@@ -1,0 +1,72 @@
+use std::collections::VecDeque;
+
+use crate::model::{ChatEntry, ChatRole};
+
+use super::capped_text::CappedText;
+
+pub const CHAT_ENTRIES_KEPT: usize = 20;
+pub const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
+const REPLY_TEXT_SEPARATOR: &str = "\n\n";
+
+/// The latest prompts, reply texts and tool calls of a conversation, in transcript order.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ChatTail {
+    entries: VecDeque<TailEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct TailEntry {
+    role: ChatRole,
+    reply_id: Option<String>,
+    text: CappedText,
+}
+
+impl ChatTail {
+    pub fn entries(&self) -> Vec<ChatEntry> {
+        self.entries
+            .iter()
+            .map(|entry| ChatEntry {
+                role: entry.role,
+                text: entry.text.as_str().to_owned(),
+            })
+            .collect()
+    }
+
+    pub fn add_prompt(&mut self, prompt: &str) {
+        self.push(ChatRole::User, None, prompt);
+    }
+
+    pub fn add_tool_call(&mut self, description: &str) {
+        self.push(ChatRole::Tool, None, description);
+    }
+
+    /// Text that directly follows text of the same reply joins its entry, even when Claude
+    /// Code wrote the two on separate lines.
+    pub fn add_reply_text(&mut self, reply_id: Option<&str>, text: &str) {
+        let open_reply = self.entries.back_mut().filter(|entry| {
+            entry.role == ChatRole::Assistant
+                && entry.reply_id.is_some()
+                && entry.reply_id.as_deref() == reply_id
+        });
+        match open_reply {
+            Some(entry) => {
+                entry.text.push_str(REPLY_TEXT_SEPARATOR);
+                entry.text.push_str(text);
+            }
+            None => self.push(ChatRole::Assistant, reply_id, text),
+        }
+    }
+
+    fn push(&mut self, role: ChatRole, reply_id: Option<&str>, text: &str) {
+        let mut capped = CappedText::new(CHAT_ENTRY_MAX_BYTES);
+        capped.push_str(text);
+        self.entries.push_back(TailEntry {
+            role,
+            reply_id: reply_id.map(str::to_owned),
+            text: capped,
+        });
+        if self.entries.len() > CHAT_ENTRIES_KEPT {
+            self.entries.pop_front();
+        }
+    }
+}
