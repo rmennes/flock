@@ -14,6 +14,31 @@ pub enum SortColumn {
 }
 
 impl SortColumn {
+    pub const ALL: [SortColumn; 6] = [
+        SortColumn::Attention,
+        SortColumn::Name,
+        SortColumn::Age,
+        SortColumn::Context,
+        SortColumn::Tokens,
+        SortColumn::Cost,
+    ];
+
+    /// The name used in the header and the config file.
+    pub fn name(self) -> &'static str {
+        match self {
+            SortColumn::Attention => "attention",
+            SortColumn::Name => "name",
+            SortColumn::Age => "age",
+            SortColumn::Context => "context",
+            SortColumn::Tokens => "tokens",
+            SortColumn::Cost => "cost",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|column| column.name() == name)
+    }
+
     fn next(self) -> Self {
         match self {
             SortColumn::Attention => SortColumn::Name,
@@ -49,20 +74,21 @@ pub struct SortOrder {
 
 impl Default for SortOrder {
     fn default() -> Self {
-        Self {
-            column: SortColumn::Attention,
-            direction: SortColumn::Attention.default_direction(),
-        }
+        Self::by(SortColumn::Attention)
     }
 }
 
 impl SortOrder {
-    pub fn with_next_column(self) -> Self {
-        let column = self.column.next();
+    /// Sorts by `column` in its natural direction.
+    pub fn by(column: SortColumn) -> Self {
         Self {
             column,
             direction: column.default_direction(),
         }
+    }
+
+    pub fn with_next_column(self) -> Self {
+        Self::by(self.column.next())
     }
 
     pub fn reversed(self) -> Self {
@@ -162,10 +188,7 @@ mod tests {
     }
 
     fn order_by(column: SortColumn) -> SortOrder {
-        SortOrder {
-            column,
-            direction: column.default_direction(),
-        }
+        SortOrder::by(column)
     }
 
     #[test]

@@ -5,38 +5,131 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::format::{self, COST_PREFIX, MISSING};
-use super::{charts, panel};
-use crate::app::{display_name, known_total_tokens};
-use crate::model::Session;
+use super::{charts, panel, session_table};
+use crate::app::{App, GroupRow, TableRow, display_name, known_total_tokens};
+use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
 pub const LABEL_WIDTH: usize = 8;
-/// From this inner width the conversation sits beside the stats instead of below them.
+/// From this inner width the chat log sits beside the stats instead of below them.
 const SIDE_BY_SIDE_MIN_WIDTH: u16 = 110;
-const QUESTION_AND_ANSWER_ROWS: u16 = 2;
+/// The chat title and the latest message.
+const CHAT_MIN_ROWS: u16 = 2;
+pub const CHAT_LABEL_WIDTH: usize = 2;
+const CHAT_HEADING_COLOUR: Color = Color::Cyan;
 const CONTEXT_METER_WIDTH: usize = 16;
 const TURN_SPARKLINE_MAX_WIDTH: usize = 16;
 const BORDER_COLOUR: Color = Color::Gray;
 
-pub fn render(frame: &mut Frame, area: Rect, session: &Session) {
+/// Details of the selected row: a session, a subagent, or the members of a group.
+pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     if area.is_empty() {
         return;
     }
+    if let (Some(subagent), Some(session)) = (app.selected_subagent(), app.selected_session()) {
+        render_subagent(frame, area, session, subagent);
+    } else if let Some(session) = app.selected_session() {
+        render_session(frame, area, session);
+    } else if let Some(TableRow::Group(group_row)) = app.selected_row() {
+        render_group(frame, area, app, group_row);
+    }
+}
+
+fn render_session(frame: &mut Frame, area: Rect, session: &Session) {
     let block = panel(title(session), BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let (stats_area, conversation_area) = split_stats_and_conversation(inner, session);
+    let (stats_area, chat_area) = split_stats_and_chat(inner, session);
     frame.render_widget(
         Paragraph::new(stat_lines(session, stats_area.width)),
         stats_area,
     );
     frame.render_widget(
-        Paragraph::new(conversation_lines(
-            session,
-            conversation_area.width,
-            conversation_area.height,
-        )),
-        conversation_area,
+        Paragraph::new(chat_lines(session, chat_area.width, chat_area.height)),
+        chat_area,
     );
+}
+
+fn render_subagent(frame: &mut Frame, area: Rect, session: &Session, subagent: &Subagent) {
+    let block = panel(
+        Line::from(vec![
+            format!(" {} ", subagent.agent_type).into(),
+            format!("· {} ", display_name(session)).dim(),
+        ]),
+        BORDER_COLOUR,
+    );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    frame.render_widget(
+        Paragraph::new(subagent_lines(subagent, format::now())),
+        inner,
+    );
+}
+
+fn subagent_lines(subagent: &Subagent, now: EpochMillis) -> Vec<Line<'static>> {
+    let age_of = |at: Option<EpochMillis>| {
+        at.map_or_else(
+            || MISSING.to_owned(),
+            |at| format!("{} ago", format::age(at, now)),
+        )
+    };
+    let state = if subagent.is_running {
+        "running".green().bold()
+    } else {
+        "done".dim()
+    };
+    let cost = subagent
+        .estimated_cost_usd
+        .map_or_else(|| MISSING.to_owned(), format::cost_amount);
+    vec![
+        labelled("type", subagent.agent_type.clone()),
+        labelled(
+            "task",
+            subagent
+                .description
+                .clone()
+                .unwrap_or_else(|| MISSING.to_owned()),
+        ),
+        labelled(
+            "model",
+            subagent.model.clone().unwrap_or_else(|| MISSING.to_owned()),
+        ),
+        Line::from(vec![label("state"), state]),
+        labelled("tokens", token_breakdown(subagent.tokens)),
+        Line::from(vec![label("cost"), format!("{COST_PREFIX}{cost}").bold()]),
+        labelled(
+            "started",
+            format!(
+                "{}  last active {}",
+                age_of(subagent.started_at),
+                age_of(subagent.last_activity_at)
+            ),
+        ),
+        Line::from(vec![label("agent"), subagent.agent_id.clone().dim()]),
+    ]
+}
+
+fn render_group(frame: &mut Frame, area: Rect, app: &App, group_row: &GroupRow) {
+    let block = panel(format!(" {} ", group_row.group.label), BORDER_COLOUR);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let lines: Vec<Line> = group_row
+        .session_indices
+        .iter()
+        .map(|&session_index| member_line(&app.sessions()[session_index]))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn member_line(session: &Session) -> Line<'static> {
+    let colour = session_table::attention_colour(session.attention);
+    let cost = session
+        .estimated_cost_usd
+        .map_or_else(|| MISSING.to_owned(), format::cost_amount);
+    Line::from(vec![
+        format!("{:<11}", session_table::state_label(session)).fg(colour),
+        format!("{COST_PREFIX}{cost:<6} ").dim(),
+        display_name(session).to_owned().into(),
+    ])
 }
 
 pub fn title(session: &Session) -> Line<'static> {
@@ -50,19 +143,19 @@ pub fn title(session: &Session) -> Line<'static> {
     ])
 }
 
-fn split_stats_and_conversation(inner: Rect, session: &Session) -> (Rect, Rect) {
+fn split_stats_and_chat(inner: Rect, session: &Session) -> (Rect, Rect) {
     if inner.width >= SIDE_BY_SIDE_MIN_WIDTH {
-        let [stats_area, conversation_area] =
+        let [stats_area, chat_area] =
             Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .spacing(2)
                 .areas(inner);
-        return (stats_area, conversation_area);
+        return (stats_area, chat_area);
     }
     let stat_count = u16::try_from(stat_lines(session, inner.width).len()).unwrap_or(u16::MAX);
-    let stats_height = stat_count.min(inner.height.saturating_sub(QUESTION_AND_ANSWER_ROWS));
-    let [stats_area, conversation_area] =
+    let stats_height = stat_count.min(inner.height.saturating_sub(CHAT_MIN_ROWS));
+    let [stats_area, chat_area] =
         Layout::vertical([Constraint::Length(stats_height), Constraint::Fill(1)]).areas(inner);
-    (stats_area, conversation_area)
+    (stats_area, chat_area)
 }
 
 pub fn stat_lines(session: &Session, width: u16) -> Vec<Line<'static>> {
@@ -139,18 +232,10 @@ fn context_line(session: &Session) -> Line<'static> {
 }
 
 fn tokens_line(session: &Session, width: u16) -> Line<'static> {
-    let Some(total) = known_total_tokens(session) else {
+    if known_total_tokens(session).is_none() {
         return labelled("tokens", MISSING.to_owned());
-    };
-    let tokens = session.tokens;
-    let breakdown = format!(
-        "{}  in {}  out {}  cache r {} w {}",
-        format::compact_count(total),
-        format::compact_count(tokens.input),
-        format::compact_count(tokens.output),
-        format::compact_count(tokens.cache_read),
-        format::compact_count(tokens.cache_write),
-    );
+    }
+    let breakdown = token_breakdown(session.tokens);
     let used_width = LABEL_WIDTH + breakdown.chars().count() + 2;
     let mut spans = vec![label("tokens"), breakdown.into()];
     let sparkline_width = usize::from(width)
@@ -162,6 +247,20 @@ fn tokens_line(session: &Session, width: u16) -> Line<'static> {
         spans.extend(sparkline.into_iter().map(|row| row.magenta()));
     }
     Line::from(spans)
+}
+
+fn token_breakdown(tokens: TokenUsage) -> String {
+    if tokens.total() == 0 {
+        return MISSING.to_owned();
+    }
+    format!(
+        "{}  in {}  out {}  cache r {} w {}",
+        format::compact_count(tokens.total()),
+        format::compact_count(tokens.input),
+        format::compact_count(tokens.output),
+        format::compact_count(tokens.cache_read),
+        format::compact_count(tokens.cache_write),
+    )
 }
 
 fn cost_line(session: &Session) -> Line<'static> {
@@ -179,55 +278,53 @@ fn cost_line(session: &Session) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The last question and answer, each cut to fit `height` rows. The question gets half the
-/// rows, or more when the answer is short, so a long question never crowds out the answer.
-fn conversation_lines(session: &Session, width: u16, height: u16) -> Vec<Line<'static>> {
-    let height = usize::from(height);
-    let text_width = usize::from(width).saturating_sub(LABEL_WIDTH);
-    let question = single_paragraph(session.last_prompt.as_deref());
-    let answer = single_paragraph(session.last_answer.as_deref());
-    let answer_rows_needed = format::wrap(&answer, text_width).len();
-    let question_row_budget = height
-        .div_ceil(2)
-        .max(height.saturating_sub(answer_rows_needed));
-    let question_rows = format::wrap(&question, text_width)
-        .len()
-        .min(question_row_budget)
-        .max(1);
-    let answer_rows = height.saturating_sub(question_rows);
-    let mut lines = labelled_block(
-        "asked",
-        format::wrap_truncated(&question, text_width, question_rows),
-    );
-    if answer_rows > 0 {
-        lines.extend(labelled_block(
-            "answer",
-            format::wrap_truncated(&answer, text_width, answer_rows),
-        ));
+pub fn chat_heading(session: &Session) -> Line<'static> {
+    Line::from(
+        format!("chat ({})", session.recent_chat.len())
+            .bold()
+            .fg(CHAT_HEADING_COLOUR),
+    )
+}
+
+/// The newest messages that fit `height` rows under the heading, one line each, newest at
+/// the bottom.
+fn chat_lines(session: &Session, width: u16, height: u16) -> Vec<Line<'static>> {
+    let mut lines = vec![chat_heading(session)];
+    let message_rows = usize::from(height).saturating_sub(lines.len());
+    let text_width = usize::from(width).saturating_sub(CHAT_LABEL_WIDTH);
+    if session.recent_chat.is_empty() {
+        lines.push(Line::from(MISSING.dim()));
+        return lines;
     }
+    let first_shown = session.recent_chat.len().saturating_sub(message_rows);
+    lines.extend(
+        session.recent_chat[first_shown..]
+            .iter()
+            .map(|entry| chat_line(entry, text_width)),
+    );
     lines
 }
 
-fn single_paragraph(text: Option<&str>) -> String {
-    let Some(text) = text else {
-        return MISSING.to_owned();
-    };
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+fn chat_line(entry: &ChatEntry, text_width: usize) -> Line<'static> {
+    let first_line = entry
+        .text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .replace('\t', " ");
+    Line::from(vec![
+        chat_label(entry.role),
+        format::truncate_to_width(&first_line, text_width).into(),
+    ])
 }
 
-fn labelled_block(name: &str, wrapped: Vec<String>) -> Vec<Line<'static>> {
-    wrapped
-        .into_iter()
-        .enumerate()
-        .map(|(index, text)| {
-            let prefix = if index == 0 {
-                label(name)
-            } else {
-                Span::raw(" ".repeat(LABEL_WIDTH))
-            };
-            Line::from(vec![prefix, text.into()])
-        })
-        .collect()
+pub fn chat_label(role: ChatRole) -> Span<'static> {
+    match role {
+        ChatRole::User => "U ".cyan().bold(),
+        ChatRole::Assistant => "A ".green().bold(),
+        ChatRole::Tool => "⚙ ".magenta(),
+    }
 }
 
 #[cfg(test)]
@@ -238,66 +335,67 @@ mod tests {
         lines.iter().map(|line| line.to_string()).collect()
     }
 
-    #[test]
-    fn short_question_and_answer_take_one_line_each() {
-        let session = Session {
-            last_prompt: Some("Add tests".into()),
-            last_answer: Some("Done".into()),
+    fn chatting(entries: &[(ChatRole, &str)]) -> Session {
+        Session {
+            recent_chat: entries
+                .iter()
+                .map(|&(role, text)| ChatEntry {
+                    role,
+                    text: text.into(),
+                })
+                .collect(),
             ..Session::default()
-        };
-
-        let lines = conversation_lines(&session, 40, 6);
-
-        assert_eq!(text_of(&lines), ["asked   Add tests", "answer  Done"]);
+        }
     }
 
     #[test]
-    fn long_question_is_cut_to_half_the_rows_and_answer_fills_the_rest() {
-        let session = Session {
-            last_prompt: Some("one two three four five six seven eight".into()),
-            last_answer: Some("alpha beta gamma delta epsilon zeta eta theta".into()),
-            ..Session::default()
-        };
+    fn chat_shows_the_newest_messages_that_fit_with_the_newest_last() {
+        let session = chatting(&[
+            (ChatRole::User, "first"),
+            (ChatRole::Assistant, "second"),
+            (ChatRole::Tool, "Bash cargo test"),
+            (ChatRole::Assistant, "fourth"),
+        ]);
 
-        let lines = conversation_lines(&session, 18, 4);
+        let lines = chat_lines(&session, 40, 3);
 
         assert_eq!(
             text_of(&lines),
-            [
-                "asked   one two",
-                "        three fou…",
-                "answer  alpha beta",
-                "        gamma…",
-            ]
+            ["chat (4)", "⚙ Bash cargo test", "A fourth"]
         );
     }
 
     #[test]
-    fn long_question_uses_the_rows_a_short_answer_leaves() {
-        let session = Session {
-            last_prompt: Some("one two three four five six seven eight".into()),
-            last_answer: Some("ok".into()),
-            ..Session::default()
-        };
+    fn a_chat_message_shows_its_first_non_blank_line_cut_with_an_ellipsis() {
+        let session = chatting(&[(
+            ChatRole::Assistant,
+            "\n  I added an email validator next to the password check.\nMore detail.",
+        )]);
 
-        let lines = conversation_lines(&session, 18, 4);
+        let lines = chat_lines(&session, 20, 2);
+
+        assert_eq!(text_of(&lines), ["chat (1)", "A I added an email…"]);
+    }
+
+    #[test]
+    fn each_role_has_its_own_label_and_colour() {
+        let labels = [ChatRole::User, ChatRole::Assistant, ChatRole::Tool].map(chat_label);
 
         assert_eq!(
-            text_of(&lines),
-            [
-                "asked   one two",
-                "        three four",
-                "        five six…",
-                "answer  ok",
-            ]
+            labels.each_ref().map(|label| label.content.as_ref()),
+            ["U ", "A ", "⚙ "]
+        );
+        assert_eq!(
+            labels.each_ref().map(|label| label.style.fg),
+            [Some(Color::Cyan), Some(Color::Green), Some(Color::Magenta)]
         );
     }
 
     #[test]
-    fn missing_conversation_shows_placeholders() {
-        let lines = conversation_lines(&Session::default(), 40, 2);
+    fn an_empty_chat_shows_a_placeholder() {
+        let lines = chat_lines(&Session::default(), 40, 4);
 
-        assert_eq!(text_of(&lines), ["asked   -", "answer  -"]);
+        assert_eq!(text_of(&lines), ["chat (0)", "-"]);
     }
 
     #[test]

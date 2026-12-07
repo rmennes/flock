@@ -1,17 +1,34 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use super::format::{self, MISSING};
-use super::{charts, panel};
-use crate::app::{App, SortColumn, known_total_tokens};
-use crate::model::{Attention, AttentionSource, EpochMillis, Session};
-use crate::search::{self, Field, SessionMatch};
+use super::{charts, header, panel};
+use crate::app::{
+    App, Fold, GroupRow, SessionRow, SortColumn, SubagentRow, TableRow, ViewMode,
+    known_total_tokens,
+};
+use crate::model::{Attention, AttentionSource, EpochMillis, Session, Subagent};
+use crate::search::{self, Field, SessionMatch, SubagentMatch};
 
 const COLUMN_SPACING: u16 = 1;
+const TABLE_HEADER_ROWS: u16 = 1;
 const BORDER_COLOUR: Color = Color::Blue;
+const EMPTY_STATE: &str = "    ᵛ
+  ᵛ   ᵛ
+ᵛ       ᵛ
+
+no agents in the air";
+const EMPTY_STATE_ART_COLOUR: Color = Color::Cyan;
+const FOLDED_MARKER: &str = "▸ ";
+const EXPANDED_MARKER: &str = "▾ ";
+/// Keeps leaf names aligned with the names after a fold marker.
+const NO_MARKER: &str = "  ";
+const RUNNING_ICON: &str = "● ";
+const DONE_ICON: &str = "✓ ";
+const SUMMARY_SEPARATOR: &str = " · ";
 
 /// Declared in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -113,7 +130,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if app.sessions().is_empty() {
-        frame.render_widget(Paragraph::new("No running agent sessions").dim(), inner);
+        render_empty_state(frame, inner);
         return;
     }
     if app.selected_index().is_none() {
@@ -124,23 +141,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let widths = column_widths(&columns, inner.width);
     let header = Row::new(columns.iter().map(|&column| header_cell(app, column))).bold();
     let now = format::now();
-    let rows = app.visible_sessions().map(|(session, session_match)| {
-        let cell_context = CellContext {
-            app,
-            session,
-            session_match,
-            now,
-        };
-        let cells: Vec<Cell> = columns
-            .iter()
-            .zip(&widths)
-            .map(|(&column, &width)| cell_context.cell(column, width))
-            .collect();
-        let row = Row::new(cells);
-        if session.attention.is_inbox() {
-            return row.bold();
+    let rows = app.rows().iter().map(|row| match row {
+        TableRow::Session(session_row) => {
+            session_table_row(app, session_row, &columns, &widths, now)
         }
-        row
+        TableRow::Group(group_row) => group_table_row(app, group_row, &columns),
+        TableRow::Subagent(subagent_row) => subagent_table_row(app, subagent_row, &columns, now),
+        TableRow::EarlierSubagents(_) => Row::new(columns.iter().map(|_| empty_cell())),
     });
     let table = Table::new(rows, widths.iter().copied().map(Constraint::Length))
         .header(header)
@@ -148,6 +155,290 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
     let mut state = TableState::new().with_selected(app.selected_index());
     frame.render_stateful_widget(table, inner, &mut state);
+    let layout = ColumnLayout {
+        columns: &columns,
+        widths: &widths,
+    };
+    draw_spanning_text(frame, inner, app, &layout, state.offset());
+}
+
+struct ColumnLayout<'a> {
+    columns: &'a [Column],
+    widths: &'a [u16],
+}
+
+impl ColumnLayout<'_> {
+    /// Offset of `column` from the table's left edge, or the table width when it is hidden.
+    fn x_of(&self, column: Column) -> u16 {
+        let mut x = 0;
+        for (&shown, &width) in self.columns.iter().zip(self.widths) {
+            if shown == column {
+                return x;
+            }
+            x += width + COLUMN_SPACING;
+        }
+        x.saturating_sub(COLUMN_SPACING)
+    }
+
+    /// Where the text columns end: the first numeric column, or the table's right edge.
+    fn text_end(&self) -> u16 {
+        let first_numeric = self.columns.iter().find(|column| column.is_numeric());
+        first_numeric.map_or_else(
+            || self.x_of(Column::Task),
+            |&column| self.x_of(column).saturating_sub(COLUMN_SPACING),
+        )
+    }
+}
+
+/// Group, subagent and `+N earlier` rows describe themselves in one line that runs across the
+/// text columns. A table cell cannot span columns, so the line is drawn over the table.
+fn draw_spanning_text(
+    frame: &mut Frame,
+    inner: Rect,
+    app: &App,
+    layout: &ColumnLayout,
+    first_shown_row: usize,
+) {
+    let body_top = inner.y + TABLE_HEADER_ROWS;
+    let body_height = usize::from(inner.height.saturating_sub(TABLE_HEADER_ROWS));
+    let text_end = layout.text_end();
+    let shown_rows = app
+        .rows()
+        .iter()
+        .enumerate()
+        .skip(first_shown_row)
+        .take(body_height);
+    for (row_index, row) in shown_rows {
+        let Some((start_column, line)) = spanning_line(app, row) else {
+            continue;
+        };
+        let start = layout.x_of(start_column);
+        let y = body_top + u16::try_from(row_index - first_shown_row).unwrap_or(u16::MAX);
+        frame
+            .buffer_mut()
+            .set_line(inner.x + start, y, &line, text_end.saturating_sub(start));
+    }
+}
+
+fn spanning_line(app: &App, row: &TableRow) -> Option<(Column, Line<'static>)> {
+    match row {
+        TableRow::Session(_) => None,
+        TableRow::Group(group_row) => {
+            let members: Vec<&Session> = group_row
+                .session_indices
+                .iter()
+                .map(|&session_index| &app.sessions()[session_index])
+                .collect();
+            Some((Column::State, group_name_line(group_row, &members)))
+        }
+        TableRow::Subagent(subagent_row) => {
+            let subagent =
+                &app.sessions()[subagent_row.session_index].subagents[subagent_row.subagent_index];
+            Some((Column::Name, subagent_name_line(subagent_row, subagent)))
+        }
+        TableRow::EarlierSubagents(earlier_row) => Some((
+            Column::Name,
+            Line::from(vec![
+                earlier_row.tree_prefix.clone().dim(),
+                format!("+{} earlier", earlier_row.hidden_count).dim(),
+            ]),
+        )),
+    }
+}
+
+/// The mark's birds centre line by line, so the V keeps its shape at any width.
+fn render_empty_state(frame: &mut Frame, area: Rect) {
+    let mut lines: Vec<Line> = EMPTY_STATE
+        .lines()
+        .map(|line| Line::from(line.trim_start().fg(EMPTY_STATE_ART_COLOUR)))
+        .collect();
+    if let Some(text_line) = lines.last_mut() {
+        *text_line = text_line
+            .clone()
+            .style(Style::new().add_modifier(Modifier::DIM));
+    }
+    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let [centred_area] = Layout::vertical([Constraint::Length(height)])
+        .flex(Flex::Center)
+        .areas(area);
+    frame.render_widget(Paragraph::new(lines).centered(), centred_area);
+}
+
+fn session_table_row(
+    app: &App,
+    session_row: &SessionRow,
+    columns: &[Column],
+    widths: &[u16],
+    now: EpochMillis,
+) -> Row<'static> {
+    let session = &app.sessions()[session_row.session_index];
+    let cell_context = CellContext {
+        app,
+        session,
+        session_row,
+        session_match: &session_row.session_match,
+        now,
+    };
+    let cells: Vec<Cell> = columns
+        .iter()
+        .zip(widths)
+        .map(|(&column, &width)| cell_context.cell(column, width))
+        .collect();
+    let row = Row::new(cells);
+    if session.attention.is_inbox() {
+        return row.bold();
+    }
+    row
+}
+
+fn group_table_row(app: &App, group_row: &GroupRow, columns: &[Column]) -> Row<'static> {
+    let members: Vec<&Session> = group_row
+        .session_indices
+        .iter()
+        .map(|&session_index| &app.sessions()[session_index])
+        .collect();
+    let cells = columns.iter().map(|&column| match column {
+        Column::Tokens => aligned_cell(
+            column,
+            Line::from(format::compact_count(
+                members
+                    .iter()
+                    .filter_map(|session| known_total_tokens(session))
+                    .sum(),
+            )),
+        ),
+        Column::Cost => aligned_cell(column, Line::from(cost_sum(&members))),
+        _ => empty_cell(),
+    });
+    Row::new(cells.collect::<Vec<_>>())
+}
+
+fn group_name_line(group_row: &GroupRow, members: &[&Session]) -> Line<'static> {
+    let marker = if group_row.is_expanded {
+        EXPANDED_MARKER
+    } else {
+        FOLDED_MARKER
+    };
+    let session_count = members.len();
+    let session_noun = if session_count == 1 {
+        "session"
+    } else {
+        "sessions"
+    };
+    let inbox_count = members
+        .iter()
+        .filter(|session| session.attention.is_inbox())
+        .count();
+    let mut spans = vec![
+        marker.into(),
+        group_row.group.label.clone().bold(),
+        format!(
+            "  {session_count} {session_noun}{SUMMARY_SEPARATOR}{}{SUMMARY_SEPARATOR}",
+            header::total_cost(members)
+        )
+        .dim(),
+    ];
+    let inbox = format!("{inbox_count} need you");
+    spans.push(if inbox_count > 0 {
+        inbox.red().bold()
+    } else {
+        inbox.dim()
+    });
+    Line::from(spans)
+}
+
+fn cost_sum(sessions: &[&Session]) -> String {
+    let known_costs: Vec<f64> = sessions
+        .iter()
+        .filter_map(|session| session.estimated_cost_usd)
+        .collect();
+    if known_costs.is_empty() {
+        return MISSING.to_owned();
+    }
+    format::cost_amount(known_costs.iter().sum())
+}
+
+fn subagent_table_row(
+    app: &App,
+    subagent_row: &SubagentRow,
+    columns: &[Column],
+    now: EpochMillis,
+) -> Row<'static> {
+    let subagent =
+        &app.sessions()[subagent_row.session_index].subagents[subagent_row.subagent_index];
+    let cells = columns.iter().map(|&column| match column {
+        Column::Tokens => aligned_cell(
+            column,
+            Line::from(
+                Some(subagent.tokens.total())
+                    .filter(|&total| total > 0)
+                    .map_or_else(|| MISSING.to_owned(), format::compact_count),
+            ),
+        ),
+        Column::Cost => aligned_cell(
+            column,
+            Line::from(
+                subagent
+                    .estimated_cost_usd
+                    .map_or_else(|| MISSING.to_owned(), format::cost_amount),
+            ),
+        ),
+        Column::Age => aligned_cell(
+            column,
+            Line::from(
+                subagent
+                    .last_activity_at
+                    .map_or_else(|| MISSING.to_owned(), |since| format::age(since, now)),
+            ),
+        ),
+        _ => empty_cell(),
+    });
+    Row::new(cells.collect::<Vec<_>>())
+}
+
+/// `├─ ● Explore find the auth handlers`, with the description dimmed.
+fn subagent_name_line(subagent_row: &SubagentRow, subagent: &Subagent) -> Line<'static> {
+    let no_highlights: &[u32] = &[];
+    let highlights = |field: Field| {
+        subagent_row
+            .subagent_match
+            .as_ref()
+            .map_or(no_highlights, |subagent_match: &SubagentMatch| {
+                subagent_match.highlights(field)
+            })
+            .to_vec()
+    };
+    let icon = if subagent.is_running {
+        RUNNING_ICON.green()
+    } else {
+        DONE_ICON.dim()
+    };
+    let mut spans = vec![subagent_row.tree_prefix.clone().dim(), icon];
+    spans.extend(
+        owned_line(highlighted(
+            &subagent.agent_type,
+            &highlights(Field::AgentType),
+        ))
+        .spans,
+    );
+    if let Some(description) = &subagent.description {
+        spans.push(" ".into());
+        spans.extend(
+            owned_line(highlighted(
+                description,
+                &highlights(Field::AgentDescription),
+            ))
+            .spans
+            .into_iter()
+            .map(|span| span.dim()),
+        );
+    }
+    Line::from(spans)
+}
+
+/// ratatui's `Table` skips a `Cell::default()`, shifting the cells after it one column left.
+fn empty_cell() -> Cell<'static> {
+    Cell::from("")
 }
 
 /// The most important columns whose minimum widths fit, in display order. State and name
@@ -222,6 +513,7 @@ fn aligned_cell(column: Column, line: Line<'static>) -> Cell<'static> {
 struct CellContext<'a> {
     app: &'a App,
     session: &'a Session,
+    session_row: &'a SessionRow,
     session_match: &'a SessionMatch,
     now: EpochMillis,
 }
@@ -272,13 +564,22 @@ impl CellContext<'_> {
             Some(title) => highlighted(title, self.session_match.highlights(Field::Title)),
             None => highlighted(&session.name, self.session_match.highlights(Field::Name)),
         };
-        let name = owned_line(name);
-        if session.collect_errors.is_empty() {
-            return name;
+        let mut spans = vec![Span::raw(self.fold_marker())];
+        if !session.collect_errors.is_empty() {
+            spans.push(Span::styled("! ", Style::new().fg(Color::LightRed).bold()));
         }
-        let mut spans = vec![Span::styled("! ", Style::new().fg(Color::LightRed).bold())];
-        spans.extend(name.spans);
+        spans.extend(owned_line(name).spans);
         Line::from(spans)
+    }
+
+    fn fold_marker(&self) -> &'static str {
+        match self.session_row.fold {
+            Fold::Folded => FOLDED_MARKER,
+            Fold::Expanded => EXPANDED_MARKER,
+            Fold::Leaf if self.app.view() == ViewMode::Tree => NO_MARKER,
+            Fold::Leaf if self.session_row.group_row.is_some() => NO_MARKER,
+            Fold::Leaf => "",
+        }
     }
 
     /// While a query is active, the directory is shown as the search matched it, `~/…`, cut
@@ -304,11 +605,35 @@ impl CellContext<'_> {
         } else {
             (Field::CurrentTask, session.current_task.as_deref())
         };
-        owned_line(highlighted(
+        let task = owned_line(highlighted(
             task_or_reason.unwrap_or_default(),
             self.session_match.highlights(task_field),
-        ))
+        ));
+        if self.session_row.fold != Fold::Folded {
+            return task;
+        }
+        let mut spans = vec![format!("{}  ", subagent_summary(&session.subagents)).dim()];
+        spans.extend(task.spans);
+        Line::from(spans)
     }
+}
+
+/// `27 subagents · 2 running`.
+fn subagent_summary(subagents: &[Subagent]) -> String {
+    let running_count = subagents
+        .iter()
+        .filter(|subagent| subagent.is_running)
+        .count();
+    let noun = if subagents.len() == 1 {
+        "subagent"
+    } else {
+        "subagents"
+    };
+    let mut summary = format!("{} {noun}", subagents.len());
+    if running_count > 0 {
+        summary.push_str(&format!("{SUMMARY_SEPARATOR}{running_count} running"));
+    }
+    summary
 }
 
 fn context_line(session: &Session) -> Line<'static> {

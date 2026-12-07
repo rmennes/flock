@@ -1,20 +1,30 @@
+mod folding;
+mod grouping;
+mod rows;
 mod sorting;
+mod subagent_tree;
 #[cfg(test)]
 pub(crate) mod test_sessions;
 mod token_rate;
+mod view_mode;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
 pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_total_tokens};
 pub use token_rate::{TOKEN_RATE_HISTORY_LEN, TokenRateHistory};
+pub use view_mode::ViewMode;
 
 use crate::jump::JumpOutcome;
-use crate::model::{Location, Session};
+use crate::model::{Location, Session, Subagent};
 use crate::provider::{self, Provider};
 use crate::search::{QueryInput, Searcher, SessionMatch};
+use folding::{FoldKey, FoldState};
+use grouping::ProjectResolver;
+use rows::RowSource;
 
 const JUMP_STATUS_LIFETIME: Duration = Duration::from_secs(5);
 
@@ -25,11 +35,16 @@ pub struct App {
     searcher: Searcher,
     /// `Some` while the search bar is open.
     search_query: Option<QueryInput>,
-    /// The sessions on screen, in display order; without a query, every session.
-    visible_rows: Vec<SessionMatch>,
+    /// The sessions the query matched, in display order; without a query, every session.
+    session_matches: Vec<SessionMatch>,
+    /// The table as drawn: sessions arranged by the view, with group and subagent rows.
+    rows: Vec<TableRow>,
     selected_row: usize,
     /// Applies whenever no query ranks the rows by relevance.
     sort_order: SortOrder,
+    view: ViewMode,
+    fold_state: FoldState,
+    projects: ProjectResolver,
     token_rates: TokenRateHistory,
     /// `Some` while the full-screen view of the selected session is open.
     detail_view: Option<DetailView>,
@@ -96,9 +111,13 @@ impl App {
             searcher: Searcher::new(home.clone()),
             home,
             search_query: None,
-            visible_rows: Vec::new(),
+            session_matches: Vec::new(),
+            rows: Vec::new(),
             selected_row: 0,
             sort_order: SortOrder::default(),
+            view: ViewMode::default(),
+            fold_state: FoldState::default(),
+            projects: ProjectResolver::default(),
             token_rates: TokenRateHistory::default(),
             detail_view: None,
             detail_viewport: DetailViewport::default(),
@@ -112,6 +131,16 @@ impl App {
         }
     }
 
+    pub fn with_view(mut self, view: ViewMode) -> Self {
+        self.view = view;
+        self
+    }
+
+    pub fn with_sort_order(mut self, sort_order: SortOrder) -> Self {
+        self.sort_order = sort_order;
+        self
+    }
+
     /// Quits once a jump succeeds, for running flock as a popup.
     pub fn exit_on_jump(mut self) -> Self {
         self.should_exit_on_jump = true;
@@ -123,7 +152,7 @@ impl App {
     /// session to its new position; if it ended, the row at the same position is selected
     /// and the detail view, if open, closes.
     pub fn refresh(&mut self) {
-        let selected_session_id = self.selected_session_id();
+        let selected = self.selected_row_identity();
         match provider::collect_all(&mut self.providers) {
             Ok(sessions) => {
                 self.sessions = sessions;
@@ -132,8 +161,8 @@ impl App {
             }
             Err(error) => self.refresh_error = Some(format!("{error:#}")),
         }
-        self.rebuild_visible_rows();
-        self.reselect(selected_session_id);
+        self.rebuild_rows();
+        self.reselect(selected);
         self.close_detail_view_if_its_session_ended();
     }
 
@@ -217,23 +246,49 @@ impl App {
         &self.sessions
     }
 
-    /// The sessions on screen, in display order, with what the search matched in each.
+    /// The sessions the search matched, in display order, folded or not, with what the
+    /// search matched in each.
     pub fn visible_sessions(&self) -> impl Iterator<Item = (&Session, &SessionMatch)> {
-        self.visible_rows
+        self.session_matches
             .iter()
-            .map(|row| (&self.sessions[row.session_index], row))
+            .map(|session_match| (&self.sessions[session_match.session_index], session_match))
+    }
+
+    pub fn rows(&self) -> &[TableRow] {
+        &self.rows
     }
 
     pub fn selected_index(&self) -> Option<usize> {
-        if self.visible_rows.is_empty() {
+        if self.rows.is_empty() {
             return None;
         }
         Some(self.selected_row)
     }
 
+    pub fn selected_row(&self) -> Option<&TableRow> {
+        self.selected_index().map(|index| &self.rows[index])
+    }
+
+    /// The session the selected row shows or belongs to, or the only member of a selected
+    /// group; `None` for a group of several sessions.
     pub fn selected_session(&self) -> Option<&Session> {
-        self.selected_index()
-            .map(|index| &self.sessions[self.visible_rows[index].session_index])
+        let session_index = match self.selected_row()? {
+            TableRow::Group(row) => match row.session_indices.as_slice() {
+                [only_member] => *only_member,
+                _ => return None,
+            },
+            row => row.session_index()?,
+        };
+        Some(&self.sessions[session_index])
+    }
+
+    pub fn selected_subagent(&self) -> Option<&Subagent> {
+        let TableRow::Subagent(row) = self.selected_row()? else {
+            return None;
+        };
+        self.sessions[row.session_index]
+            .subagents
+            .get(row.subagent_index)
     }
 
     /// The search bar's text, or `None` when the bar is closed.
@@ -249,6 +304,10 @@ impl App {
 
     pub fn sort_order(&self) -> SortOrder {
         self.sort_order
+    }
+
+    pub fn view(&self) -> ViewMode {
+        self.view
     }
 
     pub fn token_rates(&self) -> &TokenRateHistory {
@@ -292,9 +351,124 @@ impl App {
             KeyCode::Char('/') => self.search_query = Some(QueryInput::default()),
             KeyCode::Char('s') => self.change_sort_order(self.sort_order.with_next_column()),
             KeyCode::Char('S') => self.change_sort_order(self.sort_order.reversed()),
+            KeyCode::Char('v') => self.change_view(self.view.next()),
+            KeyCode::Char(' ') => self.toggle_selected_fold(),
+            KeyCode::Char('l') | KeyCode::Right => self.expand_selected(),
+            KeyCode::Char('h') | KeyCode::Left => self.collapse_selected_or_select_parent(),
+            KeyCode::Char('+') => self.set_every_fold(true),
+            KeyCode::Char('-') => self.set_every_fold(false),
             KeyCode::Tab | KeyCode::Char('i') => self.open_detail_view(),
-            KeyCode::Enter => self.request_jump_to_selected(),
+            KeyCode::Enter => self.activate_selected(),
             _ => {}
+        }
+    }
+
+    fn change_view(&mut self, view: ViewMode) {
+        let selected = self.selected_row_identity();
+        self.view = view;
+        self.rebuild_rows();
+        self.reselect(selected);
+    }
+
+    /// Enter jumps to the selected row's session; a group of several sessions or a
+    /// `+N earlier` row has no single session, so it unfolds instead.
+    fn activate_selected(&mut self) {
+        match self.selected_row() {
+            Some(TableRow::EarlierSubagents(_)) => self.expand_selected(),
+            Some(TableRow::Group(row)) if row.session_indices.len() > 1 => {
+                self.toggle_selected_fold();
+            }
+            _ => self.request_jump_to_selected(),
+        }
+    }
+
+    /// On a subagent row, Space folds the session it belongs to.
+    fn toggle_selected_fold(&mut self) {
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        if let TableRow::Subagent(subagent_row) = row {
+            let session_id = self.sessions[subagent_row.session_index].session_id.clone();
+            self.set_fold(FoldKey::Session(session_id), false);
+            return;
+        }
+        if let Some((key, is_expanded)) = self.fold_of(row) {
+            self.set_fold(key, !is_expanded);
+        }
+    }
+
+    fn expand_selected(&mut self) {
+        let fold = self.selected_row().and_then(|row| self.fold_of(row));
+        if let Some((key, false)) = fold {
+            self.set_fold(key, true);
+        }
+    }
+
+    fn collapse_selected_or_select_parent(&mut self) {
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        if let Some((key, true)) = self.fold_of(row) {
+            self.set_fold(key, false);
+            return;
+        }
+        if let Some(parent_row) = row.parent_row() {
+            self.selected_row = parent_row;
+        }
+    }
+
+    /// Unfolds or folds every session with subagents in the tree view, or every group in
+    /// the grouped views.
+    fn set_every_fold(&mut self, is_expanded: bool) {
+        let keys: Vec<FoldKey> = match self.view {
+            ViewMode::Flat => Vec::new(),
+            ViewMode::Tree => self
+                .visible_sessions()
+                .filter(|(session, _)| !session.subagents.is_empty())
+                .map(|(session, _)| FoldKey::Session(session.session_id.clone()))
+                .collect(),
+            ViewMode::Project | ViewMode::Host => self
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    TableRow::Group(group_row) => Some(FoldKey::Group(group_row.group.key.clone())),
+                    _ => None,
+                })
+                .collect(),
+        };
+        let selected = self.selected_row_identity();
+        for key in keys {
+            self.fold_state.set_expanded(key, is_expanded);
+        }
+        self.rebuild_rows();
+        self.reselect(selected);
+    }
+
+    fn set_fold(&mut self, key: FoldKey, is_expanded: bool) {
+        let selected = self.selected_row_identity();
+        self.fold_state.set_expanded(key, is_expanded);
+        self.rebuild_rows();
+        self.reselect(selected);
+    }
+
+    /// The fold a row controls and whether it is currently unfolded.
+    fn fold_of(&self, row: &TableRow) -> Option<(FoldKey, bool)> {
+        match row {
+            TableRow::Group(group_row) => Some((
+                FoldKey::Group(group_row.group.key.clone()),
+                group_row.is_expanded,
+            )),
+            TableRow::Session(session_row) if session_row.fold != Fold::Leaf => Some((
+                FoldKey::Session(self.sessions[session_row.session_index].session_id.clone()),
+                session_row.fold == Fold::Expanded,
+            )),
+            TableRow::EarlierSubagents(earlier_row) => Some((
+                FoldKey::EarlierSubagents(
+                    self.sessions[earlier_row.session_index].session_id.clone(),
+                ),
+                false,
+            )),
+            TableRow::Session(_) | TableRow::Subagent(_) => None,
         }
     }
 
@@ -352,10 +526,10 @@ impl App {
     }
 
     fn change_sort_order(&mut self, sort_order: SortOrder) {
-        let selected_session_id = self.selected_session_id();
+        let selected = self.selected_row_identity();
         self.sort_order = sort_order;
-        self.rebuild_visible_rows();
-        self.reselect(selected_session_id);
+        self.rebuild_rows();
+        self.reselect(selected);
     }
 
     fn handle_search_key(&mut self, key: KeyEvent) {
@@ -382,28 +556,71 @@ impl App {
         let previous_text = query.text().to_owned();
         query.handle_key(key);
         if query.text() != previous_text {
-            self.rebuild_visible_rows();
-            self.selected_row = 0;
+            self.rebuild_rows();
+            self.select_best_match();
         }
     }
 
-    fn close_search(&mut self) {
-        let selected_session_id = self.selected_session_id();
-        self.search_query = None;
-        self.rebuild_visible_rows();
-        self.reselect(selected_session_id);
+    /// The best match is the first session row; in grouped views a header precedes it.
+    fn select_best_match(&mut self) {
+        self.selected_row = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, TableRow::Session(_)))
+            .unwrap_or(0);
     }
 
-    /// A query ranks the rows by relevance; without one the sort order applies.
-    fn rebuild_visible_rows(&mut self) {
+    fn close_search(&mut self) {
+        let selected = self.selected_row_identity();
+        self.search_query = None;
+        self.rebuild_rows();
+        self.reselect(selected);
+    }
+
+    /// A query ranks the sessions by relevance; without one the sort order applies. The
+    /// view then arranges them into rows.
+    fn rebuild_rows(&mut self) {
+        self.rebuild_session_matches();
+        let groups = match self.view {
+            ViewMode::Project => self
+                .session_matches
+                .iter()
+                .map(|session_match| {
+                    self.projects
+                        .project_of(&self.sessions[session_match.session_index].cwd)
+                })
+                .collect(),
+            ViewMode::Host => self
+                .session_matches
+                .iter()
+                .map(|session_match| {
+                    grouping::host_of(&self.sessions[session_match.session_index].location)
+                })
+                .collect(),
+            ViewMode::Flat | ViewMode::Tree => Vec::new(),
+        };
+        let source = RowSource {
+            sessions: &self.sessions,
+            matches: &self.session_matches,
+            fold_state: &self.fold_state,
+            is_filtering: self.is_filtering(),
+        };
+        self.rows = match self.view {
+            ViewMode::Flat => rows::flat_rows(&source),
+            ViewMode::Tree => rows::tree_rows(&source),
+            ViewMode::Project | ViewMode::Host => rows::grouped_rows(&source, &groups),
+        };
+    }
+
+    fn rebuild_session_matches(&mut self) {
         let query = self.search_query.as_ref().map_or("", QueryInput::text);
-        self.visible_rows = self.searcher.search(&self.sessions, query);
+        self.session_matches = self.searcher.search(&self.sessions, query);
         if self.is_filtering() {
             return;
         }
         let sort_order = self.sort_order;
         let sessions = &self.sessions;
-        self.visible_rows.sort_by(|left, right| {
+        self.session_matches.sort_by(|left, right| {
             sort_order.compare(
                 &sessions[left.session_index],
                 &sessions[right.session_index],
@@ -411,14 +628,59 @@ impl App {
         });
     }
 
-    fn reselect(&mut self, session_id: Option<String>) {
-        let new_position = session_id.and_then(|session_id| {
-            self.visible_sessions()
-                .position(|(session, _)| session.session_id == session_id)
+    fn selected_row_identity(&self) -> Option<RowIdentity> {
+        self.selected_row().map(|row| self.identity_of(row))
+    }
+
+    fn identity_of(&self, row: &TableRow) -> RowIdentity {
+        let session_id = |session_index: usize| self.sessions[session_index].session_id.clone();
+        match row {
+            TableRow::Group(group_row) => RowIdentity::Group(group_row.group.key.clone()),
+            TableRow::Session(session_row) => {
+                RowIdentity::Session(session_id(session_row.session_index))
+            }
+            TableRow::Subagent(subagent_row) => RowIdentity::Subagent {
+                session_id: session_id(subagent_row.session_index),
+                agent_id: self.sessions[subagent_row.session_index].subagents
+                    [subagent_row.subagent_index]
+                    .agent_id
+                    .clone(),
+            },
+            TableRow::EarlierSubagents(earlier_row) => {
+                RowIdentity::EarlierSubagents(session_id(earlier_row.session_index))
+            }
+        }
+    }
+
+    /// Finds the row again after the rows were rebuilt. A row that is gone falls back to
+    /// its session, then to the group holding that session, then to the same position.
+    fn reselect(&mut self, identity: Option<RowIdentity>) {
+        let new_position = identity.and_then(|identity| {
+            self.position_of(&identity).or_else(|| {
+                let session_id = identity.session_id()?;
+                self.position_of(&RowIdentity::Session(session_id.to_owned()))
+                    .or_else(|| self.position_of_group_holding(session_id))
+            })
         });
         self.selected_row = new_position
             .unwrap_or(self.selected_row)
-            .min(self.visible_rows.len().saturating_sub(1));
+            .min(self.rows.len().saturating_sub(1));
+    }
+
+    fn position_of(&self, identity: &RowIdentity) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| self.identity_of(row) == *identity)
+    }
+
+    fn position_of_group_holding(&self, session_id: &str) -> Option<usize> {
+        self.rows.iter().position(|row| match row {
+            TableRow::Group(group_row) => group_row
+                .session_indices
+                .iter()
+                .any(|&session_index| self.sessions[session_index].session_id == session_id),
+            _ => false,
+        })
     }
 
     fn selected_session_id(&self) -> Option<String> {
@@ -451,7 +713,7 @@ impl App {
     }
 
     fn select_next(&mut self) {
-        if self.selected_row + 1 < self.visible_rows.len() {
+        if self.selected_row + 1 < self.rows.len() {
             self.selected_row += 1;
         }
     }
@@ -461,7 +723,7 @@ impl App {
     }
 
     fn select_next_inbox(&mut self) {
-        let row_count = self.visible_rows.len();
+        let row_count = self.rows.len();
         let selected = self.selected_row;
         let next_inbox = (1..=row_count)
             .map(|step| (selected + step) % row_count)
@@ -470,7 +732,7 @@ impl App {
     }
 
     fn select_previous_inbox(&mut self) {
-        let row_count = self.visible_rows.len();
+        let row_count = self.rows.len();
         let selected = self.selected_row;
         let previous_inbox = (1..=row_count)
             .map(|step| (selected + row_count - step) % row_count)
@@ -478,10 +740,39 @@ impl App {
         self.selected_row = previous_inbox.unwrap_or(selected);
     }
 
+    /// A session waiting for the user, or a folded group hiding one.
     fn is_inbox_row(&self, position: usize) -> bool {
-        self.sessions[self.visible_rows[position].session_index]
-            .attention
-            .is_inbox()
+        let is_inbox = |session_index: usize| self.sessions[session_index].attention.is_inbox();
+        match &self.rows[position] {
+            TableRow::Session(row) => is_inbox(row.session_index),
+            TableRow::Group(row) => {
+                !row.is_expanded && row.session_indices.iter().copied().any(is_inbox)
+            }
+            TableRow::Subagent(_) | TableRow::EarlierSubagents(_) => false,
+        }
+    }
+}
+
+/// What a selected row is, independent of where the rebuilt table puts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RowIdentity {
+    Group(String),
+    Session(String),
+    Subagent {
+        session_id: String,
+        agent_id: String,
+    },
+    EarlierSubagents(String),
+}
+
+impl RowIdentity {
+    fn session_id(&self) -> Option<&str> {
+        match self {
+            RowIdentity::Group(_) => None,
+            RowIdentity::Session(session_id)
+            | RowIdentity::Subagent { session_id, .. }
+            | RowIdentity::EarlierSubagents(session_id) => Some(session_id),
+        }
     }
 }
 
@@ -494,7 +785,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::model::Attention;
+    use crate::model::{Attention, EpochMillis};
     use crate::provider::FixedProvider;
 
     fn press(code: KeyCode) -> KeyEvent {
@@ -1208,5 +1499,498 @@ mod tests {
         finished_jump_status(&mut app, Err(anyhow::anyhow!("no window")));
 
         assert!(!app.should_quit());
+    }
+
+    fn subagent(agent_id: &str, is_running: bool) -> Subagent {
+        Subagent {
+            agent_id: agent_id.into(),
+            agent_type: "Explore".into(),
+            description: Some(format!("task of {agent_id}")),
+            is_running,
+            ..Subagent::default()
+        }
+    }
+
+    fn spawned_by(parent: &str, child: Subagent) -> Subagent {
+        Subagent {
+            parent_agent_id: Some(parent.into()),
+            ..child
+        }
+    }
+
+    fn with_subagents(session_id: &str, subagents: Vec<Subagent>) -> Session {
+        Session {
+            subagents,
+            ..session(session_id)
+        }
+    }
+
+    fn in_project(directory: &str, base: Session) -> Session {
+        Session {
+            cwd: format!("/nonexistent/{directory}").into(),
+            ..base
+        }
+    }
+
+    fn app_in_view(view: ViewMode, sessions: Vec<Session>) -> App {
+        let mut app = App::new(vec![Box::new(FixedProvider(sessions))]).with_view(view);
+        app.refresh();
+        app
+    }
+
+    /// `group:label`, `session:id`, `agent:id` or `earlier:N`, one per row.
+    fn row_labels(app: &App) -> Vec<String> {
+        app.rows()
+            .iter()
+            .map(|row| match row {
+                TableRow::Group(group_row) => format!("group:{}", group_row.group.label),
+                TableRow::Session(session_row) => {
+                    format!(
+                        "session:{}",
+                        app.sessions()[session_row.session_index].session_id
+                    )
+                }
+                TableRow::Subagent(subagent_row) => format!(
+                    "agent:{}",
+                    app.sessions()[subagent_row.session_index].subagents
+                        [subagent_row.subagent_index]
+                        .agent_id
+                ),
+                TableRow::EarlierSubagents(earlier_row) => {
+                    format!("earlier:{}", earlier_row.hidden_count)
+                }
+            })
+            .collect()
+    }
+
+    fn selected_label(app: &App) -> String {
+        row_labels(app)[app.selected_index().expect("a selected row")].clone()
+    }
+
+    fn select_label(app: &mut App, label: &str) {
+        let position = row_labels(app)
+            .iter()
+            .position(|row_label| row_label == label)
+            .unwrap_or_else(|| panic!("no row {label} in {:?}", row_labels(app)));
+        app.selected_row = position;
+    }
+
+    #[test]
+    fn v_cycles_through_the_four_views_starting_from_tree() {
+        let mut app = app_with_sessions(1);
+        let mut visited = vec![app.view()];
+
+        for _ in 0..4 {
+            app.handle_key(press(KeyCode::Char('v')));
+            visited.push(app.view());
+        }
+
+        assert_eq!(
+            visited,
+            [
+                ViewMode::Tree,
+                ViewMode::Project,
+                ViewMode::Host,
+                ViewMode::Flat,
+                ViewMode::Tree,
+            ]
+        );
+    }
+
+    #[test]
+    fn switching_views_keeps_the_selected_session() {
+        let mut app = app_with(vec![
+            in_project("alpha", session("a")),
+            in_project("beta", session("b")),
+        ]);
+        app.handle_key(press(KeyCode::Char('j')));
+
+        app.handle_key(press(KeyCode::Char('v')));
+
+        assert_eq!(app.view(), ViewMode::Project);
+        assert_eq!(selected_label(&app), "session:b");
+    }
+
+    #[test]
+    fn a_session_with_a_running_subagent_starts_unfolded_and_others_folded() {
+        let app = app_with(vec![
+            with_subagents("busy", vec![subagent("live", true)]),
+            with_subagents("done", vec![subagent("old", false)]),
+        ]);
+
+        assert_eq!(
+            row_labels(&app),
+            ["session:busy", "agent:live", "session:done"]
+        );
+    }
+
+    #[test]
+    fn flat_view_never_shows_subagents() {
+        let app = app_in_view(
+            ViewMode::Flat,
+            vec![with_subagents("busy", vec![subagent("live", true)])],
+        );
+
+        assert_eq!(row_labels(&app), ["session:busy"]);
+    }
+
+    #[test]
+    fn space_folds_and_unfolds_the_selected_session() {
+        let mut app = app_with(vec![with_subagents("busy", vec![subagent("live", true)])]);
+
+        app.handle_key(press(KeyCode::Char(' ')));
+        let folded = row_labels(&app);
+        app.handle_key(press(KeyCode::Char(' ')));
+
+        assert_eq!(folded, ["session:busy"]);
+        assert_eq!(row_labels(&app), ["session:busy", "agent:live"]);
+    }
+
+    #[test]
+    fn right_and_l_unfold_while_left_and_h_fold() {
+        let mut app = app_with(vec![with_subagents("done", vec![subagent("old", false)])]);
+        let mut row_counts = Vec::new();
+
+        for code in [
+            KeyCode::Right,
+            KeyCode::Left,
+            KeyCode::Char('l'),
+            KeyCode::Char('h'),
+        ] {
+            app.handle_key(press(code));
+            row_counts.push(app.rows().len());
+        }
+
+        assert_eq!(row_counts, [2, 1, 2, 1]);
+    }
+
+    #[test]
+    fn minus_folds_every_session_and_plus_unfolds_them_all() {
+        let mut app = app_with(vec![
+            with_subagents("a", vec![subagent("a-live", true)]),
+            with_subagents("b", vec![subagent("b-old", false)]),
+        ]);
+
+        app.handle_key(press(KeyCode::Char('-')));
+        let folded = row_labels(&app);
+        app.handle_key(press(KeyCode::Char('+')));
+
+        assert_eq!(folded, ["session:a", "session:b"]);
+        assert_eq!(
+            row_labels(&app),
+            ["session:a", "agent:a-live", "session:b", "agent:b-old"]
+        );
+    }
+
+    #[test]
+    fn plus_and_minus_fold_every_group_in_the_project_view() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", session("a")),
+                in_project("beta", session("b")),
+            ],
+        );
+
+        app.handle_key(press(KeyCode::Char('-')));
+        let folded = row_labels(&app);
+        app.handle_key(press(KeyCode::Char('+')));
+
+        assert_eq!(folded, ["group:alpha", "group:beta"]);
+        assert_eq!(row_labels(&app).len(), 4);
+    }
+
+    #[test]
+    fn fold_state_survives_a_refresh() {
+        let mut app = app_with_refreshes(vec![
+            vec![with_subagents("busy", vec![subagent("live", true)])],
+            vec![with_subagents(
+                "busy",
+                vec![subagent("live", true), subagent("new", true)],
+            )],
+        ]);
+        app.handle_key(press(KeyCode::Char(' ')));
+
+        app.refresh();
+
+        assert_eq!(row_labels(&app), ["session:busy"]);
+    }
+
+    #[test]
+    fn group_fold_state_survives_a_refresh() {
+        let mut app = App::new(vec![Box::new(ScriptedProvider(
+            vec![
+                vec![in_project("alpha", session("a"))],
+                vec![
+                    in_project("alpha", session("a")),
+                    in_project("alpha", session("b")),
+                ],
+            ]
+            .into(),
+        ))])
+        .with_view(ViewMode::Project);
+        app.refresh();
+        app.handle_key(press(KeyCode::Char(' ')));
+
+        app.refresh();
+
+        assert_eq!(row_labels(&app), ["group:alpha"]);
+    }
+
+    #[test]
+    fn left_on_a_subagent_selects_the_subagent_or_session_that_spawned_it() {
+        let mut app = app_with(vec![with_subagents(
+            "busy",
+            vec![
+                subagent("planner", false),
+                spawned_by("planner", subagent("worker", true)),
+            ],
+        )]);
+        select_label(&mut app, "agent:worker");
+
+        app.handle_key(press(KeyCode::Left));
+        let after_first = selected_label(&app);
+        app.handle_key(press(KeyCode::Char('h')));
+
+        assert_eq!(after_first, "agent:planner");
+        assert_eq!(selected_label(&app), "session:busy");
+        assert_eq!(app.rows().len(), 3, "moving to a parent folds nothing");
+    }
+
+    #[test]
+    fn left_on_a_session_in_a_group_selects_the_group_header() {
+        let mut app = app_in_view(ViewMode::Project, vec![in_project("alpha", session("a"))]);
+        select_label(&mut app, "session:a");
+
+        app.handle_key(press(KeyCode::Left));
+
+        assert_eq!(selected_label(&app), "group:alpha");
+    }
+
+    #[test]
+    fn space_on_a_subagent_folds_its_session_and_selects_it() {
+        let mut app = app_with(vec![with_subagents("busy", vec![subagent("live", true)])]);
+        select_label(&mut app, "agent:live");
+
+        app.handle_key(press(KeyCode::Char(' ')));
+
+        assert_eq!(row_labels(&app), ["session:busy"]);
+        assert_eq!(selected_label(&app), "session:busy");
+    }
+
+    fn finished_one_per_minute(count: u64) -> Vec<Subagent> {
+        (0..count)
+            .map(|index| Subagent {
+                last_activity_at: Some(EpochMillis(index * 60_000)),
+                ..subagent(&format!("done{index}"), false)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_unfolded_session_shows_three_recent_finished_subagents_behind_an_earlier_row() {
+        let mut subagents = finished_one_per_minute(5);
+        subagents.push(subagent("live", true));
+        let app = app_with(vec![with_subagents("busy", subagents)]);
+
+        assert_eq!(
+            row_labels(&app),
+            [
+                "session:busy",
+                "earlier:2",
+                "agent:done2",
+                "agent:done3",
+                "agent:done4",
+                "agent:live",
+            ]
+        );
+    }
+
+    #[test]
+    fn activating_the_earlier_row_shows_every_subagent() {
+        for key in [KeyCode::Char(' '), KeyCode::Enter, KeyCode::Right] {
+            let mut subagents = finished_one_per_minute(5);
+            subagents.push(subagent("live", true));
+            let mut app = app_with(vec![with_subagents("busy", subagents)]);
+            select_label(&mut app, "earlier:2");
+
+            app.handle_key(press(key));
+
+            assert_eq!(app.rows().len(), 7, "{key:?}");
+            assert!(
+                !row_labels(&app)
+                    .iter()
+                    .any(|label| label.starts_with("earlier"))
+            );
+            assert_eq!(selected_label(&app), "session:busy", "{key:?}");
+            assert_eq!(app.take_jump_request(), None);
+        }
+    }
+
+    #[test]
+    fn groups_are_ordered_by_their_most_urgent_member() {
+        let app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", session("alpha-busy")),
+                in_project("beta", waiting("beta-waiting")),
+                in_project(
+                    "alpha",
+                    Session {
+                        attention: Attention::Idle,
+                        ..session("alpha-idle")
+                    },
+                ),
+            ],
+        );
+
+        assert_eq!(
+            row_labels(&app),
+            [
+                "group:beta",
+                "session:beta-waiting",
+                "group:alpha",
+                "session:alpha-busy",
+                "session:alpha-idle",
+            ]
+        );
+    }
+
+    #[test]
+    fn equally_urgent_groups_follow_the_active_sort() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("cheap", costing("cheap-session", Some(0.5))),
+                in_project("pricey", costing("pricey-session", Some(8.0))),
+            ],
+        );
+
+        press_times(&mut app, 's', 5);
+
+        assert_eq!(
+            row_labels(&app),
+            [
+                "group:pricey",
+                "session:pricey-session",
+                "group:cheap",
+                "session:cheap-session",
+            ]
+        );
+    }
+
+    #[test]
+    fn search_keeps_the_group_header_and_selects_the_matching_session() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", session("abtop")),
+                in_project("beta", session("flock")),
+            ],
+        );
+        app.handle_key(press(KeyCode::Char('-')));
+        app.handle_key(press(KeyCode::Char('/')));
+
+        type_text(&mut app, "flock");
+
+        assert_eq!(row_labels(&app), ["group:beta", "session:flock"]);
+        assert_eq!(selected_label(&app), "session:flock");
+    }
+
+    #[test]
+    fn search_matches_subagents_on_type_and_description() {
+        let mut app = app_with(vec![
+            with_subagents(
+                "busy",
+                vec![
+                    subagent("reader", false),
+                    Subagent {
+                        agent_type: "code-reviewer".into(),
+                        ..subagent("reviewer", false)
+                    },
+                ],
+            ),
+            session("other"),
+        ]);
+        app.handle_key(press(KeyCode::Char('/')));
+
+        type_text(&mut app, "reviewer");
+
+        assert_eq!(row_labels(&app), ["session:busy", "agent:reviewer"]);
+    }
+
+    #[test]
+    fn enter_on_a_subagent_jumps_to_its_session() {
+        let mut app = app_with(vec![Session {
+            location: Location::Tmux { pane: "%7".into() },
+            cwd: "/work/busy".into(),
+            ..with_subagents("busy", vec![subagent("live", true)])
+        }]);
+        select_label(&mut app, "agent:live");
+
+        app.handle_key(press(KeyCode::Enter));
+
+        assert_eq!(
+            app.take_jump_request(),
+            Some(JumpRequest {
+                location: Location::Tmux { pane: "%7".into() },
+                cwd: "/work/busy".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn enter_on_a_group_of_one_jumps_to_its_session() {
+        let mut app = app_in_view(ViewMode::Project, vec![in_project("alpha", session("a"))]);
+
+        app.handle_key(press(KeyCode::Enter));
+
+        assert!(app.take_jump_request().is_some());
+    }
+
+    #[test]
+    fn enter_on_a_group_of_several_folds_it_instead_of_jumping() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", session("a")),
+                in_project("alpha", session("b")),
+            ],
+        );
+
+        app.handle_key(press(KeyCode::Enter));
+
+        assert_eq!(app.take_jump_request(), None);
+        assert_eq!(row_labels(&app), ["group:alpha"]);
+    }
+
+    #[test]
+    fn a_selected_subagent_is_exposed_for_the_detail_pane() {
+        let mut app = app_with(vec![with_subagents("busy", vec![subagent("live", true)])]);
+        select_label(&mut app, "agent:live");
+
+        assert_eq!(
+            app.selected_subagent()
+                .map(|selected| selected.agent_id.as_str()),
+            Some("live")
+        );
+        assert_eq!(selected_session_id(&app), Some("busy"));
+    }
+
+    #[test]
+    fn n_lands_on_a_folded_group_hiding_a_waiting_session() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", session("busy")),
+                in_project("beta", waiting("w")),
+            ],
+        );
+        app.handle_key(press(KeyCode::Char('-')));
+        app.handle_key(press(KeyCode::Char('j')));
+
+        app.handle_key(press(KeyCode::Char('n')));
+
+        assert_eq!(selected_label(&app), "group:beta");
     }
 }

@@ -45,8 +45,8 @@ fn render_dashboard(frame: &mut Frame, app: &App) {
         Constraint::Length(FOOTER_ROWS),
     ])
     .areas(frame.area());
-    let session_rows = u16::try_from(app.visible_sessions().count()).unwrap_or(u16::MAX);
-    let heights = layout::dashboard_heights(body_area.height, session_rows);
+    let table_rows = u16::try_from(app.rows().len()).unwrap_or(u16::MAX);
+    let heights = layout::dashboard_heights(body_area.height, table_rows);
     let [overview_area, table_area, detail_area] = Layout::vertical([
         Constraint::Length(heights.overview),
         Constraint::Length(heights.table),
@@ -60,9 +60,7 @@ fn render_dashboard(frame: &mut Frame, app: &App) {
     if let Some(query) = app.search_query() {
         search_bar::render(frame, search_bar_area, app, query);
     }
-    if let Some(session) = app.selected_session() {
-        detail::render(frame, detail_area, session);
-    }
+    detail::render(frame, detail_area, app);
     footer::render(frame, footer_area, app);
 }
 

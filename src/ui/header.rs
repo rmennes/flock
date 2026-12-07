@@ -1,13 +1,16 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Stylize;
+use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 
 use super::format::{self, COST_PREFIX, MISSING};
-use crate::app::{App, SortColumn, known_total_tokens};
+use crate::app::{App, known_total_tokens};
 use crate::model::Session;
 
 const SEPARATOR: &str = " · ";
+/// A tiny V formation of birds, flock's mark.
+pub const MARK: &str = "ᵛᵥᵛ";
+const ACCENT_COLOUR: Color = Color::Cyan;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inbox_count = app.inbox_count();
@@ -23,14 +26,19 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         "sessions"
     };
+    let all_sessions: Vec<&Session> = app.sessions().iter().collect();
     let spans = vec![
+        MARK.fg(ACCENT_COLOUR).bold(),
+        " ".into(),
         "flock".bold(),
         SEPARATOR.dim(),
         format!("{session_count} {session_noun}").into(),
         SEPARATOR.dim(),
         inbox,
         SEPARATOR.dim(),
-        total_cost(app.sessions()).into(),
+        total_cost(&all_sessions).into(),
+        SEPARATOR.dim(),
+        format!("view: {}", app.view().name()).dim(),
         SEPARATOR.dim(),
         sort_hint(app).dim(),
     ];
@@ -39,7 +47,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 
 /// Sums the costs that are known. A `+` marks the sum as a lower bound when a session has
 /// used tokens at a price flock does not know.
-fn total_cost(sessions: &[Session]) -> String {
+pub fn total_cost(sessions: &[&Session]) -> String {
     let known_costs: Vec<f64> = sessions
         .iter()
         .filter_map(|session| session.estimated_cost_usd)
@@ -62,20 +70,9 @@ fn sort_hint(app: &App) -> Span<'static> {
     let order = app.sort_order();
     Span::raw(format!(
         "sort: {} {}",
-        sort_label(order.column),
+        order.column.name(),
         format::sort_arrow(order.direction)
     ))
-}
-
-fn sort_label(column: SortColumn) -> &'static str {
-    match column {
-        SortColumn::Attention => "attention",
-        SortColumn::Name => "name",
-        SortColumn::Age => "age",
-        SortColumn::Context => "context",
-        SortColumn::Tokens => "tokens",
-        SortColumn::Cost => "cost",
-    }
 }
 
 #[cfg(test)]
@@ -102,20 +99,20 @@ mod tests {
             priced(None, 0),
         ];
 
-        assert_eq!(total_cost(&sessions), "≈$3.75");
+        assert_eq!(total_cost(&sessions.each_ref()), "≈$3.75");
     }
 
     #[test]
     fn total_cost_is_a_lower_bound_when_some_usage_has_no_price() {
         let sessions = [priced(Some(1.25), 10), priced(None, 10)];
 
-        assert_eq!(total_cost(&sessions), "≈$1.25+");
+        assert_eq!(total_cost(&sessions.each_ref()), "≈$1.25+");
     }
 
     #[test]
     fn total_cost_is_missing_when_nothing_is_priced() {
         let sessions = [priced(None, 10)];
 
-        assert_eq!(total_cost(&sessions), "≈$-");
+        assert_eq!(total_cost(&sessions.each_ref()), "≈$-");
     }
 }

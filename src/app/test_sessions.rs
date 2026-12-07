@@ -1,15 +1,18 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::model::{
-    Attention, AttentionSource, ContextUsage, EpochMillis, Location, Session, TokenUsage,
+    Attention, AttentionSource, ChatEntry, ChatRole, ContextUsage, EpochMillis, Location, Session,
+    Subagent, TokenUsage,
 };
 
 const MINUTE_MILLIS: u64 = 60_000;
 const CONTEXT_WINDOW: u64 = 200_000;
 
-/// Six live sessions covering every attention state, with usage, cost, context and
-/// conversation text filled in the way the Claude provider reports them. The last one has
-/// none of the new fields, like a session whose transcript has no replies yet.
+/// Six live sessions covering every attention state, with usage, cost, context, chat and
+/// subagents filled in the way the Claude provider reports them. The webapp session has 27
+/// subagents with 2 running, the flock session a nested tree, and the pipeline session only
+/// finished ones. The last session has none of the new fields, like a session whose
+/// transcript has no replies yet.
 pub fn realistic_sessions() -> Vec<Session> {
     let now = now_millis();
     let minutes_ago = |minutes: u64| Some(EpochMillis(now - minutes * MINUTE_MILLIS));
@@ -50,6 +53,32 @@ pub fn realistic_sessions() -> Vec<Session> {
                  the test suite to confirm nothing else depends on the old toast."
                     .into(),
             ),
+            recent_chat: chat(&[
+                (ChatRole::User, "The login form accepts empty passwords"),
+                (
+                    ChatRole::Assistant,
+                    "I'll look at the form validation first.",
+                ),
+                (ChatRole::Tool, "Read src/components/LoginForm.tsx"),
+                (ChatRole::Tool, "Grep validatePassword"),
+                (
+                    ChatRole::Assistant,
+                    "The password check only runs on blur, so submitting skips it. I'll move \
+                     it into the submit handler and keep the blur check for early feedback.",
+                ),
+                (ChatRole::Tool, "Edit src/components/LoginForm.tsx"),
+                (
+                    ChatRole::User,
+                    "Also validate the email field and show the error inline",
+                ),
+                (
+                    ChatRole::Assistant,
+                    "I added an email validator next to the password check.\n\n\
+                     The error now renders under the field instead of in a toast.",
+                ),
+                (ChatRole::Tool, "Bash npm test"),
+            ]),
+            subagents: webapp_subagents(now),
             location: Location::Rex {
                 block_id: "block:01a2".into(),
             },
@@ -81,6 +110,13 @@ pub fn realistic_sessions() -> Vec<Session> {
             waiting_reason: Some("input needed".into()),
             last_prompt: Some("Retry only on 429, not on other 4xx".into()),
             last_answer: Some("Should the retry budget be per request or per sync run?".into()),
+            recent_chat: chat(&[
+                (ChatRole::User, "Retry only on 429, not on other 4xx"),
+                (
+                    ChatRole::Assistant,
+                    "Should the retry budget be per request or per sync run?",
+                ),
+            ]),
             location: Location::JetBrains {
                 bundle_id: "com.jetbrains.goland".into(),
             },
@@ -110,6 +146,7 @@ pub fn realistic_sessions() -> Vec<Session> {
             attention_source: AttentionSource::Reported,
             current_task: Some("Edit src/ui/mod.rs".into()),
             last_prompt: Some("Build the abtop-style dashboard".into()),
+            subagents: flock_subagents(now),
             location: Location::Tmux { pane: "%4".into() },
             ..Session::default()
         },
@@ -137,6 +174,18 @@ pub fn realistic_sessions() -> Vec<Session> {
             attention_source: AttentionSource::Inferred,
             last_prompt: Some("Backfill March".into()),
             last_answer: Some("Backfilled 31 partitions; 0 failures.".into()),
+            subagents: (1..=4)
+                .map(|month| Subagent {
+                    agent_id: format!("backfill-{month}"),
+                    agent_type: "general-purpose".into(),
+                    description: Some(format!("Backfill partition batch {month}")),
+                    model: Some("claude-haiku-4-5".into()),
+                    tokens: tokens_of(30_000),
+                    estimated_cost_usd: Some(0.03),
+                    last_activity_at: Some(EpochMillis(now - (60 - month) * MINUTE_MILLIS)),
+                    ..Subagent::default()
+                })
+                .collect(),
             location: Location::App {
                 bundle_id: "com.orca.app".into(),
             },
@@ -178,6 +227,136 @@ pub fn realistic_sessions() -> Vec<Session> {
             ..Session::default()
         },
     ]
+}
+
+/// 25 finished helpers, one a minute, and two still running.
+fn webapp_subagents(now: u64) -> Vec<Subagent> {
+    const FINISHED_TASKS: [(&str, &str); 5] = [
+        ("Explore", "Find where forms validate input"),
+        (
+            "general-purpose",
+            "Check the password rules against the API",
+        ),
+        ("Explore", "List components that show toasts"),
+        ("code-reviewer", "Review the validator change"),
+        ("general-purpose", "Draft test cases for empty fields"),
+    ];
+    let mut subagents: Vec<Subagent> = (0..25_u64)
+        .map(|index| {
+            let (agent_type, description) = FINISHED_TASKS[index as usize % FINISHED_TASKS.len()];
+            Subagent {
+                agent_id: format!("webapp-done-{index}"),
+                agent_type: agent_type.into(),
+                description: Some(format!("{description} ({})", index + 1)),
+                model: Some("claude-sonnet-4-5".into()),
+                tokens: tokens_of(10_000 + index * 1_000),
+                estimated_cost_usd: Some(0.05),
+                started_at: Some(EpochMillis(now - (90 - index) * MINUTE_MILLIS)),
+                last_activity_at: Some(EpochMillis(now - (60 - index) * MINUTE_MILLIS)),
+                ..Subagent::default()
+            }
+        })
+        .collect();
+    subagents.extend([
+        Subagent {
+            agent_id: "webapp-live-1".into(),
+            agent_type: "Explore".into(),
+            description: Some("Find every form that posts credentials".into()),
+            model: Some("claude-haiku-4-5".into()),
+            is_running: true,
+            tokens: tokens_of(42_000),
+            estimated_cost_usd: Some(0.04),
+            started_at: Some(EpochMillis(now - 3 * MINUTE_MILLIS)),
+            last_activity_at: Some(EpochMillis(now - MINUTE_MILLIS)),
+            ..Subagent::default()
+        },
+        Subagent {
+            agent_id: "webapp-live-2".into(),
+            agent_type: "test-runner".into(),
+            description: Some("Run the auth test suite and report failures".into()),
+            model: Some("claude-sonnet-4-5".into()),
+            is_running: true,
+            tokens: tokens_of(8_000),
+            estimated_cost_usd: Some(0.02),
+            started_at: Some(EpochMillis(now - 2 * MINUTE_MILLIS)),
+            last_activity_at: Some(EpochMillis(now - MINUTE_MILLIS)),
+            ..Subagent::default()
+        },
+    ]);
+    subagents
+}
+
+/// A planner that spawned two explorers, one still running, next to a running reviewer.
+fn flock_subagents(now: u64) -> Vec<Subagent> {
+    let minutes_ago = |minutes: u64| Some(EpochMillis(now - minutes * MINUTE_MILLIS));
+    vec![
+        Subagent {
+            agent_id: "flock-plan".into(),
+            agent_type: "Plan".into(),
+            description: Some("Design the subagent tree view".into()),
+            model: Some("claude-opus-4-5".into()),
+            tokens: tokens_of(64_000),
+            estimated_cost_usd: Some(1.2),
+            started_at: minutes_ago(20),
+            last_activity_at: minutes_ago(12),
+            ..Subagent::default()
+        },
+        Subagent {
+            agent_id: "flock-read-abtop".into(),
+            agent_type: "Explore".into(),
+            description: Some("Read abtop's tree rendering".into()),
+            model: Some("claude-haiku-4-5".into()),
+            is_running: true,
+            parent_agent_id: Some("flock-plan".into()),
+            tokens: tokens_of(18_000),
+            estimated_cost_usd: Some(0.02),
+            started_at: minutes_ago(15),
+            last_activity_at: minutes_ago(1),
+        },
+        Subagent {
+            agent_id: "flock-widths".into(),
+            agent_type: "Explore".into(),
+            description: Some("Map ratatui table column widths".into()),
+            model: Some("claude-haiku-4-5".into()),
+            parent_agent_id: Some("flock-plan".into()),
+            tokens: tokens_of(9_500),
+            estimated_cost_usd: Some(0.01),
+            started_at: minutes_ago(14),
+            last_activity_at: minutes_ago(13),
+            ..Subagent::default()
+        },
+        Subagent {
+            agent_id: "flock-review".into(),
+            agent_type: "code-reviewer".into(),
+            description: Some("Review session_table.rs".into()),
+            model: Some("claude-sonnet-4-5".into()),
+            is_running: true,
+            tokens: tokens_of(21_000),
+            estimated_cost_usd: Some(0.11),
+            started_at: minutes_ago(4),
+            last_activity_at: minutes_ago(1),
+            ..Subagent::default()
+        },
+    ]
+}
+
+pub fn chat(entries: &[(ChatRole, &str)]) -> Vec<ChatEntry> {
+    entries
+        .iter()
+        .map(|&(role, text)| ChatEntry {
+            role,
+            text: text.into(),
+        })
+        .collect()
+}
+
+fn tokens_of(total: u64) -> TokenUsage {
+    TokenUsage {
+        input: total / 4,
+        output: total / 4,
+        cache_read: total / 2,
+        cache_write: 0,
+    }
 }
 
 fn context_of(used_tokens: u64) -> ContextUsage {
