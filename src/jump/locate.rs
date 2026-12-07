@@ -1,0 +1,492 @@
+use std::collections::HashMap;
+use std::process::Command;
+
+use anyhow::{Context, anyhow};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+use crate::model::Location;
+
+const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
+const JETBRAINS_BUNDLE_PREFIX: &str = "com.jetbrains.";
+const ITERM_TERM_PROGRAM: &str = "iTerm.app";
+const MAX_ANCESTOR_DEPTH: usize = 64;
+
+/// A process's environment variables. Empty values count as unset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environment(HashMap<String, String>);
+
+impl Environment {
+    /// Parses `KEY=VALUE` entries; values may contain spaces and further `=` signs.
+    pub fn from_entries<I, S>(entries: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let variables = entries
+            .into_iter()
+            .filter_map(|entry| {
+                let (key, value) = entry.as_ref().split_once('=')?;
+                Some((key.to_string(), value.to_string()))
+            })
+            .collect();
+        Self(variables)
+    }
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0
+            .get(key)
+            .map(String::as_str)
+            .filter(|value| !value.is_empty())
+    }
+}
+
+/// The view of running processes that [`locate_in`] needs, injectable for tests.
+pub trait ProcessTable {
+    /// The process's environment, or `None` when the process is gone.
+    fn environment(&mut self, pid: u32) -> Option<Environment>;
+    fn parent(&mut self, pid: u32) -> Option<u32>;
+    /// The controlling terminal as a device path such as `/dev/ttys007`.
+    fn controlling_tty(&mut self, pid: u32) -> anyhow::Result<Option<String>>;
+}
+
+/// Works out where the window of the agent running as `pid` lives, from its environment
+/// or, when that carries no marker, the nearest ancestor's.
+pub fn locate_in(processes: &mut impl ProcessTable, pid: u32) -> anyhow::Result<Location> {
+    let mut current = pid;
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        let Some(environment) = processes.environment(current) else {
+            return Ok(Location::Unknown);
+        };
+        let location = classify(&environment, || processes.controlling_tty(current))?;
+        if location != Location::Unknown {
+            return Ok(location);
+        }
+        match processes.parent(current) {
+            Some(parent) if parent > 1 && parent != current => current = parent,
+            _ => return Ok(Location::Unknown),
+        }
+    }
+    Ok(Location::Unknown)
+}
+
+/// Picks the most specific location the environment's markers support.
+pub fn classify(
+    environment: &Environment,
+    controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Location> {
+    // A pane started from an IDE terminal or iTerm2 carries that host's markers too,
+    // so the multiplexers win.
+    if let Some(location) = multiplexer_location(environment) {
+        return Ok(location);
+    }
+    let bundle_id = environment.get("__CFBundleIdentifier");
+    if environment.get("TERMINAL_EMULATOR") == Some(JETBRAINS_TERMINAL)
+        && let Some(bundle_id) = bundle_id
+    {
+        return Ok(Location::JetBrains {
+            bundle_id: bundle_id.to_string(),
+        });
+    }
+    if environment.get("TERM_PROGRAM") == Some(ITERM_TERM_PROGRAM)
+        && let Some(tty) = controlling_tty()?
+    {
+        return Ok(Location::ITerm { tty });
+    }
+    Ok(bundle_id.map_or(Location::Unknown, app_location))
+}
+
+fn multiplexer_location(environment: &Environment) -> Option<Location> {
+    if let Some(block_id) = environment.get("REX_BLOCK") {
+        return Some(Location::Rex {
+            block_id: block_id.to_string(),
+        });
+    }
+    if let Some(workspace_id) = environment.get("CMUX_WORKSPACE_ID") {
+        return Some(Location::Cmux {
+            workspace_id: workspace_id.to_string(),
+        });
+    }
+    let pane = environment
+        .get("TMUX_PANE")
+        .filter(|_| environment.get("TMUX").is_some())?;
+    Some(Location::Tmux {
+        pane: pane.to_string(),
+    })
+}
+
+/// Agents hosted inside a JetBrains IDE, such as its Claude plugin, belong to a
+/// project window just like the IDE's terminal does.
+fn app_location(bundle_id: &str) -> Location {
+    if bundle_id.starts_with(JETBRAINS_BUNDLE_PREFIX) {
+        return Location::JetBrains {
+            bundle_id: bundle_id.to_string(),
+        };
+    }
+    Location::App {
+        bundle_id: bundle_id.to_string(),
+    }
+}
+
+/// Turns `ps -o tty=` output into a device path; `??` means no controlling terminal.
+pub fn parse_tty(ps_output: &str) -> Option<String> {
+    let tty = ps_output.trim();
+    if tty.is_empty() || tty == "??" {
+        return None;
+    }
+    Some(format!("/dev/{tty}"))
+}
+
+/// Reads the running system. macOS exposes the environment of the user's own
+/// processes, which covers every agent flock shows.
+pub struct LiveProcessTable {
+    system: System,
+}
+
+impl LiveProcessTable {
+    pub fn new() -> anyhow::Result<Self> {
+        let system =
+            System::new().map_err(|error| anyhow!("opening the process table: {error}"))?;
+        Ok(Self { system })
+    }
+
+    fn refreshed_process(&mut self, pid: u32) -> Option<&sysinfo::Process> {
+        let pid = Pid::from_u32(pid);
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+        );
+        self.system.process(pid)
+    }
+}
+
+impl ProcessTable for LiveProcessTable {
+    fn environment(&mut self, pid: u32) -> Option<Environment> {
+        let process = self.refreshed_process(pid)?;
+        Some(Environment::from_entries(
+            process
+                .environ()
+                .iter()
+                .map(|entry| entry.to_string_lossy()),
+        ))
+    }
+
+    fn parent(&mut self, pid: u32) -> Option<u32> {
+        self.refreshed_process(pid)?.parent().map(Pid::as_u32)
+    }
+
+    fn controlling_tty(&mut self, pid: u32) -> anyhow::Result<Option<String>> {
+        let output = Command::new("ps")
+            .args(["-o", "tty=", "-p", &pid.to_string()])
+            .output()
+            .with_context(|| format!("reading the terminal of process {pid}"))?;
+        Ok(parse_tty(&String::from_utf8_lossy(&output.stdout)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn environment(entries: &[&str]) -> Environment {
+        Environment::from_entries(entries)
+    }
+
+    fn no_tty() -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn tty(device: &str) -> impl FnOnce() -> anyhow::Result<Option<String>> {
+        move || Ok(Some(device.to_string()))
+    }
+
+    fn classify_markers(
+        markers: &[&str],
+        controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
+    ) -> Location {
+        classify(&environment(markers), controlling_tty).expect("classify succeeds")
+    }
+
+    #[test]
+    fn environment_keeps_spaces_and_equals_signs_in_values() {
+        let parsed = environment(&["PROMPT=a b = c", "EMPTY=", "MALFORMED"]);
+
+        assert_eq!(parsed.get("PROMPT"), Some("a b = c"));
+        assert_eq!(parsed.get("EMPTY"), None);
+        assert_eq!(parsed.get("MALFORMED"), None);
+    }
+
+    #[test]
+    fn classify_reads_the_rex_block() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=rex",
+                "REX_BLOCK=block:01a2",
+                "REX_SESSION=session:01a1",
+            ],
+            no_tty,
+        );
+
+        assert_eq!(
+            location,
+            Location::Rex {
+                block_id: "block:01a2".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_prefers_rex_over_the_ide_that_launched_it() {
+        let location = classify_markers(
+            &[
+                "REX_BLOCK=block:01a2",
+                "TERMINAL_EMULATOR=JetBrains-JediTerm",
+                "__CFBundleIdentifier=com.jetbrains.goland",
+            ],
+            no_tty,
+        );
+
+        assert!(matches!(location, Location::Rex { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_cmux_over_tmux() {
+        let location = classify_markers(
+            &[
+                "CMUX_WORKSPACE_ID=ws-1",
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+            ],
+            no_tty,
+        );
+
+        assert_eq!(
+            location,
+            Location::Cmux {
+                workspace_id: "ws-1".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_prefers_the_tmux_pane_over_the_hosting_terminal() {
+        let location = classify_markers(
+            &[
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+                "TERM_PROGRAM=iTerm.app",
+            ],
+            tty("/dev/ttys001"),
+        );
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
+    }
+
+    #[test]
+    fn classify_ignores_a_tmux_pane_without_a_tmux_server() {
+        assert_eq!(
+            classify_markers(&["TMUX_PANE=%3"], no_tty),
+            Location::Unknown
+        );
+    }
+
+    #[test]
+    fn classify_reads_the_jetbrains_terminal() {
+        let location = classify_markers(
+            &[
+                "TERMINAL_EMULATOR=JetBrains-JediTerm",
+                "__CFBundleIdentifier=com.jetbrains.goland",
+            ],
+            no_tty,
+        );
+
+        assert_eq!(
+            location,
+            Location::JetBrains {
+                bundle_id: "com.jetbrains.goland".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_places_ide_hosted_agents_in_the_ide_window() {
+        let location = classify_markers(&["__CFBundleIdentifier=com.jetbrains.intellij"], no_tty);
+
+        assert_eq!(
+            location,
+            Location::JetBrains {
+                bundle_id: "com.jetbrains.intellij".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_reads_the_iterm_tty() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=iTerm.app",
+                "__CFBundleIdentifier=com.googlecode.iterm2",
+            ],
+            tty("/dev/ttys007"),
+        );
+
+        assert_eq!(
+            location,
+            Location::ITerm {
+                tty: "/dev/ttys007".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_falls_back_to_the_app_when_iterm_has_no_tty() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=iTerm.app",
+                "__CFBundleIdentifier=com.googlecode.iterm2",
+            ],
+            no_tty,
+        );
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.googlecode.iterm2".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_reports_a_failed_tty_lookup() {
+        let result = classify(&environment(&["TERM_PROGRAM=iTerm.app"]), || {
+            Err(anyhow!("ps not found"))
+        });
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn classify_reads_the_desktop_app() {
+        let location = classify_markers(
+            &["__CFBundleIdentifier=com.anthropic.claudefordesktop"],
+            no_tty,
+        );
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.anthropic.claudefordesktop".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_without_markers_is_unknown() {
+        assert_eq!(
+            classify_markers(&["HOME=/Users/me"], no_tty),
+            Location::Unknown
+        );
+    }
+
+    #[test]
+    fn parse_tty_prefixes_the_device_directory() {
+        assert_eq!(parse_tty("ttys009\n").as_deref(), Some("/dev/ttys009"));
+    }
+
+    #[test]
+    fn parse_tty_without_a_controlling_terminal_is_none() {
+        assert_eq!(parse_tty("??\n"), None);
+        assert_eq!(parse_tty(""), None);
+    }
+
+    #[derive(Default)]
+    struct FakeProcessTable {
+        environments: HashMap<u32, Environment>,
+        parents: HashMap<u32, u32>,
+    }
+
+    impl FakeProcessTable {
+        fn with_process(mut self, pid: u32, parent: u32, entries: &[&str]) -> Self {
+            self.environments.insert(pid, environment(entries));
+            self.parents.insert(pid, parent);
+            self
+        }
+    }
+
+    impl ProcessTable for FakeProcessTable {
+        fn environment(&mut self, pid: u32) -> Option<Environment> {
+            self.environments.get(&pid).cloned()
+        }
+
+        fn parent(&mut self, pid: u32) -> Option<u32> {
+            self.parents.get(&pid).copied()
+        }
+
+        fn controlling_tty(&mut self, _pid: u32) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    fn locate_pid_100(processes: &mut FakeProcessTable) -> Location {
+        locate_in(processes, 100).expect("locate succeeds")
+    }
+
+    #[test]
+    fn locate_uses_the_agents_own_markers_first() {
+        let mut processes = FakeProcessTable::default()
+            .with_process(100, 50, &["REX_BLOCK=block:own"])
+            .with_process(50, 1, &["REX_BLOCK=block:parent"]);
+
+        assert_eq!(
+            locate_pid_100(&mut processes),
+            Location::Rex {
+                block_id: "block:own".into()
+            }
+        );
+    }
+
+    #[test]
+    fn locate_walks_up_to_the_nearest_ancestor_with_markers() {
+        let mut processes = FakeProcessTable::default()
+            .with_process(100, 50, &["HOME=/Users/me"])
+            .with_process(50, 40, &[])
+            .with_process(
+                40,
+                1,
+                &["__CFBundleIdentifier=com.anthropic.claudefordesktop"],
+            );
+
+        assert_eq!(
+            locate_pid_100(&mut processes),
+            Location::App {
+                bundle_id: "com.anthropic.claudefordesktop".into()
+            }
+        );
+    }
+
+    #[test]
+    fn locate_stops_before_launchd() {
+        let mut processes = FakeProcessTable::default()
+            .with_process(100, 1, &[])
+            .with_process(1, 0, &["__CFBundleIdentifier=com.apple.launchd"]);
+
+        assert_eq!(locate_pid_100(&mut processes), Location::Unknown);
+    }
+
+    #[test]
+    fn locate_survives_a_parent_cycle() {
+        let mut processes = FakeProcessTable::default()
+            .with_process(100, 50, &[])
+            .with_process(50, 100, &[]);
+
+        assert_eq!(locate_pid_100(&mut processes), Location::Unknown);
+    }
+
+    #[test]
+    fn locate_of_a_vanished_process_is_unknown() {
+        assert_eq!(
+            locate_pid_100(&mut FakeProcessTable::default()),
+            Location::Unknown
+        );
+    }
+}
