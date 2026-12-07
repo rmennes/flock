@@ -14,7 +14,7 @@ abtop solves the *overview* part well, and flock takes it as its main inspiratio
 
 ## Mental model
 
-flock is a read-mostly observer. Each refresh, it combines several local signals into a single view of every session. It never sends anything to the agents.
+flock is a read-mostly observer. Each refresh, it combines several local signals into a single view of every session. It never writes to an agent's input; the only thing it ever does to an agent is an explicit, confirmed [action](#actions) such as killing it.
 
 ```mermaid
 flowchart LR
@@ -121,13 +121,21 @@ Top-level sessions record no parent session, so there is no tree across sessions
 
 The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable.
 
+## Actions
+
+Besides jumping, flock can act on the selected session, the way abtop can. Actions are for the agent you can see is wrong from the dashboard, such as one stuck in a loop or burning tokens, without hunting for its window first.
+
+**Kill** ends a session's process. It asks for confirmation first and names the session and process it is about to end, because it can't be undone. It sends a polite termination signal, so Claude Code can shut down cleanly, rather than a forced kill. Subagents run inside their session's process and can't be killed on their own, so killing from a subagent row targets the owning session, the same way a jump does.
+
+Before signalling, flock checks that the process ID still belongs to the process it discovered. A process that exited in the meantime may have had its ID reused, and flock must never signal an unrelated process. The result appears on the status line, and the session drops out of the table on the next refresh.
+
 ## Key decisions
 
 - **New codebase, abtop as reference.** flock is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.
 - **Claude Code only in v1.** Provider logic sits behind a provider abstraction, so Codex and OpenCode can follow. Claude is the only agent with an authoritative waiting signal today.
 - **Alerts stay inside the TUI.** The inbox count and highlighting are the alert. There are no desktop notifications, which keeps flock passive and non-intrusive.
 - **No hooks in v1.** The session file already reports why an agent is waiting, so flock needs no changes to the user's Claude settings.
-- **Local and read-only.** No network and no API keys. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
+- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit, confirmed key press. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
 - **Estimated cost, labelled as such.** A live per-message estimate beats an exact number that only appears after the session ends.
 
 ## Out of scope for v1
