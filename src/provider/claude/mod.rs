@@ -8,7 +8,9 @@ mod locations;
 mod pricing;
 mod session_file;
 mod settings;
+mod subagent_meta;
 mod subagents;
+mod timestamp;
 mod transcript;
 mod transcript_line;
 mod usage;
@@ -28,9 +30,8 @@ use attention::assess_attention;
 use liveness::{ProcessIdentity, ProcessStartTimes};
 use locations::LocationCache;
 use session_file::SessionFile;
-use subagents::SubagentUsage;
+use subagents::SessionSubagents;
 use transcript::{TranscriptSummary, TranscriptTail};
-use usage::UsageTotals;
 
 /// Sessions of Claude Code, read from the session files and transcripts it keeps in its
 /// config directories.
@@ -38,7 +39,7 @@ pub struct ClaudeProvider {
     home: Option<PathBuf>,
     config_dir_override: Option<PathBuf>,
     transcripts_by_session_id: HashMap<String, TranscriptTail>,
-    subagents_by_session_id: HashMap<String, SubagentUsage>,
+    subagents_by_session_id: HashMap<String, SessionSubagents>,
     locations: LocationCache,
 }
 
@@ -104,24 +105,15 @@ impl ClaudeProvider {
         }
     }
 
-    /// Reads the subagent transcripts of a session whose own transcript was located.
-    fn read_subagent_usage(&mut self, session_id: &str) -> anyhow::Result<UsageTotals> {
+    /// Reads the subagents of a session whose own transcript was located.
+    fn read_subagents(&mut self, session_id: &str) -> anyhow::Result<()> {
         let Some(tail) = self.transcripts_by_session_id.get(session_id) else {
-            return Ok(UsageTotals::default());
+            return Ok(());
         };
-        let subagents = self
-            .subagents_by_session_id
-            .entry(session_id.to_owned())
-            .or_insert_with(|| SubagentUsage::of_session_transcript(tail.path()));
-        subagents.read_appended()?;
-        Ok(subagents.totals())
-    }
-
-    fn last_known_subagent_usage(&self, session_id: &str) -> UsageTotals {
         self.subagents_by_session_id
-            .get(session_id)
-            .map(SubagentUsage::totals)
-            .unwrap_or_default()
+            .entry(session_id.to_owned())
+            .or_insert_with(|| SessionSubagents::of_session_transcript(tail.path()))
+            .read_appended()
     }
 
     fn discover_live_sessions(&self) -> anyhow::Result<Vec<LiveSession>> {
@@ -156,14 +148,18 @@ impl ClaudeProvider {
                 collect_errors.push(format!("{error:#}"));
                 self.last_known_summary(session_id)
             });
-        let subagent_usage = self
-            .read_subagent_usage(session_id)
-            .unwrap_or_else(|error| {
-                collect_errors.push(format!("{error:#}"));
-                self.last_known_subagent_usage(session_id)
-            });
+        if let Err(error) = self.read_subagents(session_id) {
+            collect_errors.push(format!("{error:#}"));
+        }
+        let known_subagents = self.subagents_by_session_id.get(session_id);
         let mut usage = transcript.usage().clone();
-        usage.add(&subagent_usage);
+        if let Some(known_subagents) = known_subagents {
+            usage.add(&known_subagents.totals());
+        }
+        let process_started_at = EpochMillis(live.discovered.file.started_at.unwrap_or_default());
+        let subagents = known_subagents
+            .map(|known_subagents| known_subagents.subagents(process_started_at))
+            .unwrap_or_default();
         for model in usage.unpriced_models() {
             collect_errors.push(format!(
                 "no list price known for model {model}, so the cost is not estimated"
@@ -186,6 +182,7 @@ impl ClaudeProvider {
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, configured_model.as_deref()),
+            subagents,
             location,
             collect_errors,
             ..build_session(&live.discovered.file, &transcript)
@@ -547,6 +544,41 @@ mod tests {
             Some(1_000),
             "context counts the main thread only"
         );
+    }
+
+    #[test]
+    fn session_lists_its_subagents_and_chat_tail() {
+        let config = ConfigRoot::new();
+        let prompt = json!({"type": "user", "message": {"role": "user", "content": "explore"}});
+        config.write_live_session(
+            "s-1",
+            &(prompt.to_string() + "\n" + &reply_with_usage("msg_1", "claude-opus-5-5", 1, 0, 1)),
+        );
+        config.write_subagent_transcript(
+            &config.cwd(),
+            "s-1",
+            &reply_with_usage("msg_9", "claude-haiku-5-5", 10, 0, 1),
+        );
+        let meta_path = config
+            .root()
+            .join("projects")
+            .join(encode_project_dir_name(Path::new(&config.cwd())))
+            .join("s-1/subagents/agent-a1.meta.json");
+        std::fs::write(meta_path, r#"{"agentType":"Explore","finished":true}"#)
+            .expect("write meta");
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(session.subagents.len(), 1);
+        assert_eq!(session.subagents[0].agent_type, "Explore");
+        assert_eq!(session.subagents[0].tokens.total(), 11);
+        assert!(!session.subagents[0].is_running);
+        let chat_texts: Vec<&str> = session
+            .recent_chat
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect();
+        assert_eq!(chat_texts, ["explore", "done"]);
     }
 
     #[test]

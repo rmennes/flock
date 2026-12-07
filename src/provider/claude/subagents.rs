@@ -1,191 +1,755 @@
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use crate::model::{EpochMillis, Subagent};
+
 use super::jsonl_follower::{JsonlFollower, LineSink};
-use super::transcript_line::TranscriptLine;
+use super::subagent_meta::SubagentMetaFile;
+use super::timestamp::parse_utc_timestamp;
+use super::transcript_line::{AssistantMessage, TranscriptLine};
 use super::usage::{UsageLedger, UsageTotals};
 
 const SUBAGENT_FILE_PREFIX: &str = "agent-";
 const SUBAGENT_FILE_EXTENSION: &str = "jsonl";
+const META_FILE_EXTENSION: &str = "meta.json";
+const END_TURN_STOP_REASON: &str = "end_turn";
+/// `Agent` spawns a subagent; Claude Code versions before its rename called the tool `Task`.
+const SPAWN_TOOL_NAMES: [&str; 2] = ["Agent", "Task"];
 
-/// Token usage of the subagents a session started. Claude Code writes each subagent's
-/// transcript to `<session transcript without .jsonl>/subagents/agent-*.jsonl`.
+/// The subagents a session started. Claude Code writes each one's transcript to
+/// `<session transcript without .jsonl>/subagents/agent-<id>.jsonl`, with its
+/// `agent-<id>.meta.json` next to it.
 #[derive(Debug)]
-pub struct SubagentUsage {
+pub struct SessionSubagents {
     subagents_dir: PathBuf,
-    transcripts: HashMap<PathBuf, SubagentTranscript>,
+    tracked_by_agent_id: HashMap<String, TrackedSubagent>,
 }
 
 #[derive(Debug)]
-struct SubagentTranscript {
+struct TrackedSubagent {
     follower: JsonlFollower,
-    usage: SubagentLedger,
+    activity: SubagentActivity,
+    meta_file: SubagentMetaFile,
 }
 
 #[derive(Debug, Default)]
-struct SubagentLedger(UsageLedger);
+struct SubagentActivity {
+    usage: UsageLedger,
+    model: Option<String>,
+    started_at: Option<EpochMillis>,
+    last_activity_at: Option<EpochMillis>,
+    has_ended_turn: bool,
+    spawn_tool_use_ids: Vec<String>,
+}
 
-impl SubagentUsage {
+impl SessionSubagents {
     pub fn of_session_transcript(session_transcript: &Path) -> Self {
         Self {
             subagents_dir: session_transcript.with_extension("").join("subagents"),
-            transcripts: HashMap::new(),
+            tracked_by_agent_id: HashMap::new(),
         }
     }
 
-    /// Picks up new subagent transcripts and reads what every one of them appended.
+    /// Picks up new subagents, reads what every transcript appended and rereads meta files
+    /// that changed.
     pub fn read_appended(&mut self) -> anyhow::Result<()> {
-        for path in self.list_transcripts()? {
-            let transcript =
-                self.transcripts
-                    .entry(path.clone())
-                    .or_insert_with(|| SubagentTranscript {
-                        follower: JsonlFollower::new(path.clone()),
-                        usage: SubagentLedger::default(),
-                    });
-            match transcript.follower.read_appended(&mut transcript.usage) {
+        let transcripts = self.list_transcripts()?;
+        for (agent_id, path) in &transcripts {
+            let tracked = self
+                .tracked_by_agent_id
+                .entry(agent_id.clone())
+                .or_insert_with(|| TrackedSubagent::new(path.clone()));
+            match tracked.follower.read_appended(&mut tracked.activity) {
                 Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    self.transcripts.remove(&path);
-                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     return Err(error).with_context(|| {
                         format!("reading subagent transcript {}", path.display())
                     });
                 }
             }
+            tracked.meta_file.reload_if_changed()?;
         }
+        self.tracked_by_agent_id
+            .retain(|agent_id, _| transcripts.contains_key(agent_id));
         Ok(())
     }
 
     pub fn totals(&self) -> UsageTotals {
         let mut totals = UsageTotals::default();
-        for transcript in self.transcripts.values() {
-            totals.add(transcript.usage.0.totals());
+        for tracked in self.tracked_by_agent_id.values() {
+            totals.add(tracked.activity.usage.totals());
         }
         totals
     }
 
-    fn list_transcripts(&self) -> anyhow::Result<Vec<PathBuf>> {
+    /// Every subagent in spawn order, each followed by the ones it spawned. Subagents run
+    /// inside the session's process, so none still runs whose last activity predates the
+    /// process start.
+    pub fn subagents(&self, process_started_at: EpochMillis) -> Vec<Subagent> {
+        let subagents = self
+            .tracked_by_agent_id
+            .iter()
+            .map(|(agent_id, tracked)| {
+                let meta = tracked.meta_file.meta();
+                let usage = tracked.activity.usage.totals();
+                Subagent {
+                    agent_id: agent_id.clone(),
+                    agent_type: meta.agent_type.clone().unwrap_or_default(),
+                    description: meta.description.clone(),
+                    model: tracked
+                        .activity
+                        .model
+                        .clone()
+                        .or_else(|| meta.requested_model().map(str::to_owned)),
+                    is_running: tracked.is_running(process_started_at),
+                    parent_agent_id: self.parent_of(agent_id, tracked),
+                    tokens: usage.tokens(),
+                    estimated_cost_usd: usage.estimated_cost_usd(),
+                    started_at: tracked.activity.started_at,
+                    last_activity_at: tracked.activity.last_activity_at,
+                }
+            })
+            .collect();
+        in_spawn_order(subagents)
+    }
+
+    /// Meta files of older Claude Code versions name no parent; then a nested subagent's
+    /// parent is the subagent whose transcript holds the spawning tool call. The search skips
+    /// first-level subagents because a fork's transcript opens with a copy of the main
+    /// thread, spawning calls included.
+    fn parent_of(&self, agent_id: &str, subagent: &TrackedSubagent) -> Option<String> {
+        let meta = subagent.meta_file.meta();
+        if let Some(parent_agent_id) = &meta.parent_agent_id {
+            return Some(parent_agent_id.clone());
+        }
+        if meta.spawn_depth <= 1 {
+            return None;
+        }
+        let tool_use_id = meta.tool_use_id.as_deref()?;
+        self.tracked_by_agent_id
+            .iter()
+            .filter(|(candidate_id, _)| candidate_id.as_str() != agent_id)
+            .find(|(_, candidate)| {
+                candidate
+                    .activity
+                    .spawn_tool_use_ids
+                    .iter()
+                    .any(|spawned| spawned == tool_use_id)
+            })
+            .map(|(candidate_id, _)| candidate_id.clone())
+    }
+
+    fn list_transcripts(&self) -> anyhow::Result<HashMap<String, PathBuf>> {
         let listing_context = || format!("listing {}", self.subagents_dir.display());
         let entries = match std::fs::read_dir(&self.subagents_dir) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
             Err(error) => return Err(error).with_context(listing_context),
         };
-        let mut paths = Vec::new();
+        let mut transcripts = HashMap::new();
         for entry in entries {
             let path = entry.with_context(listing_context)?.path();
-            if is_subagent_transcript(&path) {
-                paths.push(path);
+            if let Some(agent_id) = subagent_id_of_transcript(&path) {
+                transcripts.insert(agent_id, path);
             }
         }
-        Ok(paths)
+        Ok(transcripts)
     }
 }
 
-fn is_subagent_transcript(path: &Path) -> bool {
-    let has_prefix = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with(SUBAGENT_FILE_PREFIX));
-    has_prefix
-        && path
-            .extension()
-            .is_some_and(|extension| extension == SUBAGENT_FILE_EXTENSION)
+fn subagent_id_of_transcript(path: &Path) -> Option<String> {
+    if path
+        .extension()
+        .is_none_or(|extension| extension != SUBAGENT_FILE_EXTENSION)
+    {
+        return None;
+    }
+    let file_stem = path.file_stem()?.to_str()?;
+    Some(file_stem.strip_prefix(SUBAGENT_FILE_PREFIX)?.to_owned())
 }
 
-impl LineSink for SubagentLedger {
+impl TrackedSubagent {
+    fn new(transcript: PathBuf) -> Self {
+        Self {
+            meta_file: SubagentMetaFile::new(transcript.with_extension(META_FILE_EXTENSION)),
+            follower: JsonlFollower::new(transcript),
+            activity: SubagentActivity::default(),
+        }
+    }
+
+    /// `finished` is never written as `false`, so a missing flag alone is no proof of
+    /// running: an idle teammate has ended its turn, and a subagent from an earlier process
+    /// of a resumed session never got the flag.
+    fn is_running(&self, process_started_at: EpochMillis) -> bool {
+        let meta = self.meta_file.meta();
+        if meta.finished || meta.stopped_by_user || self.activity.has_ended_turn {
+            return false;
+        }
+        self.activity
+            .last_activity_at
+            .is_none_or(|last_activity_at| last_activity_at >= process_started_at)
+    }
+}
+
+impl SubagentActivity {
+    fn apply_reply(&mut self, message: &AssistantMessage) {
+        if let Some(model) = message.model.as_deref()
+            && self.model.as_deref() != Some(model)
+        {
+            self.model = Some(model.to_owned());
+        }
+        if let Some(tokens) = message.tokens() {
+            self.usage.record(
+                message.id.as_deref(),
+                self.model.as_deref().unwrap_or_default(),
+                tokens,
+            );
+        }
+        self.has_ended_turn = message.stop_reason.as_deref() == Some(END_TURN_STOP_REASON);
+        let spawn_ids = message
+            .blocks()
+            .into_iter()
+            .filter(|block| {
+                block.kind == "tool_use"
+                    && block
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| SPAWN_TOOL_NAMES.contains(&name))
+            })
+            .filter_map(|block| block.id.map(|id| id.into_owned()));
+        self.spawn_tool_use_ids.extend(spawn_ids);
+    }
+}
+
+impl LineSink for SubagentActivity {
     fn apply_line(&mut self, line: &[u8]) {
-        let Some(line) = TranscriptLine::parse(line).filter(|line| line.kind == "assistant") else {
+        let Some(line) = TranscriptLine::parse(line) else {
             return;
         };
-        let Some(message) = line
-            .assistant_message()
-            .filter(|message| !message.is_synthetic())
-        else {
-            return;
-        };
-        let Some(tokens) = message.tokens() else {
-            return;
-        };
-        self.0.record(
-            message.id.as_deref(),
-            message.model.as_deref().unwrap_or_default(),
-            tokens,
-        );
+        if let Some(timestamp) = line.timestamp.as_deref().and_then(parse_utc_timestamp) {
+            self.started_at.get_or_insert(timestamp);
+            self.last_activity_at = self.last_activity_at.max(Some(timestamp));
+        }
+        match line.kind.as_ref() {
+            "user" => self.has_ended_turn = false,
+            "assistant" => {
+                if let Some(message) = line
+                    .assistant_message()
+                    .filter(|message| !message.is_synthetic())
+                {
+                    self.apply_reply(&message);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn reset(&mut self) {
-        self.0 = UsageLedger::default();
+        *self = Self::default();
+    }
+}
+
+/// Orders by start time, then places each subagent right after the one that spawned it. A
+/// subagent whose parent is unknown counts as spawned by the main thread.
+fn in_spawn_order(mut subagents: Vec<Subagent>) -> Vec<Subagent> {
+    subagents.sort_by(compare_start);
+    let known_ids: HashSet<&str> = subagents
+        .iter()
+        .map(|subagent| subagent.agent_id.as_str())
+        .collect();
+    let is_root = |subagent: &Subagent| {
+        subagent
+            .parent_agent_id
+            .as_deref()
+            .is_none_or(|parent| !known_ids.contains(parent))
+    };
+    let mut tree = SpawnTree {
+        subagents: &subagents,
+        is_placed: vec![false; subagents.len()],
+        order: Vec::with_capacity(subagents.len()),
+    };
+    for (index, subagent) in subagents.iter().enumerate() {
+        if is_root(subagent) {
+            tree.place_with_descendants(index);
+        }
+    }
+    // Members of a parent cycle have no root above them; they keep start order at the end.
+    for index in 0..subagents.len() {
+        tree.place_with_descendants(index);
+    }
+    let order = tree.order;
+    let mut slots: Vec<Option<Subagent>> = subagents.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|index| slots[index].take())
+        .collect()
+}
+
+/// A subagent without a timestamped line yet has only just started.
+fn compare_start(left: &Subagent, right: &Subagent) -> Ordering {
+    let start_key = |subagent: &Subagent| (subagent.started_at.is_none(), subagent.started_at);
+    start_key(left)
+        .cmp(&start_key(right))
+        .then_with(|| left.agent_id.cmp(&right.agent_id))
+}
+
+struct SpawnTree<'a> {
+    subagents: &'a [Subagent],
+    is_placed: Vec<bool>,
+    order: Vec<usize>,
+}
+
+impl SpawnTree<'_> {
+    fn place_with_descendants(&mut self, index: usize) {
+        if self.is_placed[index] {
+            return;
+        }
+        self.is_placed[index] = true;
+        self.order.push(index);
+        let agent_id = self.subagents[index].agent_id.as_str();
+        let children: Vec<usize> = self
+            .subagents
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| candidate.parent_agent_id.as_deref() == Some(agent_id))
+            .map(|(child_index, _)| child_index)
+            .collect();
+        for child_index in children {
+            self.place_with_descendants(child_index);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+
     use serde_json::json;
 
     use super::*;
 
-    fn reply(id: &str, model: &str, input: u64, output: u64) -> String {
-        json!({
-            "type": "assistant", "isSidechain": true,
+    const HAIKU: &str = "claude-haiku-5-5";
+
+    struct SubagentsFixture {
+        directory: tempfile::TempDir,
+    }
+
+    impl SubagentsFixture {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().expect("temp dir");
+            std::fs::create_dir_all(directory.path().join("s-1/subagents")).expect("subagents dir");
+            Self { directory }
+        }
+
+        fn tracker(&self) -> SessionSubagents {
+            SessionSubagents::of_session_transcript(&self.directory.path().join("s-1.jsonl"))
+        }
+
+        fn path_of(&self, file_name: &str) -> PathBuf {
+            self.directory.path().join("s-1/subagents").join(file_name)
+        }
+
+        fn write_meta(&self, agent_id: &str, meta: serde_json::Value) {
+            std::fs::write(
+                self.path_of(&format!("agent-{agent_id}.meta.json")),
+                meta.to_string(),
+            )
+            .expect("write meta");
+        }
+
+        fn append(&self, agent_id: &str, lines: &[String]) {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.path_of(&format!("agent-{agent_id}.jsonl")))
+                .expect("open subagent transcript");
+            file.write_all(lines.concat().as_bytes())
+                .expect("append subagent transcript");
+        }
+
+        /// A subagent the main thread spawned with the `tool_use_id` call, which has received
+        /// its prompt.
+        fn start(&self, agent_id: &str, tool_use_id: &str, timestamp: &str) {
+            self.write_meta(
+                agent_id,
+                json!({"agentType": "Explore", "toolUseId": tool_use_id, "spawnDepth": 1}),
+            );
+            self.append(agent_id, &[prompt_at(timestamp)]);
+        }
+
+        /// Like [`Self::start`] for a subagent another subagent spawned, in the meta format
+        /// of Claude Code versions that did not record the parent.
+        fn start_nested(&self, agent_id: &str, tool_use_id: &str, timestamp: &str) {
+            self.write_meta(
+                agent_id,
+                json!({"agentType": "Explore", "toolUseId": tool_use_id, "spawnDepth": 2}),
+            );
+            self.append(agent_id, &[prompt_at(timestamp)]);
+        }
+    }
+
+    fn jsonl(value: serde_json::Value) -> String {
+        value.to_string() + "\n"
+    }
+
+    fn prompt_at(timestamp: &str) -> String {
+        jsonl(json!({
+            "type": "user", "isSidechain": true, "timestamp": timestamp,
+            "message": {"role": "user", "content": "look around"},
+        }))
+    }
+
+    fn reply_at(timestamp: &str, stop_reason: &str, block: serde_json::Value) -> String {
+        jsonl(json!({
+            "type": "assistant", "isSidechain": true, "timestamp": timestamp,
             "message": {
-                "id": id, "model": model,
-                "content": [{"type": "text", "text": "done"}],
-                "usage": {"input_tokens": input, "output_tokens": output},
+                "id": format!("msg-{timestamp}"), "model": HAIKU, "stop_reason": stop_reason,
+                "content": [block], "usage": {"input_tokens": 100, "output_tokens": 10},
             },
-        })
-        .to_string()
-            + "\n"
+        }))
+    }
+
+    fn spawn_call_at(timestamp: &str, tool_use_id: &str) -> String {
+        reply_at(
+            timestamp,
+            "tool_use",
+            json!({"type": "tool_use", "id": tool_use_id, "name": "Agent",
+                   "input": {"description": "dig deeper", "prompt": "..."}}),
+        )
+    }
+
+    fn final_reply_at(timestamp: &str) -> String {
+        reply_at(
+            timestamp,
+            END_TURN_STOP_REASON,
+            json!({"type": "text", "text": "done"}),
+        )
+    }
+
+    fn time(timestamp: &str) -> EpochMillis {
+        parse_utc_timestamp(timestamp).expect("valid timestamp")
+    }
+
+    fn read(tracker: &mut SessionSubagents) -> Vec<Subagent> {
+        tracker.read_appended().expect("read subagents");
+        tracker.subagents(EpochMillis(0))
+    }
+
+    fn ids(subagents: &[Subagent]) -> Vec<&str> {
+        subagents
+            .iter()
+            .map(|subagent| subagent.agent_id.as_str())
+            .collect()
+    }
+
+    fn by_id<'a>(subagents: &'a [Subagent], agent_id: &str) -> &'a Subagent {
+        subagents
+            .iter()
+            .find(|subagent| subagent.agent_id == agent_id)
+            .expect("subagent listed")
+    }
+
+    #[test]
+    fn subagent_fields_come_from_meta_and_transcript() {
+        let fixture = SubagentsFixture::new();
+        fixture.write_meta(
+            "a1",
+            json!({"agentType": "web-fetch", "description": "Read a page", "model": "sonnet",
+                   "toolUseId": "toolu_1", "spawnDepth": 1}),
+        );
+        fixture.append(
+            "a1",
+            &[
+                prompt_at("2026-12-07T10:00:00.000Z"),
+                final_reply_at("2026-12-07T10:00:05.250Z"),
+            ],
+        );
+
+        let subagents = read(&mut fixture.tracker());
+
+        let subagent = &subagents[0];
+        assert_eq!(subagent.agent_id, "a1");
+        assert_eq!(subagent.agent_type, "web-fetch");
+        assert_eq!(subagent.description.as_deref(), Some("Read a page"));
+        assert_eq!(
+            subagent.model.as_deref(),
+            Some(HAIKU),
+            "the replying model wins"
+        );
+        assert_eq!(subagent.parent_agent_id, None);
+        assert_eq!(subagent.tokens.total(), 110);
+        assert!(subagent.estimated_cost_usd.is_some());
+        assert_eq!(subagent.started_at, Some(time("2026-12-07T10:00:00.000Z")));
+        assert_eq!(
+            subagent.last_activity_at,
+            Some(time("2026-12-07T10:00:05.250Z"))
+        );
+    }
+
+    #[test]
+    fn the_requested_model_stands_in_until_the_first_reply() {
+        let fixture = SubagentsFixture::new();
+        fixture.write_meta("a1", json!({"agentType": "Plan", "model": "opus"}));
+        fixture.write_meta("a2", json!({"agentType": "Plan", "model": "inherit"}));
+        fixture.append("a1", &[prompt_at("2026-12-07T10:00:00Z")]);
+        fixture.append("a2", &[prompt_at("2026-12-07T10:00:01Z")]);
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(by_id(&subagents, "a1").model.as_deref(), Some("opus"));
+        assert_eq!(by_id(&subagents, "a2").model, None);
     }
 
     #[test]
     fn tokens_of_every_subagent_transcript_add_up() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let session_transcript = directory.path().join("s-1.jsonl");
-        let subagents_dir = directory.path().join("s-1/subagents");
-        std::fs::create_dir_all(&subagents_dir).expect("subagents dir");
-        std::fs::write(
-            subagents_dir.join("agent-a1.jsonl"),
-            reply("msg_1", "claude-haiku-5-5", 100, 10)
-                + &reply("msg_1", "claude-haiku-5-5", 100, 10),
-        )
-        .expect("write subagent");
-        std::fs::write(
-            subagents_dir.join("agent-b2.jsonl"),
-            reply("msg_2", "claude-sonnet-5-5", 200, 20),
-        )
-        .expect("write subagent");
-        std::fs::write(subagents_dir.join("agent-a1.meta.json"), "{}").expect("write meta");
-        let mut usage = SubagentUsage::of_session_transcript(&session_transcript);
+        let fixture = SubagentsFixture::new();
+        let reply = final_reply_at("2026-12-07T10:00:00Z");
+        fixture.append("a1", &[reply.clone(), reply]);
+        fixture.append("b2", &[final_reply_at("2026-12-07T10:00:01Z")]);
+        let mut tracker = fixture.tracker();
 
-        usage.read_appended().expect("read subagents");
+        tracker.read_appended().expect("read subagents");
 
-        assert_eq!(usage.totals().tokens().total(), 330);
-        assert!(usage.totals().estimated_cost_usd().is_some());
+        assert_eq!(tracker.totals().tokens().total(), 220);
+        assert!(tracker.totals().estimated_cost_usd().is_some());
     }
 
     #[test]
-    fn a_subagent_started_later_is_picked_up() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let session_transcript = directory.path().join("s-1.jsonl");
-        let mut usage = SubagentUsage::of_session_transcript(&session_transcript);
-        usage.read_appended().expect("no subagents yet");
-        assert_eq!(usage.totals().tokens().total(), 0);
+    fn the_parent_comes_from_the_meta_file_or_else_from_the_spawning_tool_call() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("parent", "toolu_main", "2026-12-07T10:00:00Z");
+        fixture.append(
+            "parent",
+            &[
+                spawn_call_at("2026-12-07T10:00:01Z", "toolu_named"),
+                spawn_call_at("2026-12-07T10:00:02Z", "toolu_searched"),
+            ],
+        );
+        fixture.write_meta(
+            "named",
+            json!({"agentType": "Explore", "toolUseId": "toolu_named", "spawnDepth": 2,
+                   "parentAgentId": "parent"}),
+        );
+        fixture.append("named", &[prompt_at("2026-12-07T10:00:03Z")]);
+        fixture.start_nested("searched", "toolu_searched", "2026-12-07T10:00:04Z");
 
-        let subagents_dir = directory.path().join("s-1/subagents");
-        std::fs::create_dir_all(&subagents_dir).expect("subagents dir");
-        std::fs::write(
-            subagents_dir.join("agent-c3.jsonl"),
-            reply("msg_3", "claude-opus-5-5", 5, 5),
-        )
-        .expect("write subagent");
-        usage.read_appended().expect("read subagents");
+        let subagents = read(&mut fixture.tracker());
 
-        assert_eq!(usage.totals().tokens().total(), 10);
+        assert_eq!(by_id(&subagents, "parent").parent_agent_id, None);
+        assert_eq!(
+            by_id(&subagents, "named").parent_agent_id.as_deref(),
+            Some("parent")
+        );
+        assert_eq!(
+            by_id(&subagents, "searched").parent_agent_id.as_deref(),
+            Some("parent")
+        );
+    }
+
+    #[test]
+    fn nested_subagents_follow_their_parent_in_spawn_order() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("first", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.start("second", "toolu_2", "2026-12-07T10:00:01Z");
+        fixture.append(
+            "first",
+            &[
+                spawn_call_at("2026-12-07T10:00:02Z", "toolu_1a"),
+                spawn_call_at("2026-12-07T10:00:04Z", "toolu_1b"),
+            ],
+        );
+        fixture.start_nested("first-b", "toolu_1b", "2026-12-07T10:00:05Z");
+        fixture.start_nested("first-a", "toolu_1a", "2026-12-07T10:00:03Z");
+        fixture.append(
+            "first-a",
+            &[spawn_call_at("2026-12-07T10:00:06Z", "toolu_1a1")],
+        );
+        fixture.start_nested("first-a-1", "toolu_1a1", "2026-12-07T10:00:07Z");
+        fixture.write_meta(
+            "orphan",
+            json!({"agentType": "Explore", "parentAgentId": "gone"}),
+        );
+        fixture.append("orphan", &[prompt_at("2026-12-07T10:00:08Z")]);
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(
+            ids(&subagents),
+            [
+                "first",
+                "first-a",
+                "first-a-1",
+                "first-b",
+                "second",
+                "orphan"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fork_holding_the_main_thread_spawn_calls_is_nobodys_parent() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("explorer", "toolu_explorer", "2026-12-07T10:00:00Z");
+        fixture.write_meta(
+            "fork",
+            json!({"agentType": "fork", "isFork": true, "toolUseId": "toolu_fork", "spawnDepth": 1}),
+        );
+        fixture.append(
+            "fork",
+            &[
+                spawn_call_at("2026-12-07T09:59:00Z", "toolu_explorer"),
+                spawn_call_at("2026-12-07T10:00:01Z", "toolu_fork"),
+                prompt_at("2026-12-07T10:00:02Z"),
+            ],
+        );
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(by_id(&subagents, "explorer").parent_agent_id, None);
+        assert_eq!(by_id(&subagents, "fork").parent_agent_id, None);
+    }
+
+    #[test]
+    fn a_parent_cycle_still_lists_every_subagent() {
+        let fixture = SubagentsFixture::new();
+        fixture.write_meta("x", json!({"agentType": "Explore", "parentAgentId": "y"}));
+        fixture.write_meta("y", json!({"agentType": "Explore", "parentAgentId": "x"}));
+        fixture.append("x", &[prompt_at("2026-12-07T10:00:00Z")]);
+        fixture.append("y", &[prompt_at("2026-12-07T10:00:01Z")]);
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(ids(&subagents), ["x", "y"]);
+    }
+
+    #[test]
+    fn a_subagent_without_the_finished_flag_mid_turn_is_running() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append(
+            "a1",
+            &[reply_at(
+                "2026-12-07T10:00:01Z",
+                "tool_use",
+                json!({"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": {}}),
+            )],
+        );
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert!(subagents[0].is_running);
+    }
+
+    #[test]
+    fn finished_stopped_and_idle_subagents_are_not_running() {
+        let fixture = SubagentsFixture::new();
+        fixture.write_meta(
+            "finished",
+            json!({"agentType": "Explore", "finished": true}),
+        );
+        fixture.write_meta(
+            "stopped",
+            json!({"agentType": "Explore", "stoppedByUser": true}),
+        );
+        fixture.write_meta(
+            "idle-teammate",
+            json!({"agentType": "reviewer", "taskKind": "in_process_teammate", "spawnDepth": 0}),
+        );
+        for agent_id in ["finished", "stopped"] {
+            fixture.append(agent_id, &[prompt_at("2026-12-07T10:00:00Z")]);
+        }
+        fixture.append(
+            "idle-teammate",
+            &[
+                prompt_at("2026-12-07T10:00:00Z"),
+                final_reply_at("2026-12-07T10:00:01Z"),
+            ],
+        );
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(subagents.len(), 3);
+        assert!(
+            subagents.iter().all(|subagent| !subagent.is_running),
+            "{subagents:?}"
+        );
+    }
+
+    #[test]
+    fn a_teammate_that_gets_a_new_message_runs_again() {
+        let fixture = SubagentsFixture::new();
+        fixture.write_meta("mate", json!({"agentType": "reviewer", "spawnDepth": 0}));
+        fixture.append(
+            "mate",
+            &[
+                prompt_at("2026-12-07T10:00:00Z"),
+                final_reply_at("2026-12-07T10:00:01Z"),
+            ],
+        );
+        let mut tracker = fixture.tracker();
+        assert!(!read(&mut tracker)[0].is_running);
+
+        fixture.append("mate", &[prompt_at("2026-12-07T10:05:00Z")]);
+
+        assert!(read(&mut tracker)[0].is_running);
+    }
+
+    #[test]
+    fn a_subagent_last_active_before_the_process_started_is_not_running() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        let resumed = tracker.subagents(time("2026-12-07T11:00:00Z"));
+        let original = tracker.subagents(time("2026-12-07T09:00:00Z"));
+
+        assert!(!resumed[0].is_running);
+        assert!(original[0].is_running);
+    }
+
+    #[test]
+    fn a_subagent_appears_runs_and_later_finishes() {
+        let fixture = SubagentsFixture::new();
+        let mut tracker = fixture.tracker();
+        assert!(read(&mut tracker).is_empty());
+
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        let started = read(&mut tracker);
+        assert_eq!(ids(&started), ["a1"]);
+        assert!(started[0].is_running);
+        assert_eq!(started[0].tokens.total(), 0);
+
+        fixture.append("a1", &[final_reply_at("2026-12-07T10:01:00Z")]);
+        fixture.write_meta(
+            "a1",
+            json!({"agentType": "Explore", "toolUseId": "toolu_1", "finished": true}),
+        );
+        let finished = read(&mut tracker);
+        assert!(!finished[0].is_running);
+        assert_eq!(finished[0].tokens.total(), 110);
+        assert_eq!(
+            finished[0].last_activity_at,
+            Some(time("2026-12-07T10:01:00Z"))
+        );
+    }
+
+    #[test]
+    fn a_deleted_subagent_transcript_is_forgotten() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        let mut tracker = fixture.tracker();
+        assert_eq!(read(&mut tracker).len(), 1);
+
+        std::fs::remove_file(fixture.path_of("agent-a1.jsonl")).expect("delete transcript");
+
+        assert!(read(&mut tracker).is_empty());
+        assert_eq!(tracker.totals().tokens().total(), 0);
     }
 }

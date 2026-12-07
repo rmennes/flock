@@ -28,6 +28,8 @@ pub struct TranscriptLine<'a> {
     #[serde(borrow)]
     pub git_branch: Option<Cow<'a, str>>,
     #[serde(borrow)]
+    pub timestamp: Option<Cow<'a, str>>,
+    #[serde(borrow)]
     pub message: Option<&'a RawValue>,
     pub custom_title: Option<String>,
     pub ai_title: Option<String>,
@@ -62,6 +64,8 @@ pub struct AssistantMessage<'a> {
     pub id: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub model: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    pub stop_reason: Option<Cow<'a, str>>,
     usage: Option<RecordedUsage>,
     #[serde(borrow)]
     content: Option<&'a RawValue>,
