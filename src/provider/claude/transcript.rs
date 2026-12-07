@@ -1,19 +1,23 @@
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::collections::VecDeque;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
 use super::attention::TranscriptActivity;
+use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::transcript_line::{AssistantMessage, TranscriptLine, UserBlock, UserContent};
+use super::usage::{UsageLedger, UsageTotals};
 
-const TAIL_WINDOW_BYTES: u64 = 2 * 1024 * 1024;
-const HEAD_SCAN_BYTES: u64 = 1024 * 1024;
 const PROMPT_MAX_CHARS: usize = 200;
 const TOOL_ARGUMENT_MAX_CHARS: usize = 60;
+const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
+const RECENT_TURNS_KEPT: usize = 40;
+const COMPACT_BOUNDARY_SUBTYPE: &str = "compact_boundary";
+const TRUNCATION_MARKER: char = '…';
 
-/// Prefixes of user-role lines that Claude Code writes for local commands, shell escapes and
-/// interruptions. They are not text the user typed to the model.
-const SYNTHETIC_PROMPT_PREFIXES: [&str; 10] = [
+/// Prefixes of user-role text that Claude Code or another harness wrote: local commands,
+/// shell escapes, interruptions, reminders and messages from other agents. None of it is text
+/// the user typed to the model.
+const HARNESS_TEXT_PREFIXES: [&str; 17] = [
     "<local-command-stdout>",
     "<local-command-stderr>",
     "<local-command-caveat>",
@@ -23,6 +27,13 @@ const SYNTHETIC_PROMPT_PREFIXES: [&str; 10] = [
     "<bash-stdout>",
     "<bash-stderr>",
     "<task-notification>",
+    "<teammate-message",
+    "<system-reminder>",
+    "<new-diagnostics>",
+    "<tools-used-before-summary>",
+    "<fork-boilerplate>",
+    "<total_tokens>",
+    "[Orca:",
     "[Request interrupted",
 ];
 
@@ -46,6 +57,16 @@ pub struct TranscriptSummary {
     pub version: Option<String>,
     pub first_prompt: Option<String>,
     pub last_prompt: Option<String>,
+    /// The model of the latest main-thread reply.
+    pub model: Option<String>,
+    pub compactions: u32,
+    pub pr_url: Option<String>,
+    titles: SessionTitles,
+    usage: UsageLedger,
+    context_tokens: Option<u64>,
+    recent_turn_tokens: VecDeque<u64>,
+    current_reply_id: Option<String>,
+    last_answer: LastAnswer,
     pending_tools: Vec<PendingTool>,
     is_awaiting_reply: bool,
 }
@@ -54,6 +75,20 @@ pub struct TranscriptSummary {
 struct PendingTool {
     id: String,
     description: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct SessionTitles {
+    custom: Option<String>,
+    generated: Option<String>,
+    agent_name: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct LastAnswer {
+    reply_id: Option<String>,
+    text: String,
+    is_truncated: bool,
 }
 
 impl TranscriptSummary {
@@ -74,39 +109,81 @@ impl TranscriptSummary {
         TranscriptActivity::Quiet
     }
 
-    fn apply(&mut self, entry: TranscriptEntry) {
-        if entry.is_sidechain {
+    /// A title the user set wins over the generated one, which wins over the agent's name.
+    pub fn title(&self) -> Option<&str> {
+        self.titles
+            .custom
+            .as_deref()
+            .or(self.titles.generated.as_deref())
+            .or(self.titles.agent_name.as_deref())
+    }
+
+    /// Main-thread usage only; subagent transcripts are separate files.
+    pub fn usage(&self) -> &UsageTotals {
+        self.usage.totals()
+    }
+
+    /// How many tokens the model read for the latest main-thread reply, or the size the
+    /// context was compacted to since.
+    pub fn context_tokens(&self) -> Option<u64> {
+        self.context_tokens
+    }
+
+    /// Total tokens of each recent main-thread reply, oldest first.
+    pub fn recent_turn_tokens(&self) -> Vec<u64> {
+        self.recent_turn_tokens.iter().copied().collect()
+    }
+
+    /// The text of the latest main-thread reply that had any, truncated to a few KB.
+    pub fn last_answer(&self) -> Option<&str> {
+        Some(self.last_answer.text.as_str()).filter(|text| !text.is_empty())
+    }
+
+    fn apply(&mut self, line: TranscriptLine) {
+        if line.is_sidechain {
             return;
         }
-        if let Some(version) = entry.version {
-            self.version = Some(version);
+        if let Some(version) = line.version.as_deref() {
+            replace_if_changed(&mut self.version, version);
         }
-        match entry.kind.as_str() {
-            "user" => self.apply_user_entry(entry.git_branch, entry.is_meta, entry.message),
-            "assistant" => self.apply_assistant_message(entry.message),
+        match line.kind.as_ref() {
+            "user" => self.apply_user_line(&line),
+            "assistant" => self.apply_assistant_line(&line),
+            "system" if line.subtype.as_deref() == Some(COMPACT_BOUNDARY_SUBTYPE) => {
+                self.apply_compaction(&line)
+            }
+            "custom-title" => self.titles.custom = non_empty(line.custom_title),
+            "ai-title" => self.titles.generated = non_empty(line.ai_title),
+            "agent-name" => self.titles.agent_name = non_empty(line.agent_name),
+            "pr-link" => {
+                if let Some(pr_url) = non_empty(line.pr_url) {
+                    self.pr_url = Some(pr_url);
+                }
+            }
             _ => {}
         }
     }
 
-    fn apply_user_entry(
-        &mut self,
-        git_branch: Option<String>,
-        is_meta: bool,
-        message: Option<Message>,
-    ) {
-        if let Some(branch) = git_branch.filter(|branch| !branch.is_empty()) {
-            self.git_branch = Some(branch);
+    fn apply_user_line(&mut self, line: &TranscriptLine) {
+        if let Some(branch) = line
+            .git_branch
+            .as_deref()
+            .filter(|branch| !branch.is_empty())
+        {
+            replace_if_changed(&mut self.git_branch, branch);
         }
-        let Some(content) = message.and_then(|message| message.content) else {
+        let Some(content) = line.user_message().and_then(|message| message.content()) else {
             return;
         };
-        for answered_id in content.tool_result_ids() {
-            self.pending_tools.retain(|tool| tool.id != answered_id);
+        if let UserContent::Blocks(blocks) = &content {
+            for answered_id in tool_result_ids(blocks) {
+                self.pending_tools.retain(|tool| tool.id != answered_id);
+            }
         }
-        if is_meta {
+        if line.is_meta {
             return;
         }
-        let Some(prompt) = content.typed_prompt() else {
+        let Some(prompt) = typed_prompt(&content) else {
             return;
         };
         self.first_prompt.get_or_insert_with(|| prompt.clone());
@@ -115,107 +192,180 @@ impl TranscriptSummary {
         self.is_awaiting_reply = true;
     }
 
-    fn apply_assistant_message(&mut self, message: Option<Message>) {
+    fn apply_assistant_line(&mut self, line: &TranscriptLine) {
         self.is_awaiting_reply = false;
-        let Some(MessageContent::Blocks(blocks)) = message.and_then(|message| message.content)
+        let Some(message) = line
+            .assistant_message()
+            .filter(|message| !message.is_synthetic())
         else {
             return;
         };
+        let reply_id = message.id.as_deref();
+        let is_same_reply = reply_id.is_some() && reply_id == self.current_reply_id.as_deref();
+        if let Some(model) = message.model.as_deref() {
+            replace_if_changed(&mut self.model, model);
+        }
+        if let Some(tokens) = message.tokens() {
+            self.usage
+                .record(reply_id, self.model.as_deref().unwrap_or_default(), tokens);
+            self.context_tokens = Some(tokens.prompt());
+            self.record_turn_tokens(is_same_reply, tokens.total());
+        }
+        if !is_same_reply {
+            self.current_reply_id = reply_id.map(str::to_owned);
+        }
+        self.apply_reply_content(&message);
+    }
+
+    fn record_turn_tokens(&mut self, is_same_reply: bool, total_tokens: u64) {
+        if is_same_reply {
+            self.recent_turn_tokens.pop_back();
+        }
+        self.recent_turn_tokens.push_back(total_tokens);
+        if self.recent_turn_tokens.len() > RECENT_TURNS_KEPT {
+            self.recent_turn_tokens.pop_front();
+        }
+    }
+
+    fn apply_reply_content(&mut self, message: &AssistantMessage) {
+        let blocks = message.blocks();
+        let answer_texts: Vec<&str> = blocks
+            .iter()
+            .filter(|block| block.kind == "text")
+            .filter_map(|block| block.text.as_deref())
+            .filter(|text| !text.trim().is_empty())
+            .collect();
+        if !answer_texts.is_empty() {
+            self.last_answer
+                .add_reply_text(message.id.as_deref(), &answer_texts);
+        }
         let tool_calls = blocks
-            .into_iter()
+            .iter()
             .filter(|block| block.kind == "tool_use")
             .filter_map(|block| {
                 Some(PendingTool {
-                    description: describe_tool_call(block.name.as_deref()?, block.input.as_ref()),
-                    id: block.id?,
+                    description: describe_tool_call(
+                        block.name.as_deref()?,
+                        block.first_string_input(&TOOL_ARGUMENT_KEYS),
+                    ),
+                    id: block.id.as_deref()?.to_owned(),
                 })
             });
         self.pending_tools.extend(tool_calls);
     }
-}
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TranscriptEntry {
-    #[serde(rename = "type")]
-    kind: String,
-    git_branch: Option<String>,
-    version: Option<String>,
-    #[serde(default)]
-    is_meta: bool,
-    #[serde(default)]
-    is_sidechain: bool,
-    message: Option<Message>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    content: Option<MessageContent>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum MessageContent {
-    Text(String),
-    Blocks(Vec<ContentBlock>),
-}
-
-#[derive(Deserialize)]
-struct ContentBlock {
-    #[serde(rename = "type")]
-    kind: String,
-    text: Option<String>,
-    id: Option<String>,
-    name: Option<String>,
-    input: Option<serde_json::Value>,
-    tool_use_id: Option<String>,
-}
-
-impl MessageContent {
-    fn tool_result_ids(&self) -> Vec<String> {
-        let MessageContent::Blocks(blocks) = self else {
-            return Vec::new();
-        };
-        blocks
-            .iter()
-            .filter(|block| block.kind == "tool_result")
-            .filter_map(|block| block.tool_use_id.clone())
-            .collect()
-    }
-
-    /// The text the user typed, or `None` for tool results and Claude Code's own synthetic
-    /// user-role lines.
-    fn typed_prompt(&self) -> Option<String> {
-        let raw_text = match self {
-            MessageContent::Text(text) => text.clone(),
-            MessageContent::Blocks(blocks) => blocks
-                .iter()
-                .filter(|block| block.kind == "text")
-                .filter_map(|block| block.text.as_deref())
-                .collect::<Vec<_>>()
-                .join(" "),
-        };
-        let trimmed = raw_text.trim_start();
-        if trimmed.is_empty()
-            || SYNTHETIC_PROMPT_PREFIXES
-                .iter()
-                .any(|prefix| trimmed.starts_with(prefix))
+    /// Context shrinks at a compaction; the next reply's usage reports the exact size.
+    fn apply_compaction(&mut self, line: &TranscriptLine) {
+        self.compactions += 1;
+        if let Some(post_tokens) = line
+            .compact_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.post_tokens)
         {
-            return None;
+            self.context_tokens = Some(post_tokens);
         }
-        Some(single_line_excerpt(trimmed, PROMPT_MAX_CHARS))
     }
 }
 
-fn describe_tool_call(tool_name: &str, input: Option<&serde_json::Value>) -> String {
-    let argument = input.and_then(|input| {
-        TOOL_ARGUMENT_KEYS
+impl LineSink for TranscriptSummary {
+    fn apply_line(&mut self, line: &[u8]) {
+        if let Some(line) = TranscriptLine::parse(line) {
+            self.apply(line);
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+impl LastAnswer {
+    /// Text from another line of the same reply is appended; text from a new reply replaces
+    /// the answer.
+    fn add_reply_text(&mut self, reply_id: Option<&str>, texts: &[&str]) {
+        let is_same_reply = reply_id.is_some() && reply_id == self.reply_id.as_deref();
+        if !is_same_reply {
+            *self = Self {
+                reply_id: reply_id.map(str::to_owned),
+                ..Self::default()
+            };
+        }
+        for text in texts {
+            self.append(text);
+        }
+    }
+
+    fn append(&mut self, text: &str) {
+        if self.is_truncated {
+            return;
+        }
+        if !self.text.is_empty() {
+            self.text.push_str("\n\n");
+        }
+        let budget = LAST_ANSWER_MAX_BYTES - TRUNCATION_MARKER.len_utf8();
+        for character in text.chars().filter(|character| is_displayable(*character)) {
+            if self.text.len() + character.len_utf8() > budget {
+                self.text.push(TRUNCATION_MARKER);
+                self.is_truncated = true;
+                return;
+            }
+            self.text.push(character);
+        }
+    }
+}
+
+fn is_displayable(character: char) -> bool {
+    !character.is_control() || character == '\n' || character == '\t'
+}
+
+fn replace_if_changed(field: &mut Option<String>, value: &str) {
+    if field.as_deref() != Some(value) {
+        *field = Some(value.to_owned());
+    }
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|text| !text.trim().is_empty())
+}
+
+fn tool_result_ids<'a>(blocks: &'a [UserBlock]) -> impl Iterator<Item = &'a str> {
+    blocks
+        .iter()
+        .filter(|block| block.kind == "tool_result")
+        .filter_map(|block| block.tool_use_id.as_deref())
+}
+
+/// The text the user typed, or `None` for tool results and text a harness wrote.
+fn typed_prompt(content: &UserContent) -> Option<String> {
+    let typed_text = match content {
+        UserContent::Text(text) if is_harness_text(text) => return None,
+        UserContent::Text(text) => text.clone(),
+        UserContent::Blocks(blocks) => blocks
             .iter()
-            .find_map(|key| Some((*key, input.get(key)?.as_str()?)))
-    });
+            .filter(|block| block.kind == "text")
+            .filter_map(|block| block.text.as_deref())
+            .filter(|text| !is_harness_text(text))
+            .collect::<Vec<_>>()
+            .join(" "),
+    };
+    let trimmed = typed_text.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(single_line_excerpt(trimmed, PROMPT_MAX_CHARS))
+}
+
+fn is_harness_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    HARNESS_TEXT_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+}
+
+fn describe_tool_call(tool_name: &str, argument: Option<(&str, String)>) -> String {
     match argument {
         Some((key, path)) if key.ends_with("path") => {
-            format!("{tool_name} {}", last_two_path_components(path))
+            format!("{tool_name} {}", last_two_path_components(&path))
         }
         Some((_, text)) => format!(
             "{tool_name} {}",
@@ -246,121 +396,37 @@ fn single_line_excerpt(text: &str, max_chars: usize) -> String {
         return flattened;
     }
     let mut truncated: String = flattened.chars().take(max_chars - 1).collect();
-    truncated.push('…');
+    truncated.push(TRUNCATION_MARKER);
     truncated
 }
 
-fn parse_entry(line: &[u8]) -> Option<TranscriptEntry> {
-    serde_json::from_slice(line).ok()
-}
-
-/// Follows one transcript file, parsing only what was appended since the previous read.
+/// Follows one transcript file. The first read streams the whole file once, so cumulative
+/// totals are complete; later reads parse only what was appended.
 #[derive(Debug)]
 pub struct TranscriptTail {
-    path: PathBuf,
-    tail_window_bytes: u64,
-    offset: u64,
-    partial_line: Vec<u8>,
-    is_skipping_to_next_line: bool,
+    follower: JsonlFollower,
     summary: TranscriptSummary,
 }
 
 impl TranscriptTail {
     pub fn new(path: PathBuf) -> Self {
-        Self::with_tail_window(path, TAIL_WINDOW_BYTES)
-    }
-
-    fn with_tail_window(path: PathBuf, tail_window_bytes: u64) -> Self {
         Self {
-            path,
-            tail_window_bytes,
-            offset: 0,
-            partial_line: Vec::new(),
-            is_skipping_to_next_line: false,
+            follower: JsonlFollower::new(path),
             summary: TranscriptSummary::default(),
         }
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        self.follower.path()
     }
 
     pub fn summary(&self) -> &TranscriptSummary {
         &self.summary
     }
 
-    /// Parses lines appended since the last call. A file that shrank was rewritten, so it is
-    /// read again from the start. A large unread stretch is skipped down to the last
-    /// `tail_window_bytes`; on first load the first prompt is still read from the head.
     pub fn read_appended(&mut self) -> io::Result<()> {
-        let mut file = File::open(&self.path)?;
-        let file_length = file.metadata()?.len();
-        if file_length < self.offset {
-            self.reset();
-        }
-        if file_length == self.offset {
-            return Ok(());
-        }
-        let tail_start = file_length.saturating_sub(self.tail_window_bytes);
-        if self.offset < tail_start {
-            if self.offset == 0 {
-                self.summary.first_prompt = read_first_prompt(&mut file)?;
-            }
-            self.skip_to(tail_start);
-        }
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut appended = Vec::new();
-        file.take(file_length - self.offset)
-            .read_to_end(&mut appended)?;
-        self.offset += appended.len() as u64;
-        self.consume(&appended);
-        Ok(())
+        self.follower.read_appended(&mut self.summary)
     }
-
-    fn reset(&mut self) {
-        *self = Self::with_tail_window(self.path.clone(), self.tail_window_bytes);
-    }
-
-    fn skip_to(&mut self, offset: u64) {
-        self.offset = offset;
-        self.partial_line.clear();
-        self.is_skipping_to_next_line = true;
-    }
-
-    fn consume(&mut self, appended: &[u8]) {
-        let mut unread = appended;
-        if self.is_skipping_to_next_line {
-            let Some(newline) = unread.iter().position(|byte| *byte == b'\n') else {
-                return;
-            };
-            unread = &unread[newline + 1..];
-            self.is_skipping_to_next_line = false;
-        }
-        self.partial_line.extend_from_slice(unread);
-        let Some(last_newline) = self.partial_line.iter().rposition(|byte| *byte == b'\n') else {
-            return;
-        };
-        let complete_lines: Vec<u8> = self.partial_line.drain(..=last_newline).collect();
-        for line in complete_lines.split(|byte| *byte == b'\n') {
-            if let Some(entry) = parse_entry(line) {
-                self.summary.apply(entry);
-            }
-        }
-    }
-}
-
-fn read_first_prompt(file: &mut File) -> io::Result<Option<String>> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut head = BufReader::new(file.take(HEAD_SCAN_BYTES));
-    let mut line = Vec::new();
-    let mut head_summary = TranscriptSummary::default();
-    while head_summary.first_prompt.is_none() && head.read_until(b'\n', &mut line)? > 0 {
-        if let Some(entry) = parse_entry(&line) {
-            head_summary.apply(entry);
-        }
-        line.clear();
-    }
-    Ok(head_summary.first_prompt)
 }
 
 #[cfg(test)]
@@ -368,67 +434,122 @@ mod tests {
     use std::fs::OpenOptions;
     use std::io::Write;
 
+    use serde_json::json;
+
     use super::*;
+    use crate::model::TokenUsage;
+    use crate::provider::claude::transcript_line::SYNTHETIC_MODEL;
 
     const FIXTURE: &str =
         include_str!("../../../tests/fixtures/claude/transcripts/conversation.jsonl");
+    const MODEL: &str = "claude-opus-5-5";
+
+    fn jsonl(value: serde_json::Value) -> String {
+        value.to_string() + "\n"
+    }
 
     fn user_prompt(text: &str) -> String {
-        serde_json::json!({
+        jsonl(json!({
             "type": "user",
             "gitBranch": "main",
             "version": "2.1.337",
             "message": {"role": "user", "content": text},
-        })
-        .to_string()
-            + "\n"
+        }))
+    }
+
+    fn user_blocks(texts: &[&str]) -> String {
+        let blocks: Vec<serde_json::Value> = texts
+            .iter()
+            .map(|text| json!({"type": "text", "text": text}))
+            .collect();
+        jsonl(json!({"type": "user", "message": {"role": "user", "content": blocks}}))
     }
 
     fn tool_use(id: &str, name: &str, input: serde_json::Value) -> String {
-        serde_json::json!({
+        jsonl(json!({
             "type": "assistant",
             "message": {"role": "assistant", "content": [
                 {"type": "tool_use", "id": id, "name": name, "input": input}
             ]},
-        })
-        .to_string()
-            + "\n"
+        }))
     }
 
     fn tool_result(id: &str) -> String {
-        serde_json::json!({
+        jsonl(json!({
             "type": "user",
             "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": id, "content": "ok"}
             ]},
+        }))
+    }
+
+    fn usage(input: u64, output: u64, cache_read: u64, cache_write: u64) -> serde_json::Value {
+        json!({
+            "input_tokens": input,
+            "output_tokens": output,
+            "cache_read_input_tokens": cache_read,
+            "cache_creation_input_tokens": cache_write,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": cache_write,
+                "ephemeral_1h_input_tokens": 0
+            },
         })
-        .to_string()
-            + "\n"
+    }
+
+    fn reply_line(
+        id: &str,
+        model: &str,
+        usage: serde_json::Value,
+        block: serde_json::Value,
+    ) -> String {
+        jsonl(json!({
+            "type": "assistant",
+            "isSidechain": false,
+            "message": {
+                "id": id, "model": model, "role": "assistant",
+                "content": [block], "usage": usage,
+            },
+        }))
+    }
+
+    fn text_block(text: &str) -> serde_json::Value {
+        json!({"type": "text", "text": text})
+    }
+
+    fn thinking_block() -> serde_json::Value {
+        json!({"type": "thinking", "thinking": ""})
     }
 
     fn append(path: &Path, text: &str) {
+        append_bytes(path, text.as_bytes());
+    }
+
+    fn append_bytes(path: &Path, bytes: &[u8]) {
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .expect("open transcript");
-        file.write_all(text.as_bytes()).expect("append transcript");
+        file.write_all(bytes).expect("append transcript");
     }
 
     fn transcript_in(directory: &tempfile::TempDir) -> PathBuf {
         directory.path().join("session.jsonl")
     }
 
-    #[test]
-    fn fixture_yields_branch_version_prompts_and_pending_edit() {
+    fn summary_of(transcript: &str) -> TranscriptSummary {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = transcript_in(&directory);
-        append(&path, FIXTURE);
+        append(&path, transcript);
         let mut tail = TranscriptTail::new(path);
-
         tail.read_appended().expect("read transcript");
+        tail.summary().clone()
+    }
 
-        let summary = tail.summary();
+    #[test]
+    fn fixture_yields_branch_version_prompts_and_pending_edit() {
+        let summary = summary_of(FIXTURE);
+
         assert_eq!(summary.git_branch.as_deref(), Some("feature/login"));
         assert_eq!(summary.version.as_deref(), Some("2.1.337"));
         assert_eq!(
@@ -441,6 +562,7 @@ mod tests {
         );
         assert_eq!(summary.current_task(), Some("Edit src/login.rs"));
         assert_eq!(summary.activity(), TranscriptActivity::ToolPending);
+        assert_eq!(summary.last_answer(), Some("Adding validation."));
     }
 
     #[test]
@@ -471,10 +593,7 @@ mod tests {
             &path,
             &user_prompt("an old and rather long prompt that gets rewritten"),
         );
-        append(
-            &path,
-            &tool_use("t1", "Bash", serde_json::json!({"command": "ls"})),
-        );
+        append(&path, &tool_use("t1", "Bash", json!({"command": "ls"})));
         let mut tail = TranscriptTail::new(path.clone());
         tail.read_appended().expect("read original");
 
@@ -492,11 +611,7 @@ mod tests {
         append(&path, &user_prompt("list files"));
         append(
             &path,
-            &tool_use(
-                "t1",
-                "Bash",
-                serde_json::json!({"command": "ls -la\necho done"}),
-            ),
+            &tool_use("t1", "Bash", json!({"command": "ls -la\necho done"})),
         );
         let mut tail = TranscriptTail::new(path.clone());
         tail.read_appended().expect("read tool use");
@@ -510,80 +625,88 @@ mod tests {
     }
 
     #[test]
+    fn tool_call_with_non_string_arguments_is_described_by_its_name() {
+        let summary = summary_of(&tool_use("t1", "Agent", json!({"path": ["a", "b"]})));
+
+        assert_eq!(summary.current_task(), Some("Agent"));
+    }
+
+    #[test]
     fn unanswered_prompt_is_awaiting_reply() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let path = transcript_in(&directory);
-        append(&path, &user_prompt("explain this"));
-        let mut tail = TranscriptTail::new(path);
+        let summary = summary_of(&user_prompt("explain this"));
 
-        tail.read_appended().expect("read prompt");
-
-        assert_eq!(tail.summary().activity(), TranscriptActivity::AwaitingReply);
+        assert_eq!(summary.activity(), TranscriptActivity::AwaitingReply);
     }
 
     #[test]
     fn tool_results_and_local_commands_are_not_prompts() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let path = transcript_in(&directory);
-        append(&path, &user_prompt("real question"));
-        append(&path, &tool_result("t9"));
-        append(&path, &user_prompt("<command-name>/clear</command-name>"));
-        append(&path, &user_prompt("[Request interrupted by user]"));
-        let mut tail = TranscriptTail::new(path);
+        let transcript = [
+            user_prompt("real question"),
+            tool_result("t9"),
+            user_prompt("<command-name>/clear</command-name>"),
+            user_prompt("[Request interrupted by user]"),
+        ]
+        .concat();
 
-        tail.read_appended().expect("read transcript");
+        let summary = summary_of(&transcript);
 
-        assert_eq!(tail.summary().last_prompt.as_deref(), Some("real question"));
+        assert_eq!(summary.last_prompt.as_deref(), Some("real question"));
+    }
+
+    #[test]
+    fn harness_injected_messages_are_not_prompts() {
+        let transcript = [
+            user_prompt("real question"),
+            user_prompt("<teammate-message teammate_id=\"lead\">do the thing</teammate-message>"),
+            user_blocks(&["<system-reminder>be careful</system-reminder>"]),
+            user_prompt("  <task-notification><task-id>1</task-id></task-notification>"),
+        ]
+        .concat();
+
+        let summary = summary_of(&transcript);
+
+        assert_eq!(summary.last_prompt.as_deref(), Some("real question"));
+        assert_eq!(summary.activity(), TranscriptActivity::AwaitingReply);
+    }
+
+    #[test]
+    fn a_reminder_block_next_to_typed_text_leaves_only_the_typed_text() {
+        let summary = summary_of(&user_blocks(&[
+            "<system-reminder>context</system-reminder>",
+            "fix the build",
+        ]));
+
+        assert_eq!(summary.last_prompt.as_deref(), Some("fix the build"));
     }
 
     #[test]
     fn long_prompts_are_flattened_and_truncated() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let path = transcript_in(&directory);
-        append(
-            &path,
-            &user_prompt(&format!("line one\nline two {}", "x".repeat(400))),
-        );
-        let mut tail = TranscriptTail::new(path);
+        let summary = summary_of(&user_prompt(&format!(
+            "line one\nline two {}",
+            "x".repeat(400)
+        )));
 
-        tail.read_appended().expect("read prompt");
-
-        let prompt = tail.summary().last_prompt.clone().expect("prompt");
+        let prompt = summary.last_prompt.clone().expect("prompt");
         assert!(prompt.starts_with("line one line two x"), "{prompt}");
         assert_eq!(prompt.chars().count(), PROMPT_MAX_CHARS);
         assert!(prompt.ends_with('…'));
     }
 
     #[test]
-    fn large_file_reads_first_prompt_from_head_and_the_rest_from_the_tail() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let path = transcript_in(&directory);
-        append(&path, &user_prompt("the very first prompt"));
-        append(
-            &path,
-            &tool_use(
-                "early",
-                "Read",
-                serde_json::json!({"file_path": "/a/b/c.rs"}),
-            ),
-        );
-        for index in 0..50 {
-            append(&path, &user_prompt(&format!("filler prompt {index}")));
+    fn first_load_reads_the_whole_file() {
+        let mut transcript = user_prompt("the very first prompt");
+        for index in 0..2_000 {
+            transcript += &user_prompt(&format!("filler prompt {index}"));
         }
-        append(
-            &path,
-            &tool_use("late", "Grep", serde_json::json!({"pattern": "fn main"})),
-        );
-        let mut tail = TranscriptTail::with_tail_window(path, 512);
+        transcript += &tool_use("late", "Grep", json!({"pattern": "fn main"}));
 
-        tail.read_appended().expect("read large transcript");
+        let summary = summary_of(&transcript);
 
-        let summary = tail.summary();
         assert_eq!(
             summary.first_prompt.as_deref(),
             Some("the very first prompt")
         );
-        assert_eq!(summary.last_prompt.as_deref(), Some("filler prompt 49"));
+        assert_eq!(summary.last_prompt.as_deref(), Some("filler prompt 1999"));
         assert_eq!(summary.current_task(), Some("Grep fn main"));
     }
 
@@ -595,5 +718,203 @@ mod tests {
         let error = tail.read_appended().expect_err("file is missing");
 
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_reply_split_over_lines_is_counted_once() {
+        let transcript = [
+            reply_line("msg_1", MODEL, usage(10, 5, 100, 20), thinking_block()),
+            reply_line("msg_1", MODEL, usage(10, 5, 100, 20), text_block("Done.")),
+            reply_line("msg_2", MODEL, usage(1, 2, 130, 0), text_block("Next.")),
+        ]
+        .concat();
+
+        let summary = summary_of(&transcript);
+
+        assert_eq!(
+            summary.usage().tokens(),
+            TokenUsage {
+                input: 11,
+                output: 7,
+                cache_read: 230,
+                cache_write: 20
+            }
+        );
+        assert_eq!(summary.recent_turn_tokens(), vec![135, 133]);
+    }
+
+    #[test]
+    fn context_and_model_follow_the_latest_main_thread_reply() {
+        let sidechain_reply = jsonl(json!({
+            "type": "assistant", "isSidechain": true,
+            "message": {"id": "msg_side", "model": "claude-haiku-5-5", "usage": usage(1, 1, 999_999, 0)},
+        }));
+        let transcript = [
+            reply_line(
+                "msg_1",
+                "claude-sonnet-5-5",
+                usage(10, 5, 100, 20),
+                text_block("a"),
+            ),
+            reply_line("msg_2", MODEL, usage(3, 5, 400, 50), text_block("b")),
+            sidechain_reply,
+            reply_line(
+                "msg_3",
+                SYNTHETIC_MODEL,
+                usage(0, 0, 0, 0),
+                text_block("No response requested."),
+            ),
+        ]
+        .concat();
+
+        let summary = summary_of(&transcript);
+
+        assert_eq!(summary.model.as_deref(), Some(MODEL));
+        assert_eq!(summary.context_tokens(), Some(453));
+        assert_eq!(summary.last_answer(), Some("b"));
+    }
+
+    #[test]
+    fn compactions_are_counted_and_shrink_the_context() {
+        let compaction = |post_tokens: u64| {
+            jsonl(json!({
+                "type": "system", "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": "auto", "preTokens": 180_000, "postTokens": post_tokens},
+            }))
+        };
+        let transcript = [
+            reply_line("msg_1", MODEL, usage(10, 5, 180_000, 0), text_block("a")),
+            compaction(12_000),
+            reply_line("msg_2", MODEL, usage(10, 5, 150_000, 0), text_block("b")),
+            compaction(9_000),
+        ]
+        .concat();
+
+        let summary = summary_of(&transcript);
+
+        assert_eq!(summary.compactions, 2);
+        assert_eq!(summary.context_tokens(), Some(9_000));
+    }
+
+    #[test]
+    fn a_title_the_user_set_wins_over_generated_and_agent_names() {
+        let title_line = |kind: &str, field: &str, title: &str| {
+            jsonl(json!({"type": kind, field: title, "sessionId": "s"}))
+        };
+        let agent_name = title_line("agent-name", "agentName", "worker");
+        let generated = title_line("ai-title", "aiTitle", "Fix login form");
+        let later_generated = title_line("ai-title", "aiTitle", "Fix login validation");
+        let custom = title_line("custom-title", "customTitle", "login work");
+
+        assert_eq!(summary_of(&agent_name).title(), Some("worker"));
+        assert_eq!(
+            summary_of(
+                &[
+                    agent_name.clone(),
+                    generated.clone(),
+                    later_generated.clone()
+                ]
+                .concat()
+            )
+            .title(),
+            Some("Fix login validation")
+        );
+        assert_eq!(
+            summary_of(&[custom, generated, agent_name].concat()).title(),
+            Some("login work")
+        );
+    }
+
+    #[test]
+    fn the_latest_pr_link_wins() {
+        let pr_link = |number: u32| {
+            jsonl(json!({
+                "type": "pr-link", "prNumber": number, "prRepository": "acme/app",
+                "prUrl": format!("https://github.com/acme/app/pull/{number}"),
+            }))
+        };
+
+        let summary = summary_of(&[pr_link(1), pr_link(2)].concat());
+
+        assert_eq!(
+            summary.pr_url.as_deref(),
+            Some("https://github.com/acme/app/pull/2")
+        );
+    }
+
+    #[test]
+    fn last_answer_joins_the_text_of_one_reply_and_is_truncated() {
+        let long_text = "y".repeat(LAST_ANSWER_MAX_BYTES);
+        let transcript = [
+            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("old answer")),
+            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("first part")),
+            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), thinking_block()),
+            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("second part")),
+        ]
+        .concat();
+
+        assert_eq!(
+            summary_of(&transcript).last_answer(),
+            Some("first part\n\nsecond part")
+        );
+        let truncated = summary_of(&reply_line(
+            "msg_3",
+            MODEL,
+            usage(1, 1, 0, 0),
+            text_block(&long_text),
+        ));
+        let answer = truncated.last_answer().expect("answer");
+        assert!(answer.len() <= LAST_ANSWER_MAX_BYTES);
+        assert!(answer.ends_with(TRUNCATION_MARKER));
+    }
+
+    #[test]
+    fn recent_turns_keep_only_the_latest_replies() {
+        let transcript: String = (0..RECENT_TURNS_KEPT as u64 + 5)
+            .map(|index| {
+                reply_line(
+                    &format!("msg_{index}"),
+                    MODEL,
+                    usage(index, 0, 0, 0),
+                    thinking_block(),
+                )
+            })
+            .collect();
+
+        let turns = summary_of(&transcript).recent_turn_tokens();
+
+        assert_eq!(turns.len(), RECENT_TURNS_KEPT);
+        assert_eq!(turns.first(), Some(&5));
+        assert_eq!(turns.last(), Some(&(RECENT_TURNS_KEPT as u64 + 4)));
+    }
+
+    #[test]
+    fn incremental_reads_match_a_full_reparse() {
+        let transcript = [
+            FIXTURE.to_owned(),
+            jsonl(json!({"type": "ai-title", "aiTitle": "Login form"})),
+            reply_line("msg_a", MODEL, usage(10, 5, 100, 20), thinking_block()),
+            reply_line("msg_a", MODEL, usage(10, 5, 100, 20), text_block("Part one.")),
+            reply_line("msg_a", MODEL, usage(10, 5, 100, 20), text_block("Part two.")),
+            jsonl(json!({"type": "system", "subtype": "compact_boundary", "compactMetadata": {"postTokens": 50}})),
+            user_prompt("continue"),
+            reply_line("msg_b", "claude-haiku-5-5", usage(3, 4, 5, 6), text_block("Done.")),
+        ]
+        .concat();
+        let full = summary_of(&transcript);
+
+        for chunk_bytes in [1, 7, 64, 333] {
+            let directory = tempfile::tempdir().expect("temp dir");
+            let path = transcript_in(&directory);
+            let mut tail = TranscriptTail::new(path.clone());
+            for chunk in transcript.as_bytes().chunks(chunk_bytes) {
+                append_bytes(&path, chunk);
+                tail.read_appended().expect("read chunk");
+            }
+
+            assert_eq!(tail.summary(), &full, "chunks of {chunk_bytes} bytes");
+        }
+        assert_eq!(full.usage().tokens().total(), 153);
+        assert_eq!(full.compactions, 1);
     }
 }
