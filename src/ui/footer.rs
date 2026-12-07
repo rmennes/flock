@@ -7,8 +7,13 @@ use ratatui::text::{Line, Span};
 
 use crate::app::{App, JumpStatus, JumpStatusKind};
 
-const BROWSE_KEY_HINTS: &str = "q quit  j/k move  enter jump  / search  n/N next waiting";
-const SEARCH_KEY_HINTS: &str = "esc cancel  enter jump  up/down move  ctrl-c quit";
+const DASHBOARD_KEY_HINTS: &str =
+    "q quit  j/k move  enter jump  tab detail  / search  n/N waiting  s/S sort";
+/// `s` is typed into the query, so the sort order cannot change while searching.
+const SEARCH_KEY_HINTS: &str =
+    "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";
+const DETAIL_VIEW_KEY_HINTS: &str =
+    "esc/tab/q back  j/k scroll  pgup/pgdn page  g/G top/bottom  enter jump";
 
 /// A fresh jump outcome wins over the standing errors, which return once it expires.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
@@ -18,12 +23,20 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(error.to_owned().red())
     } else if let Some(error) = app.watch_error() {
         Line::from(error.to_owned().yellow())
-    } else if app.search_query().is_some() {
-        Line::from(SEARCH_KEY_HINTS.dim())
     } else {
-        Line::from(BROWSE_KEY_HINTS.dim())
+        Line::from(key_hints(app).dim())
     };
     frame.render_widget(footer, area);
+}
+
+fn key_hints(app: &App) -> &'static str {
+    if app.detail_view().is_some() {
+        return DETAIL_VIEW_KEY_HINTS;
+    }
+    if app.search_query().is_some() {
+        return SEARCH_KEY_HINTS;
+    }
+    DASHBOARD_KEY_HINTS
 }
 
 fn jump_status_span(status: &JumpStatus) -> Span<'static> {

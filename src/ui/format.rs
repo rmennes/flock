@@ -1,10 +1,118 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::app::SortDirection;
 use crate::model::{EpochMillis, Location};
 use crate::search;
 
 const ELLIPSIS: char = '…';
+const TAB_AS_SPACES: &str = "    ";
+/// Shown where a value is unknown or not recorded yet.
+pub const MISSING: &str = "-";
+/// Costs are estimates at API list prices, never a bill.
+pub const COST_PREFIX: &str = "≈$";
+
+/// Token counts the way abtop prints them: `950`, `4.2k`, `340k`, `1.2M`.
+pub fn compact_count(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..10_000 => format!("{:.1}k", count as f64 / 1e3),
+        10_000..1_000_000 => format!("{}k", count / 1_000),
+        1_000_000..10_000_000 => format!("{:.1}M", count as f64 / 1e6),
+        10_000_000..1_000_000_000 => format!("{}M", count / 1_000_000),
+        _ => format!("{:.1}B", count as f64 / 1e9),
+    }
+}
+
+/// Dollars with three significant digits at most, so the column stays narrow.
+pub fn cost_amount(usd: f64) -> String {
+    if usd < 10.0 {
+        return format!("{usd:.2}");
+    }
+    if usd < 100.0 {
+        return format!("{usd:.1}");
+    }
+    format!("{usd:.0}")
+}
+
+pub fn percent(value: f64) -> String {
+    format!("{value:.0}%")
+}
+
+pub fn sort_arrow(direction: SortDirection) -> char {
+    match direction {
+        SortDirection::Ascending => '▲',
+        SortDirection::Descending => '▼',
+    }
+}
+
+/// Word-wraps `text` to `width` columns, keeping its line breaks and each line's
+/// indentation. Words wider than a line are split.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    for paragraph in text.replace('\t', TAB_AS_SPACES).lines() {
+        wrap_paragraph(paragraph, width, &mut lines);
+    }
+    lines
+}
+
+/// [`wrap`] cut to `max_lines`, ending in `…` when text was left out.
+pub fn wrap_truncated(text: &str, width: usize, max_lines: usize) -> Vec<String> {
+    let mut lines = wrap(text, width);
+    if lines.len() <= max_lines {
+        return lines;
+    }
+    lines.truncate(max_lines);
+    if let Some(last) = lines.last_mut() {
+        *last = with_trailing_ellipsis(last, width);
+    }
+    lines
+}
+
+fn wrap_paragraph(paragraph: &str, width: usize, lines: &mut Vec<String>) {
+    let indent_length = paragraph.len() - paragraph.trim_start().len();
+    let mut line = paragraph[..indent_length].to_owned();
+    let mut has_words = false;
+    for word in paragraph.split_whitespace() {
+        let separator = if has_words { " " } else { "" };
+        if line.width() + separator.len() + word.width() <= width {
+            line.push_str(separator);
+            line.push_str(word);
+            has_words = true;
+            continue;
+        }
+        if has_words {
+            lines.push(std::mem::take(&mut line));
+        }
+        line = split_long_word(word, width, lines);
+        has_words = true;
+    }
+    lines.push(line);
+}
+
+/// Pushes the full-width pieces of `word` and returns the rest to continue the line with.
+fn split_long_word(word: &str, width: usize, lines: &mut Vec<String>) -> String {
+    let mut piece = String::new();
+    for character in word.chars() {
+        if piece.width() + character.width().unwrap_or(0) > width {
+            lines.push(std::mem::take(&mut piece));
+        }
+        piece.push(character);
+    }
+    piece
+}
+
+fn with_trailing_ellipsis(line: &str, width: usize) -> String {
+    let mut shortened = line.trim_end().to_owned();
+    while !shortened.is_empty() && shortened.width() + 1 > width {
+        shortened.pop();
+    }
+    shortened.push(ELLIPSIS);
+    shortened
+}
 
 pub fn now() -> EpochMillis {
     let since_epoch = SystemTime::now()
@@ -145,6 +253,57 @@ mod tests {
 
         assert_eq!(shown, "…s/flock");
         assert_eq!(highlights, [3, 4]);
+    }
+
+    #[test]
+    fn compact_count_keeps_about_two_significant_digits() {
+        let cases = [
+            (950, "950"),
+            (4_210, "4.2k"),
+            (340_123, "340k"),
+            (1_213_000, "1.2M"),
+            (12_870_000, "12M"),
+            (2_500_000_000, "2.5B"),
+        ];
+
+        for (count, expected) in cases {
+            assert_eq!(compact_count(count), expected);
+        }
+    }
+
+    #[test]
+    fn cost_amount_narrows_as_the_amount_grows() {
+        assert_eq!(cost_amount(0.4219), "0.42");
+        assert_eq!(cost_amount(12.34), "12.3");
+        assert_eq!(cost_amount(431.7), "432");
+    }
+
+    #[test]
+    fn wrap_breaks_between_words_and_keeps_line_breaks() {
+        let lines = wrap("the quick brown fox\n\n  jumps over", 10);
+
+        assert_eq!(lines, ["the quick", "brown fox", "", "  jumps", "over"]);
+    }
+
+    #[test]
+    fn wrap_splits_words_longer_than_a_line() {
+        let lines = wrap("see https://example.com/abc", 8);
+
+        assert_eq!(lines, ["see", "https://", "example.", "com/abc"]);
+    }
+
+    #[test]
+    fn wrap_truncated_marks_the_cut_with_an_ellipsis() {
+        let lines = wrap_truncated("one two three four five", 9, 2);
+
+        assert_eq!(lines, ["one two", "three…"]);
+    }
+
+    #[test]
+    fn wrap_truncated_leaves_fitting_text_alone() {
+        let lines = wrap_truncated("one two", 9, 2);
+
+        assert_eq!(lines, ["one two"]);
     }
 
     #[test]
