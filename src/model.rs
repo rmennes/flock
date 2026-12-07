@@ -82,7 +82,7 @@ pub enum Location {
         workspace_id: String,
     },
     Tmux {
-        pane: Option<String>,
+        pane: String,
     },
     #[serde(rename = "jetbrains")]
     JetBrains {
