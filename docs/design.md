@@ -64,7 +64,7 @@ Claude Code hooks (a notification hook for permission prompts, stop and prompt-s
 
 ## Search
 
-`/` opens incremental fuzzy search over the session name, working directory, git branch, first and latest prompt, and current task. The match narrows the list live, and Enter jumps to the selected session. Only live sessions are searched. History search across finished transcripts is out of scope for v1.
+`/` opens incremental fuzzy search over the session name and title, working directory, git branch, first and latest prompt, and current task. The match narrows the list live, and Enter jumps to the selected session. Only live sessions are searched. History search across finished transcripts is out of scope for v1.
 
 ## Jumping to an agent
 
@@ -80,13 +80,38 @@ A chain of **jump adapters** is tried from most specific to least specific. Each
 
 Sessions with no reachable window, such as headless SDK workers, are marked as non-jumpable instead of failing silently.
 
+## Usage, cost and context
+
+Each session shows how much it has consumed and how close it is to its context limit, so you can spot a runaway agent or one about to compact.
+
+- **Tokens** are summed from the usage the transcript records on every reply, including subagent transcripts. Replies split over several transcript lines are counted once.
+- **Cost** is an estimate: tokens at API list prices per model. On a subscription it reads as "what this would have cost", not as a bill. Claude Code writes its own exact cost total only when a session ends or a turn finishes, so flock can't rely on it for live sessions. It is used as a cross-check where it exists.
+- **Context** is the size of the latest reply's input relative to the model's context window. Compactions are counted, so a session that has compacted several times stands out.
+
+## Session summary
+
+Claude Code already writes a short generated title for each session into the transcript, and a title the user sets with a rename takes precedence. flock shows that title as the session's summary. Unlike abtop, it never calls a model to summarise, so watching costs nothing.
+
+## Layout
+
+The layout borrows abtop's shape: a dense, btop-style dashboard rather than a plain list.
+
+- **Header**: session count, how many need you, and the combined estimated cost of all live sessions.
+- **Overview band**, shown when the terminal is tall enough:
+  - A usage panel with total tokens by kind and a token-rate sparkline.
+  - A context panel with a bar per session.
+- **Session table**, sortable. Attention order is the default; `s` cycles the sort column (name, age, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals.
+- **Detail pane** for the selected session: title, where it runs, model, context gauge, tokens with a per-turn sparkline, cost, compactions, PR link, and the last question and answer, truncated.
+- **Full detail view**, opened from the pane, showing the last question and answer in full and scrollable.
+
 ## Key decisions
 
 - **New codebase, abtop as reference.** flock is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.
 - **Claude Code only in v1.** Provider logic sits behind a provider abstraction, so Codex and OpenCode can follow. Claude is the only agent with an authoritative waiting signal today.
 - **Alerts stay inside the TUI.** The inbox count and highlighting are the alert. There are no desktop notifications, which keeps flock passive and non-intrusive.
 - **No hooks in v1.** The session file already reports why an agent is waiting, so flock needs no changes to the user's Claude settings.
-- **Local and read-only.** No network and no API keys. Prompt text is shown only in the detail pane and search, never in exported snapshots.
+- **Local and read-only.** No network and no API keys. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
+- **Estimated cost, labelled as such.** A live per-message estimate beats an exact number that only appears after the session ends.
 
 ## Out of scope for v1
 
