@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 185 64" width="185" height="64" role="img" aria-label="flock">
+  <defs>
+    <path id="bird" d="M-7 -3Q-3.75 -6 0 2Q3.75 -6 7 -3"/>
+  </defs>
+  <g fill="none" stroke="#0E7C86" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#bird" x="32" y="22.5"/>
+    <use href="#bird" x="22" y="33.5"/>
+    <use href="#bird" x="42" y="33.5"/>
+    <use href="#bird" x="12" y="44.5"/>
+    <use href="#bird" x="52" y="44.5"/>
+  </g>
+  <g fill="none" stroke="#1F2933" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M84 44V21a6 6 0 0 1 6-6h3M78 26h14"/>
+    <path d="M103 15v29"/>
+    <circle cx="122" cy="35" r="9"/>
+    <path d="M155.3 28.1A9 9 0 1 0 155.3 41.9"/>
+    <path d="M166.5 15v29M179.5 26l-12 10M171.5 32.5l8 11.5"/>
+  </g>
+</svg>
