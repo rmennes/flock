@@ -1,4 +1,6 @@
 mod attention;
+mod capped_text;
+mod chat;
 mod config_roots;
 mod jsonl_follower;
 mod liveness;
@@ -356,6 +358,7 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         first_prompt: transcript.first_prompt.clone(),
         last_prompt: transcript.last_prompt.clone(),
         last_answer: transcript.last_answer().map(str::to_owned),
+        recent_chat: transcript.recent_chat(),
         location: Location::Unknown,
         collect_errors: Vec::new(),
         ..Session::default()

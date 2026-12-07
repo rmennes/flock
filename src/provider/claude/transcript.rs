@@ -2,9 +2,15 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::model::ChatEntry;
+
 use super::attention::TranscriptActivity;
+use super::capped_text::{CappedText, TRUNCATION_MARKER};
+use super::chat::ChatTail;
 use super::jsonl_follower::{JsonlFollower, LineSink};
-use super::transcript_line::{AssistantMessage, TranscriptLine, UserBlock, UserContent};
+use super::transcript_line::{
+    AssistantBlock, AssistantMessage, TranscriptLine, UserBlock, UserContent,
+};
 use super::usage::{UsageLedger, UsageTotals};
 
 const PROMPT_MAX_CHARS: usize = 200;
@@ -12,7 +18,7 @@ const TOOL_ARGUMENT_MAX_CHARS: usize = 60;
 const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 const RECENT_TURNS_KEPT: usize = 40;
 const COMPACT_BOUNDARY_SUBTYPE: &str = "compact_boundary";
-const TRUNCATION_MARKER: char = '…';
+const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 
 /// Prefixes of user-role text that Claude Code or another harness wrote: local commands,
 /// shell escapes, interruptions, reminders and messages from other agents. None of it is text
@@ -67,6 +73,7 @@ pub struct TranscriptSummary {
     recent_turn_tokens: VecDeque<u64>,
     current_reply_id: Option<String>,
     last_answer: LastAnswer,
+    chat: ChatTail,
     pending_tools: Vec<PendingTool>,
     is_awaiting_reply: bool,
 }
@@ -84,11 +91,19 @@ struct SessionTitles {
     agent_name: Option<String>,
 }
 
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct LastAnswer {
     reply_id: Option<String>,
-    text: String,
-    is_truncated: bool,
+    text: CappedText,
+}
+
+impl Default for LastAnswer {
+    fn default() -> Self {
+        Self {
+            reply_id: None,
+            text: CappedText::new(LAST_ANSWER_MAX_BYTES),
+        }
+    }
 }
 
 impl TranscriptSummary {
@@ -139,6 +154,11 @@ impl TranscriptSummary {
         Some(self.last_answer.text.as_str()).filter(|text| !text.is_empty())
     }
 
+    /// The tail of the main-thread conversation, oldest first.
+    pub fn recent_chat(&self) -> Vec<ChatEntry> {
+        self.chat.entries()
+    }
+
     fn apply(&mut self, line: TranscriptLine) {
         if line.is_sidechain {
             return;
@@ -183,9 +203,11 @@ impl TranscriptSummary {
         if line.is_meta {
             return;
         }
-        let Some(prompt) = typed_prompt(&content) else {
+        let Some(typed_text) = typed_text(&content) else {
             return;
         };
+        let prompt = single_line_excerpt(&typed_text, PROMPT_MAX_CHARS);
+        self.chat.add_prompt(&typed_text);
         self.first_prompt.get_or_insert_with(|| prompt.clone());
         self.last_prompt = Some(prompt);
         self.pending_tools.clear();
@@ -228,6 +250,7 @@ impl TranscriptSummary {
     }
 
     fn apply_reply_content(&mut self, message: &AssistantMessage) {
+        let reply_id = message.id.as_deref();
         let blocks = message.blocks();
         let answer_texts: Vec<&str> = blocks
             .iter()
@@ -236,22 +259,36 @@ impl TranscriptSummary {
             .filter(|text| !text.trim().is_empty())
             .collect();
         if !answer_texts.is_empty() {
-            self.last_answer
-                .add_reply_text(message.id.as_deref(), &answer_texts);
+            self.last_answer.add_reply_text(reply_id, &answer_texts);
         }
-        let tool_calls = blocks
-            .iter()
-            .filter(|block| block.kind == "tool_use")
-            .filter_map(|block| {
-                Some(PendingTool {
-                    description: describe_tool_call(
-                        block.name.as_deref()?,
-                        block.first_string_input(&TOOL_ARGUMENT_KEYS),
-                    ),
-                    id: block.id.as_deref()?.to_owned(),
-                })
+        for block in &blocks {
+            match block.kind.as_ref() {
+                "text" => {
+                    if let Some(text) = block.text.as_deref().map(str::trim)
+                        && !text.is_empty()
+                    {
+                        self.chat.add_reply_text(reply_id, text);
+                    }
+                }
+                "tool_use" => self.apply_tool_call(block),
+                _ => {}
+            }
+        }
+    }
+
+    fn apply_tool_call(&mut self, block: &AssistantBlock) {
+        let Some(tool_name) = block.name.as_deref() else {
+            return;
+        };
+        let description =
+            describe_tool_call(tool_name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
+        self.chat.add_tool_call(&description);
+        if let Some(id) = block.id.as_deref() {
+            self.pending_tools.push(PendingTool {
+                id: id.to_owned(),
+                description,
             });
-        self.pending_tools.extend(tool_calls);
+        }
     }
 
     /// Context shrinks at a compaction; the next reply's usage reports the exact size.
@@ -291,31 +328,12 @@ impl LastAnswer {
             };
         }
         for text in texts {
-            self.append(text);
-        }
-    }
-
-    fn append(&mut self, text: &str) {
-        if self.is_truncated {
-            return;
-        }
-        if !self.text.is_empty() {
-            self.text.push_str("\n\n");
-        }
-        let budget = LAST_ANSWER_MAX_BYTES - TRUNCATION_MARKER.len_utf8();
-        for character in text.chars().filter(|character| is_displayable(*character)) {
-            if self.text.len() + character.len_utf8() > budget {
-                self.text.push(TRUNCATION_MARKER);
-                self.is_truncated = true;
-                return;
+            if !self.text.as_str().is_empty() {
+                self.text.push_str(REPLY_TEXT_SEPARATOR);
             }
-            self.text.push(character);
+            self.text.push_str(text);
         }
     }
-}
-
-fn is_displayable(character: char) -> bool {
-    !character.is_control() || character == '\n' || character == '\t'
 }
 
 fn replace_if_changed(field: &mut Option<String>, value: &str) {
@@ -336,7 +354,7 @@ fn tool_result_ids<'a>(blocks: &'a [UserBlock]) -> impl Iterator<Item = &'a str>
 }
 
 /// The text the user typed, or `None` for tool results and text a harness wrote.
-fn typed_prompt(content: &UserContent) -> Option<String> {
+fn typed_text(content: &UserContent) -> Option<String> {
     let typed_text = match content {
         UserContent::Text(text) if is_harness_text(text) => return None,
         UserContent::Text(text) => text.clone(),
@@ -346,13 +364,13 @@ fn typed_prompt(content: &UserContent) -> Option<String> {
             .filter_map(|block| block.text.as_deref())
             .filter(|text| !is_harness_text(text))
             .collect::<Vec<_>>()
-            .join(" "),
+            .join("\n"),
     };
-    let trimmed = typed_text.trim_start();
+    let trimmed = typed_text.trim();
     if trimmed.is_empty() {
         return None;
     }
-    Some(single_line_excerpt(trimmed, PROMPT_MAX_CHARS))
+    Some(trimmed.to_owned())
 }
 
 fn is_harness_text(text: &str) -> bool {
@@ -437,7 +455,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::TokenUsage;
+    use crate::model::{ChatRole, TokenUsage};
+    use crate::provider::claude::chat::{CHAT_ENTRIES_KEPT, CHAT_ENTRY_MAX_BYTES};
     use crate::provider::claude::transcript_line::SYNTHETIC_MODEL;
 
     const FIXTURE: &str =
@@ -866,6 +885,174 @@ mod tests {
         let answer = truncated.last_answer().expect("answer");
         assert!(answer.len() <= LAST_ANSWER_MAX_BYTES);
         assert!(answer.ends_with(TRUNCATION_MARKER));
+    }
+
+    fn reply_blocks(id: &str, blocks: Vec<serde_json::Value>) -> String {
+        jsonl(json!({
+            "type": "assistant",
+            "message": {"id": id, "model": MODEL, "role": "assistant", "content": blocks},
+        }))
+    }
+
+    fn tool_use_block(id: &str, name: &str, input: serde_json::Value) -> serde_json::Value {
+        json!({"type": "tool_use", "id": id, "name": name, "input": input})
+    }
+
+    fn chat_of(transcript: &str) -> Vec<(ChatRole, String)> {
+        summary_of(transcript)
+            .recent_chat()
+            .into_iter()
+            .map(|entry| (entry.role, entry.text))
+            .collect()
+    }
+
+    fn entry(role: ChatRole, text: &str) -> (ChatRole, String) {
+        (role, text.to_owned())
+    }
+
+    #[test]
+    fn chat_keeps_prompts_replies_and_tool_calls_in_transcript_order() {
+        let transcript = [
+            user_prompt("fix the build\nplease"),
+            reply_blocks(
+                "msg_1",
+                vec![
+                    thinking_block(),
+                    text_block("Looking."),
+                    tool_use_block("t1", "Bash", json!({"command": "cargo build\ncargo test"})),
+                ],
+            ),
+            tool_result("t1"),
+            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("Found it.")),
+            reply_line(
+                "msg_2",
+                MODEL,
+                usage(1, 1, 0, 0),
+                tool_use_block("t2", "Edit", json!({"file_path": "/repo/src/main.rs"})),
+            ),
+            tool_result("t2"),
+            reply_line("msg_3", MODEL, usage(1, 1, 0, 0), text_block("Fixed.")),
+        ]
+        .concat();
+
+        assert_eq!(
+            chat_of(&transcript),
+            [
+                entry(ChatRole::User, "fix the build\nplease"),
+                entry(ChatRole::Assistant, "Looking."),
+                entry(ChatRole::Tool, "Bash cargo build"),
+                entry(ChatRole::Assistant, "Found it."),
+                entry(ChatRole::Tool, "Edit src/main.rs"),
+                entry(ChatRole::Assistant, "Fixed."),
+            ]
+        );
+    }
+
+    #[test]
+    fn chat_joins_text_of_one_reply_until_a_tool_call_comes_between() {
+        let transcript = [
+            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("First part.")),
+            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), thinking_block()),
+            reply_line(
+                "msg_1",
+                MODEL,
+                usage(1, 1, 0, 0),
+                text_block("Second part."),
+            ),
+            reply_line(
+                "msg_1",
+                MODEL,
+                usage(1, 1, 0, 0),
+                tool_use_block("t1", "Read", json!({"file_path": "a/b/c.rs"})),
+            ),
+            reply_line(
+                "msg_1",
+                MODEL,
+                usage(1, 1, 0, 0),
+                text_block("After the call."),
+            ),
+            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("Next reply.")),
+        ]
+        .concat();
+
+        assert_eq!(
+            chat_of(&transcript),
+            [
+                entry(ChatRole::Assistant, "First part.\n\nSecond part."),
+                entry(ChatRole::Tool, "Read b/c.rs"),
+                entry(ChatRole::Assistant, "After the call."),
+                entry(ChatRole::Assistant, "Next reply."),
+            ]
+        );
+    }
+
+    #[test]
+    fn chat_leaves_out_harness_text_tool_results_and_side_threads() {
+        let sidechain_reply = jsonl(json!({
+            "type": "assistant", "isSidechain": true,
+            "message": {"id": "msg_side", "model": MODEL, "content": [text_block("subagent work")]},
+        }));
+        let meta_prompt = jsonl(json!({
+            "type": "user", "isMeta": true,
+            "message": {"role": "user", "content": "Caveat: generated by a command"},
+        }));
+        let transcript = [
+            user_prompt("<command-name>/clear</command-name>"),
+            user_prompt("[Request interrupted by user]"),
+            user_blocks(&["<system-reminder>be careful</system-reminder>", "real ask"]),
+            meta_prompt,
+            tool_result("t9"),
+            sidechain_reply,
+            reply_line(
+                "msg_9",
+                SYNTHETIC_MODEL,
+                usage(0, 0, 0, 0),
+                text_block("No response requested."),
+            ),
+            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("  \n ")),
+        ]
+        .concat();
+
+        assert_eq!(chat_of(&transcript), [entry(ChatRole::User, "real ask")]);
+    }
+
+    #[test]
+    fn chat_keeps_only_the_latest_entries() {
+        let transcript: String = (0..CHAT_ENTRIES_KEPT + 3)
+            .map(|index| user_prompt(&format!("prompt {index}")))
+            .collect();
+
+        let chat = chat_of(&transcript);
+
+        assert_eq!(chat.len(), CHAT_ENTRIES_KEPT);
+        assert_eq!(chat[0], entry(ChatRole::User, "prompt 3"));
+        assert_eq!(
+            chat.last(),
+            Some(&entry(
+                ChatRole::User,
+                &format!("prompt {}", CHAT_ENTRIES_KEPT + 2)
+            ))
+        );
+    }
+
+    #[test]
+    fn chat_entries_are_capped_and_stripped_of_control_characters() {
+        let long_reply = "z".repeat(CHAT_ENTRY_MAX_BYTES);
+        let transcript = [
+            user_prompt("colour \u{1b}[31mred\u{7}\nnext line"),
+            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block(&long_reply)),
+            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("more")),
+        ]
+        .concat();
+
+        let chat = chat_of(&transcript);
+
+        assert_eq!(chat[0], entry(ChatRole::User, "colour [31mred\nnext line"));
+        let (role, reply) = &chat[1];
+        assert_eq!(*role, ChatRole::Assistant);
+        assert!(reply.len() <= CHAT_ENTRY_MAX_BYTES, "{}", reply.len());
+        assert!(reply.ends_with(TRUNCATION_MARKER));
+        assert_eq!(chat.len(), 2);
     }
 
     #[test]
