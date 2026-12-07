@@ -47,6 +47,12 @@ pub struct Session {
     pub last_prompt: Option<String>,
     #[serde(skip_serializing)]
     pub last_answer: Option<String>,
+    /// The tail of the main-thread conversation, oldest first.
+    #[serde(skip_serializing)]
+    pub recent_chat: Vec<ChatEntry>,
+    /// Every subagent the session spawned, in spawn order; nested ones follow their parent.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<Subagent>,
     pub location: Location,
     /// Failures while reading this session; the fields they would have filled may be stale
     /// or missing.
@@ -87,6 +93,36 @@ impl ContextUsage {
         }
         self.used_tokens as f64 * 100.0 / self.window_tokens as f64
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatEntry {
+    pub role: ChatRole,
+    /// For a tool call, the tool name and its first argument, such as `Edit src/main.rs`.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRole {
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Subagent {
+    pub agent_id: String,
+    /// The kind of agent, such as `Explore` or a custom agent name.
+    pub agent_type: String,
+    pub description: Option<String>,
+    pub model: Option<String>,
+    pub is_running: bool,
+    /// The subagent that spawned this one; `None` when the main thread did.
+    pub parent_agent_id: Option<String>,
+    pub tokens: TokenUsage,
+    pub estimated_cost_usd: Option<f64>,
+    pub started_at: Option<EpochMillis>,
+    pub last_activity_at: Option<EpochMillis>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
