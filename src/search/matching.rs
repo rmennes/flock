@@ -10,6 +10,7 @@ use crate::model::Session;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Name,
+    Title,
     /// Highlights index into [`display_cwd`], not the raw path.
     Cwd,
     GitBranch,
@@ -22,7 +23,7 @@ pub enum Field {
 impl Field {
     fn weight(self) -> u32 {
         match self {
-            Field::Name | Field::Cwd | Field::GitBranch => 2,
+            Field::Name | Field::Title | Field::Cwd | Field::GitBranch => 2,
             Field::CurrentTask | Field::WaitingReason | Field::FirstPrompt | Field::LastPrompt => 1,
         }
     }
@@ -87,7 +88,7 @@ impl Searcher {
     /// original order.
     ///
     /// A session scores, per query word, the best of its field scores with identity fields
-    /// (name, directory, branch) counted double; the word scores are summed. Equal scores
+    /// (name, title, directory, branch) counted double; the word scores are summed. Equal scores
     /// keep inbox sessions first, then the original order.
     pub fn search(&mut self, sessions: &[Session], query: &str) -> Vec<SessionMatch> {
         self.pattern
@@ -250,6 +251,7 @@ fn session_haystacks<'a>(session: &'a Session, home: Option<&Path>) -> Vec<Hayst
     let mut haystacks = vec![plain_haystack(Field::Name, &session.name)];
     haystacks.extend(cwd_haystacks(&session.cwd, home));
     let optional_fields = [
+        (Field::Title, &session.title),
         (Field::GitBranch, &session.git_branch),
         (Field::CurrentTask, &session.current_task),
         (Field::WaitingReason, &session.waiting_reason),
@@ -515,6 +517,25 @@ mod tests {
             &[14, 15, 16, 17, 18]
         );
         assert!(matches[1].highlights(Field::Name).is_empty());
+    }
+
+    #[test]
+    fn title_match_ranks_with_name_matches_above_prompt_matches() {
+        let sessions = vec![
+            Session {
+                last_prompt: Some("fix the login form".into()),
+                ..named("abtop")
+            },
+            Session {
+                title: Some("Fix login form validation".into()),
+                ..named("webapp-d0")
+            },
+        ];
+
+        let matches = searcher().search(&sessions, "login");
+
+        assert_eq!(matched_indices(&matches), vec![1, 0]);
+        assert_eq!(matches[0].highlights(Field::Title), &[4, 5, 6, 7, 8]);
     }
 
     #[test]
