@@ -119,6 +119,8 @@ just check          # formatting, clippy and tests, as CI runs them
 just screenshots    # re-record the README screenshots (needs vhs)
 ```
 
+Releases are cut by merging the release PR; see [docs/releasing.md](docs/releasing.md).
+
 ## Acknowledgements
 
 flock's dashboard layout takes its inspiration from [abtop](https://github.com/graykode/abtop).
