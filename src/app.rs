@@ -1458,6 +1458,7 @@ mod tests {
             attention: Attention::Idle,
             attention_source: AttentionSource::Reported,
             status_updated_at: Some(EpochMillis(status_time)),
+            model: Some("claude-sonnet-5-5".into()),
             ..session(session_id)
         }
     }
