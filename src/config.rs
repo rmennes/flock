@@ -1,7 +1,8 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
 //! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
 //! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
-//! whether to `track_unread`. flock only reads it.
+//! whether to `track_unread`, and under `[panels]` which dashboard panels to `hide`. flock
+//! only reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,13 +11,14 @@ use std::{env, fs, io};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
-use crate::app::{Column, EnabledColumns, SortColumn, SortOrder, ViewMode};
+use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub view: ViewMode,
     pub sort: SortColumn,
     pub columns: EnabledColumns,
+    pub panels: PanelVisibility,
     pub track_unread: bool,
 }
 
@@ -34,6 +36,8 @@ struct ConfigFile {
     #[serde(default)]
     columns: ColumnsTable,
     #[serde(default)]
+    panels: PanelsTable,
+    #[serde(default)]
     track_unread: bool,
 }
 
@@ -42,6 +46,13 @@ struct ConfigFile {
 struct ColumnsTable {
     #[serde(default)]
     show: Vec<String>,
+    #[serde(default)]
+    hide: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PanelsTable {
     #[serde(default)]
     hide: Vec<String>,
 }
@@ -77,6 +88,7 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         view: view.unwrap_or_default(),
         sort: sort.unwrap_or_default(),
         columns: parse_columns(&file.columns)?,
+        panels: parse_panels(&file.panels)?,
         track_unread: file.track_unread,
     })
 }
@@ -97,6 +109,19 @@ fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
         );
     }
     Ok(EnabledColumns::with_changes(&shown, &hidden))
+}
+
+fn parse_panels(table: &PanelsTable) -> anyhow::Result<PanelVisibility> {
+    let hidden: Vec<Panel> = table
+        .hide
+        .iter()
+        .map(|name| {
+            Panel::from_name(name).with_context(|| {
+                invalid_value_message("panels.hide", name, &Panel::ALL.map(Panel::name))
+            })
+        })
+        .collect::<anyhow::Result<_>>()?;
+    Ok(PanelVisibility::with_hidden(&hidden))
 }
 
 fn parse_column_names(key: &str, names: &[String]) -> anyhow::Result<Vec<Column>> {
@@ -231,6 +256,39 @@ mod tests {
         let message = error_message("[columns]\nwidth = 3");
 
         assert!(message.contains("width"), "{message}");
+    }
+
+    #[test]
+    fn without_panels_every_panel_is_visible() {
+        let config = parse("view = \"flat\"").expect("config parses");
+
+        assert_eq!(config.panels, PanelVisibility::default());
+    }
+
+    #[test]
+    fn panels_hide_starts_the_listed_panels_hidden() {
+        let config = parse("[panels]\nhide = [\"usage\", \"detail\"]").expect("config parses");
+
+        assert_eq!(
+            config.panels,
+            PanelVisibility::with_hidden(&[Panel::Usage, Panel::Detail])
+        );
+    }
+
+    #[test]
+    fn an_unknown_panel_names_the_key_and_the_choices() {
+        let message = error_message("[panels]\nhide = [\"table\"]");
+
+        assert!(message.contains("`panels.hide`"), "{message}");
+        assert!(message.contains("table"), "{message}");
+        assert!(message.contains("usage, context, detail"), "{message}");
+    }
+
+    #[test]
+    fn an_unknown_key_under_panels_is_named() {
+        let message = error_message("[panels]\nshow = [\"usage\"]");
+
+        assert!(message.contains("show"), "{message}");
     }
 
     #[test]

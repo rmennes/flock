@@ -36,7 +36,8 @@ fn main() -> anyhow::Result<()> {
     let mut app = App::new(providers)
         .with_view(starting_view(&cli, &config))
         .with_sort_order(config.sort_order())
-        .with_enabled_columns(config.columns);
+        .with_enabled_columns(config.columns)
+        .with_panel_visibility(config.panels);
     if config.track_unread {
         app = app.track_unread(seen::state_path());
     }

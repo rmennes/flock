@@ -1,6 +1,7 @@
 mod columns;
 mod folding;
 mod grouping;
+mod panel_visibility;
 mod rows;
 mod sorting;
 mod subagent_tree;
@@ -14,6 +15,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 pub use columns::{Column, EnabledColumns};
 pub use grouping::Repository;
+pub use panel_visibility::{Panel, PanelVisibility};
 pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
 pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_total_tokens};
 pub use token_rate::{TOKEN_RATE_HISTORY_LEN, TokenRateHistory};
@@ -46,6 +48,7 @@ pub struct App {
     sort_order: SortOrder,
     view: ViewMode,
     enabled_columns: EnabledColumns,
+    panel_visibility: PanelVisibility,
     fold_state: FoldState,
     repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
@@ -136,6 +139,7 @@ impl App {
             sort_order: SortOrder::default(),
             view: ViewMode::default(),
             enabled_columns: EnabledColumns::default(),
+            panel_visibility: PanelVisibility::default(),
             fold_state: FoldState::default(),
             repositories: RepositoryResolver::default(),
             token_rates: TokenRateHistory::default(),
@@ -168,6 +172,11 @@ impl App {
 
     pub fn with_enabled_columns(mut self, enabled_columns: EnabledColumns) -> Self {
         self.enabled_columns = enabled_columns;
+        self
+    }
+
+    pub fn with_panel_visibility(mut self, panel_visibility: PanelVisibility) -> Self {
+        self.panel_visibility = panel_visibility;
         self
     }
 
@@ -397,6 +406,14 @@ impl App {
         &self.enabled_columns
     }
 
+    pub fn panel_visibility(&self) -> PanelVisibility {
+        self.panel_visibility
+    }
+
+    pub fn toggle_panel(&mut self, panel: Panel) {
+        self.panel_visibility.toggle(panel);
+    }
+
     pub fn token_rates(&self) -> &TokenRateHistory {
         &self.token_rates
     }
@@ -484,6 +501,11 @@ impl App {
             KeyCode::Tab | KeyCode::Char('i') => self.open_detail_view(),
             KeyCode::Enter => self.activate_selected(),
             KeyCode::Char('x') => self.ask_to_kill_selected(),
+            KeyCode::Char(typed) => {
+                if let Some(panel) = Panel::from_digit(typed) {
+                    self.toggle_panel(panel);
+                }
+            }
             _ => {}
         }
     }
@@ -2740,5 +2762,77 @@ mod tests {
         let status = app.action_status(Instant::now()).expect("kill status");
         assert_eq!(status.kind, ActionStatusKind::Failed);
         assert_eq!(status.message, "kill a failed: process 11 has exited");
+    }
+
+    #[test]
+    fn number_keys_toggle_their_panel() {
+        let mut app = app_with_sessions(1);
+
+        for (digit, panel) in [
+            ('1', Panel::Usage),
+            ('2', Panel::Context),
+            ('3', Panel::Detail),
+        ] {
+            app.handle_key(press(KeyCode::Char(digit)));
+            assert!(!app.panel_visibility().is_visible(panel));
+
+            app.handle_key(press(KeyCode::Char(digit)));
+            assert!(app.panel_visibility().is_visible(panel));
+        }
+    }
+
+    #[test]
+    fn unbound_digits_leave_the_panels_alone() {
+        let mut app = app_with_sessions(1);
+
+        app.handle_key(press(KeyCode::Char('4')));
+        app.handle_key(press(KeyCode::Char('0')));
+
+        assert_eq!(app.panel_visibility(), PanelVisibility::default());
+    }
+
+    #[test]
+    fn digits_typed_into_a_search_are_text_not_panel_toggles() {
+        let mut app = app_with_sessions(1);
+
+        app.handle_key(press(KeyCode::Char('/')));
+        type_text(&mut app, "123");
+
+        assert_eq!(app.search_query().map(QueryInput::text), Some("123"));
+        assert_eq!(app.panel_visibility(), PanelVisibility::default());
+    }
+
+    #[test]
+    fn digits_do_nothing_in_the_full_detail_view_or_the_help_popup() {
+        let mut app = app_with_sessions(1);
+        app.handle_key(press(KeyCode::Tab));
+        app.handle_key(press(KeyCode::Char('1')));
+        app.handle_key(press(KeyCode::Char('?')));
+        app.handle_key(press(KeyCode::Char('2')));
+
+        assert_eq!(app.panel_visibility(), PanelVisibility::default());
+    }
+
+    #[test]
+    fn digits_do_nothing_while_a_kill_awaits_confirmation() {
+        let mut app = app_with_sessions(1);
+        app.kill_confirmation = Some(KillRequest {
+            session_name: "s1".into(),
+            pid: 1,
+            process_start_time: "t".into(),
+        });
+
+        app.handle_key(press(KeyCode::Char('3')));
+
+        assert_eq!(app.panel_visibility(), PanelVisibility::default());
+    }
+
+    #[test]
+    fn panels_start_hidden_as_configured() {
+        let app = app_with_sessions(1)
+            .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Usage]));
+
+        assert!(!app.panel_visibility().is_visible(Panel::Usage));
+        assert!(app.panel_visibility().is_visible(Panel::Detail));
     }
 }
