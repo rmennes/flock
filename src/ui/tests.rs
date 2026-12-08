@@ -1053,3 +1053,26 @@ fn a_shown_repository_column_names_the_main_repository_of_a_worktree() {
     let worktree_flag = &terminal.backend().buffer()[(marker.x + 7, marker.y)];
     assert!(worktree_flag.modifier.contains(Modifier::DIM));
 }
+
+#[test]
+fn the_panel_title_counts_columns_dropped_for_width() {
+    let mut app = app_with(realistic_sessions());
+
+    let small = render_to_text(&mut app, SMALL);
+    let medium = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(&small, &["╭ sessions · +5 cols hidden ─"]);
+    assert_shows(&medium, &["╭ sessions ─"]);
+    assert!(!medium.contains("hidden"), "{medium}");
+}
+
+#[test]
+fn columns_hidden_by_config_are_not_counted_as_dropped() {
+    let mut app = App::new(vec![Box::new(FixedProvider(realistic_sessions()))])
+        .with_enabled_columns(EnabledColumns::with_changes(&[], &[Column::Host]));
+    app.refresh();
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["╭ sessions · +4 cols hidden ─"]);
+}

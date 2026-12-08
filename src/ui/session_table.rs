@@ -16,6 +16,7 @@ use crate::search::{self, Field, SessionMatch, SubagentMatch};
 const COLUMN_SPACING: u16 = 1;
 const TABLE_HEADER_ROWS: u16 = 1;
 const BORDER_COLOUR: Color = Color::Blue;
+const PANEL_TITLE: &str = " sessions ";
 const EMPTY_STATE: &str = "    ᵛ
   ᵛ   ᵛ
 ᵛ       ᵛ
@@ -137,27 +138,48 @@ impl Column {
 }
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let block = panel(" sessions ", BORDER_COLOUR);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = panel(PANEL_TITLE, BORDER_COLOUR).inner(area);
+    let columns = visible_columns(app.enabled_columns(), inner.width);
+    let has_table = app.selected_index().is_some();
+    let dropped_count = if has_table {
+        app.enabled_columns().count() - columns.len()
+    } else {
+        0
+    };
+    frame.render_widget(panel(panel_title(dropped_count), BORDER_COLOUR), area);
     if app.sessions().is_empty() {
         render_empty_state(frame, inner);
         return;
     }
-    if app.selected_index().is_none() {
+    if !has_table {
         frame.render_widget(Paragraph::new("No sessions match the search").dim(), inner);
         return;
     }
-    let columns = visible_columns(app.enabled_columns(), inner.width);
-    let widths = column_widths(&columns, inner.width);
+    render_table(frame, inner, app, &columns);
+}
+
+/// Says how many enabled columns did not fit, so a narrow terminal does not hide them silently.
+fn panel_title(dropped_count: usize) -> Line<'static> {
+    if dropped_count == 0 {
+        return Line::from(PANEL_TITLE);
+    }
+    let noun = if dropped_count == 1 { "col" } else { "cols" };
+    Line::from(vec![
+        PANEL_TITLE.into(),
+        format!("· +{dropped_count} {noun} hidden ").dim(),
+    ])
+}
+
+fn render_table(frame: &mut Frame, inner: Rect, app: &App, columns: &[Column]) {
+    let widths = column_widths(columns, inner.width);
     let header = Row::new(columns.iter().map(|&column| header_cell(app, column))).bold();
     let now = format::now();
     let rows = app.rows().iter().map(|row| match row {
         TableRow::Session(session_row) => {
-            session_table_row(app, session_row, &columns, &widths, now)
+            session_table_row(app, session_row, columns, &widths, now)
         }
-        TableRow::Group(group_row) => group_table_row(app, group_row, &columns),
-        TableRow::Subagent(subagent_row) => subagent_table_row(app, subagent_row, &columns, now),
+        TableRow::Group(group_row) => group_table_row(app, group_row, columns),
+        TableRow::Subagent(subagent_row) => subagent_table_row(app, subagent_row, columns, now),
         TableRow::EarlierSubagents(_) => Row::new(columns.iter().map(|_| empty_cell())),
     });
     let table = Table::new(rows, widths.iter().copied().map(Constraint::Length))
@@ -167,7 +189,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let mut state = TableState::new().with_selected(app.selected_index());
     frame.render_stateful_widget(table, inner, &mut state);
     let layout = ColumnLayout {
-        columns: &columns,
+        columns,
         widths: &widths,
     };
     draw_spanning_text(frame, inner, app, &layout, state.offset());
