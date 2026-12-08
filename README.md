@@ -40,6 +40,9 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 cargo install --git https://github.com/rmennes/flock
 ```
 
+Or download a prebuilt macOS binary (Apple silicon or Intel) from the
+[latest release](https://github.com/rmennes/flock/releases/latest) and put `flock` on your `PATH`.
+
 Or from a clone:
 
 ```sh
