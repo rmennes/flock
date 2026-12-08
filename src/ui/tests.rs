@@ -309,6 +309,7 @@ fn finished_turn(name: &str) -> Session {
         attention: Attention::Idle,
         attention_source: AttentionSource::Reported,
         status_updated_at: Some(EpochMillis(100)),
+        model: Some("claude-sonnet-5-5".into()),
         ..named(name)
     }
 }

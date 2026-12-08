@@ -58,11 +58,13 @@ impl SeenStore {
         self.needs_seeding
     }
 
-    /// Only a top-level session whose agent reported it idle at a known time can be unread;
-    /// a state flock merely inferred is too uncertain to call unread.
+    /// Only a session whose agent reported it idle at a known time, after at least one reply,
+    /// can be unread; a state flock merely inferred is too uncertain to call unread, and a
+    /// session with no reply yet (such as a fresh `/clear`) has no finished turn to read.
     pub fn is_unread(&self, session: &Session) -> bool {
         if session.attention != Attention::Idle
             || session.attention_source != AttentionSource::Reported
+            || session.model.is_none()
         {
             return false;
         }
@@ -158,6 +160,7 @@ mod tests {
             attention: Attention::Idle,
             attention_source: AttentionSource::Reported,
             status_updated_at: status_time.map(EpochMillis),
+            model: Some("claude-sonnet-5-5".into()),
             ..Session::default()
         }
     }
@@ -211,6 +214,17 @@ mod tests {
         };
 
         assert!(!store_in(&directory).is_unread(&inferred));
+    }
+
+    #[test]
+    fn a_session_without_a_reply_yet_is_never_unread() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cleared = Session {
+            model: None,
+            ..session("a", Some(100))
+        };
+
+        assert!(!store_in(&directory).is_unread(&cleared));
     }
 
     #[test]
