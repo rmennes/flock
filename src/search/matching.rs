@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn partial_repo_name_narrows_to_that_session() {
-        let sessions = vec![named("abtop"), named("flock"), named("groundwork")];
+        let sessions = vec![named("abtop"), named("flock"), named("ratatui")];
 
         let matches = searcher().search(&sessions, "floc");
 

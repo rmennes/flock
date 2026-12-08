@@ -232,10 +232,7 @@ mod tests {
     #[test]
     fn parent_directories_are_cut_to_their_first_character() {
         let cases = [
-            (
-                "~/git/collibra/data-access-agent",
-                "~/g/c/data-access-agent",
-            ),
+            ("~/git/acme/data-access-agent", "~/g/a/data-access-agent"),
             ("~/.config/rex", "~/.c/rex"),
             ("/opt/work", "/o/work"),
             ("~", "~"),
