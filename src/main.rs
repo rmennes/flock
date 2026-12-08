@@ -6,6 +6,7 @@ use clap::Parser;
 use flock::app::{App, ViewMode};
 use flock::config::{self, Config};
 use flock::provider::{self, Provider};
+use flock::seen;
 use flock::tui;
 
 /// See which AI coding agents are running, what they are doing, and which are waiting for you.
@@ -36,6 +37,9 @@ fn main() -> anyhow::Result<()> {
         .with_view(starting_view(&cli, &config))
         .with_sort_order(config.sort_order())
         .with_enabled_columns(config.columns);
+    if config.track_unread {
+        app = app.track_unread(seen::state_path());
+    }
     if cli.exit_on_jump {
         app = app.exit_on_jump();
     }

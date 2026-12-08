@@ -9,6 +9,7 @@ use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest};
 
 /// Ordered so the hints that clip first on an 80-column terminal are the least needed.
 const DASHBOARD_KEY_HINTS: &str = "q quit  j/k move  enter jump  tab detail  / search  v view  space fold  s/S sort  n/N waiting  x kill";
+const DASHBOARD_KEY_HINTS_WITH_UNREAD: &str = "q quit  j/k move  enter jump  tab detail  / search  v view  space fold  s/S sort  n/N waiting  d dismiss  x kill";
 /// `s` is typed into the query, so the sort order cannot change while searching.
 const SEARCH_KEY_HINTS: &str =
     "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";
@@ -24,6 +25,8 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(action_status_span(status))
     } else if let Some(error) = app.refresh_error() {
         Line::from(error.to_owned().red())
+    } else if let Some(error) = app.seen_error() {
+        Line::from(error.to_owned().red())
     } else if let Some(error) = app.watch_error() {
         Line::from(error.to_owned().yellow())
     } else {
@@ -38,6 +41,9 @@ fn key_hints(app: &App) -> &'static str {
     }
     if app.search_query().is_some() {
         return SEARCH_KEY_HINTS;
+    }
+    if app.is_tracking_unread() {
+        return DASHBOARD_KEY_HINTS_WITH_UNREAD;
     }
     DASHBOARD_KEY_HINTS
 }

@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::model::Session;
+use crate::model::{Attention, Session};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortColumn {
@@ -141,16 +141,26 @@ impl SortOrder {
     }
 
     /// Waiting sessions are served first come, first served; every other state shows its
-    /// latest change first, so a session that just finished tops the idle sessions.
+    /// latest change first, so a session that just finished tops the idle sessions. Among
+    /// unread sessions, those that end in a question come before the rest.
     fn compare_within_attention(self, left: &Session, right: &Session) -> Ordering {
         if left.attention.is_inbox() {
             return self.compare_known(left.status_updated_at, right.status_updated_at, Ord::cmp);
         }
-        self.compare_known(
-            left.status_updated_at,
-            right.status_updated_at,
-            |left, right| right.cmp(left),
-        )
+        self.compare_questions_first(left, right).then_with(|| {
+            self.compare_known(
+                left.status_updated_at,
+                right.status_updated_at,
+                |left, right| right.cmp(left),
+            )
+        })
+    }
+
+    fn compare_questions_first(self, left: &Session, right: &Session) -> Ordering {
+        if left.attention != Attention::Unread {
+            return Ordering::Equal;
+        }
+        self.directed(right.ends_with_question().cmp(&left.ends_with_question()))
     }
 
     fn directed(self, ascending: Ordering) -> Ordering {
@@ -362,6 +372,83 @@ mod tests {
         let sorted = sorted_change_times(order_by(SortColumn::Attention), sessions);
 
         assert_eq!(sorted, [Some(1_000), Some(9_000), None]);
+    }
+
+    fn unread(session_id: &str, millis: u64, last_answer: &str) -> Session {
+        Session {
+            session_id: session_id.into(),
+            last_answer: Some(last_answer.into()),
+            ..changed_state_at(Attention::Unread, Some(millis))
+        }
+    }
+
+    fn sorted_session_ids(sessions: &mut [Session]) -> Vec<&str> {
+        sessions.sort_by(|left, right| order_by(SortColumn::Attention).compare(left, right));
+        sessions
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn attention_puts_unread_questions_before_other_unread_sessions() {
+        let mut sessions = [
+            unread("newest-statement", 9_000, "Done."),
+            unread("old-question", 1_000, "Proceed?"),
+            unread("newer-question", 5_000, "Proceed?"),
+            unread("older-statement", 2_000, "Done."),
+        ];
+
+        let ids = sorted_session_ids(&mut sessions);
+
+        assert_eq!(
+            ids,
+            [
+                "newer-question",
+                "old-question",
+                "newest-statement",
+                "older-statement"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_question_does_not_reorder_idle_sessions() {
+        let mut sessions = [
+            Session {
+                session_id: "statement".into(),
+                last_answer: Some("Done.".into()),
+                ..changed_state_at(Attention::Idle, Some(9_000))
+            },
+            Session {
+                session_id: "question".into(),
+                last_answer: Some("Proceed?".into()),
+                ..changed_state_at(Attention::Idle, Some(1_000))
+            },
+        ];
+
+        let ids = sorted_session_ids(&mut sessions);
+
+        assert_eq!(ids, ["statement", "question"]);
+    }
+
+    #[test]
+    fn attention_ranks_unread_below_errored_and_above_working() {
+        let mut sessions = [
+            Session {
+                session_id: "working".into(),
+                ..changed_state_at(Attention::Working, Some(9_000))
+            },
+            unread("unread", 1_000, "Done."),
+            Session {
+                session_id: "errored".into(),
+                ..changed_state_at(Attention::Errored, Some(1_000))
+            },
+        ];
+
+        let ids = sorted_session_ids(&mut sessions);
+
+        assert_eq!(ids, ["errored", "unread", "working"]);
     }
 
     #[test]
