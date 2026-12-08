@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+pub use grouping::Repository;
 pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
 pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_total_tokens};
 pub use token_rate::{TOKEN_RATE_HISTORY_LEN, TokenRateHistory};
@@ -21,7 +22,7 @@ use crate::model::{Location, Session, Subagent};
 use crate::provider::{self, Provider};
 use crate::search::{QueryInput, Searcher, SessionMatch};
 use folding::{FoldKey, FoldState};
-use grouping::ProjectResolver;
+use grouping::RepositoryResolver;
 use rows::RowSource;
 
 const ACTION_STATUS_LIFETIME: Duration = Duration::from_secs(5);
@@ -42,7 +43,7 @@ pub struct App {
     sort_order: SortOrder,
     view: ViewMode,
     fold_state: FoldState,
-    projects: ProjectResolver,
+    repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
     /// `Some` while the full-screen view of the selected session is open.
     detail_view: Option<DetailView>,
@@ -127,7 +128,7 @@ impl App {
             sort_order: SortOrder::default(),
             view: ViewMode::default(),
             fold_state: FoldState::default(),
-            projects: ProjectResolver::default(),
+            repositories: RepositoryResolver::default(),
             token_rates: TokenRateHistory::default(),
             detail_view: None,
             detail_viewport: DetailViewport::default(),
@@ -667,8 +668,8 @@ impl App {
                 .session_matches
                 .iter()
                 .map(|session_match| {
-                    self.projects
-                        .project_of(&self.sessions[session_match.session_index].cwd)
+                    let cwd = &self.sessions[session_match.session_index].cwd;
+                    grouping::project_of(self.repositories.resolve(cwd))
                 })
                 .collect(),
             ViewMode::Host => self

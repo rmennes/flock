@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use crate::model::Location;
 
@@ -11,37 +12,92 @@ pub struct Group {
     pub label: String,
 }
 
+/// The repository a working directory belongs to; outside any repository, the directory
+/// itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    /// For a linked git worktree, the root of its main repository.
+    pub root: PathBuf,
+    pub name: String,
+    pub is_worktree: bool,
+}
+
 /// Resolves each working directory to its repository once, since a refresh runs every second
 /// and the repository of a directory practically never changes while flock runs.
 #[derive(Debug, Default)]
-pub struct ProjectResolver {
-    projects_by_cwd: HashMap<PathBuf, Group>,
+pub struct RepositoryResolver {
+    repositories_by_cwd: HashMap<PathBuf, Repository>,
 }
 
-impl ProjectResolver {
-    pub fn project_of(&mut self, cwd: &Path) -> Group {
-        self.projects_by_cwd
+impl RepositoryResolver {
+    pub fn resolve(&mut self, cwd: &Path) -> &Repository {
+        self.repositories_by_cwd
             .entry(cwd.to_path_buf())
-            .or_insert_with(|| project_at(cwd))
-            .clone()
+            .or_insert_with(|| repository_at(cwd))
     }
 }
 
-/// The git top-level of `cwd`, found by walking up to a `.git` directory or worktree file;
-/// outside a repository, `cwd` itself.
-fn project_at(cwd: &Path) -> Group {
-    let root = cwd
+pub fn project_of(repository: &Repository) -> Group {
+    Group {
+        key: format!("project:{}", repository.root.display()),
+        label: repository.name.clone(),
+    }
+}
+
+fn repository_at(cwd: &Path) -> Repository {
+    let Some(top_level) = cwd
         .ancestors()
         .find(|directory| directory.join(".git").exists())
-        .unwrap_or(cwd);
-    let label = root.file_name().map_or_else(
+    else {
+        return repository_rooted_at(cwd, false);
+    };
+    match main_repository_of_worktree(top_level) {
+        Some(main_root) => repository_rooted_at(&main_root, true),
+        None => repository_rooted_at(top_level, false),
+    }
+}
+
+fn repository_rooted_at(root: &Path, is_worktree: bool) -> Repository {
+    let name = root.file_name().map_or_else(
         || root.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    Group {
-        key: format!("project:{}", root.display()),
-        label,
+    Repository {
+        root: root.to_path_buf(),
+        name,
+        is_worktree,
     }
+}
+
+/// A linked worktree's `.git` file points at its private git directory, whose `commondir`
+/// file points at the main repository's `.git`. A submodule's `.git` file has no `commondir`
+/// behind it, so a submodule stays its own repository.
+fn main_repository_of_worktree(top_level: &Path) -> Option<PathBuf> {
+    let dot_git = top_level.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let git_dir_line = fs::read_to_string(&dot_git).ok()?;
+    let git_dir = top_level.join(git_dir_line.strip_prefix("gitdir:")?.trim());
+    let common_dir_line = fs::read_to_string(git_dir.join("commondir")).ok()?;
+    let common_dir = lexically_normalized(&git_dir.join(common_dir_line.trim()));
+    common_dir.parent().map(Path::to_path_buf)
+}
+
+/// Resolves `.` and `..` without touching the filesystem, so the result keeps the same
+/// spelling (symlinks and all) as the paths of sessions in the main repository.
+fn lexically_normalized(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
 }
 
 /// Rex and tmux sessions are grouped as a whole: neither a block nor a pane id names its
@@ -68,9 +124,22 @@ pub fn host_of(location: &Location) -> Group {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
+
+    fn resolve(cwd: &Path) -> Repository {
+        RepositoryResolver::default().resolve(cwd).clone()
+    }
+
+    /// Lays out `<parent>/webapp` with a linked worktree at `<parent>/webapp-feature`.
+    fn main_repository_with_worktree(parent: &Path, gitdir_line_for: impl Fn(&Path) -> String) {
+        let main_root = parent.join("webapp");
+        let worktree_git_dir = main_root.join(".git/worktrees/feature");
+        fs::create_dir_all(&worktree_git_dir).expect("worktree git dir");
+        fs::write(worktree_git_dir.join("commondir"), "../..\n").expect("commondir");
+        let worktree = parent.join("webapp-feature");
+        fs::create_dir_all(worktree.join("src")).expect("worktree dir");
+        fs::write(worktree.join(".git"), gitdir_line_for(&worktree_git_dir)).expect("git file");
+    }
 
     #[test]
     fn a_subdirectory_belongs_to_the_repository_above_it() {
@@ -79,41 +148,79 @@ mod tests {
         fs::create_dir_all(root.join(".git")).expect("git dir");
         fs::create_dir_all(root.join("src/ui")).expect("subdir");
 
-        let project = ProjectResolver::default().project_of(&root.join("src/ui"));
+        let resolved = resolve(&root.join("src/ui"));
 
-        assert_eq!(project.label, "webapp");
-        assert_eq!(project.key, format!("project:{}", root.display()));
+        assert_eq!(resolved.name, "webapp");
+        assert!(!resolved.is_worktree);
+        assert_eq!(
+            project_of(&resolved).key,
+            format!("project:{}", root.display())
+        );
     }
 
     #[test]
-    fn a_git_worktree_file_marks_the_top_level() {
-        let worktree = tempfile::tempdir().expect("temp dir");
-        let root = worktree.path().join("feature");
-        fs::create_dir_all(&root).expect("worktree dir");
-        fs::write(root.join(".git"), "gitdir: /elsewhere").expect("git file");
+    fn a_linked_worktree_belongs_to_its_main_repository() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        main_repository_with_worktree(parent.path(), |git_dir| {
+            format!("gitdir: {}\n", git_dir.display())
+        });
 
-        let project = ProjectResolver::default().project_of(&root);
+        let resolved = resolve(&parent.path().join("webapp-feature/src"));
 
-        assert_eq!(project.label, "feature");
+        assert_eq!(resolved.name, "webapp");
+        assert!(resolved.is_worktree);
+        assert_eq!(
+            project_of(&resolved),
+            project_of(&resolve(&parent.path().join("webapp")))
+        );
+    }
+
+    #[test]
+    fn a_relative_worktree_gitdir_is_resolved_from_the_worktree() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        main_repository_with_worktree(parent.path(), |_| {
+            "gitdir: ../webapp/.git/worktrees/feature\n".to_owned()
+        });
+
+        let resolved = resolve(&parent.path().join("webapp-feature"));
+
+        assert_eq!(resolved.root, parent.path().join("webapp"));
+        assert!(resolved.is_worktree);
+    }
+
+    #[test]
+    fn a_submodule_is_its_own_repository() {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let superproject = parent.path().join("webapp");
+        fs::create_dir_all(superproject.join(".git/modules/vendor")).expect("module git dir");
+        let submodule = superproject.join("vendor");
+        fs::create_dir_all(&submodule).expect("submodule dir");
+        fs::write(submodule.join(".git"), "gitdir: ../.git/modules/vendor\n").expect("git file");
+
+        let resolved = resolve(&submodule);
+
+        assert_eq!(resolved.name, "vendor");
+        assert!(!resolved.is_worktree);
     }
 
     #[test]
     fn a_directory_outside_any_repository_is_its_own_project() {
-        let project = ProjectResolver::default().project_of(Path::new("/nonexistent/scratch"));
+        let resolved = resolve(Path::new("/nonexistent/scratch"));
 
-        assert_eq!(project.label, "scratch");
+        assert_eq!(resolved.name, "scratch");
+        assert!(!resolved.is_worktree);
     }
 
     #[test]
     fn the_repository_is_resolved_once_per_directory() {
         let repository = tempfile::tempdir().expect("temp dir");
         fs::create_dir(repository.path().join(".git")).expect("git dir");
-        let mut resolver = ProjectResolver::default();
-        let first = resolver.project_of(repository.path());
+        let mut resolver = RepositoryResolver::default();
+        let first = resolver.resolve(repository.path()).clone();
 
         fs::remove_dir(repository.path().join(".git")).expect("remove git dir");
 
-        assert_eq!(resolver.project_of(repository.path()), first);
+        assert_eq!(resolver.resolve(repository.path()), &first);
     }
 
     #[test]
