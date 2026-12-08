@@ -37,6 +37,12 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 ## Install
 
 ```sh
+brew install rmennes/tap/flock
+```
+
+Or build it with Cargo:
+
+```sh
 cargo install --git https://github.com/rmennes/flock
 ```
 
