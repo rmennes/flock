@@ -50,6 +50,8 @@ stateDiagram-v2
 
 `NeedsPermission` and `NeedsAnswer` make up the inbox. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
 
+Within a state, order follows when the session entered it. The inbox is first come, first served, so the longest wait is never buried under new prompts. Every other state shows its newest change first, so the agent that just finished sits at the top of the idle sessions instead of among ones you already dealt with.
+
 ## Where the waiting signal comes from
 
 Recent Claude Code versions record their own UI state in the per-process session file. The file has a status of *busy*, *idle* or *waiting*, and when it is waiting, a short reason. A tool approval shows up as a permission prompt, a question or elicitation as input needed, and an open dialog as dialog open. Claude Code updates the file whenever the state changes. That is the same information a hook would deliver, already on disk, so flock reads it directly.

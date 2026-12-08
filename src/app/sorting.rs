@@ -108,13 +108,15 @@ impl SortOrder {
     /// Sessions without a value for the column sort last in either direction.
     pub fn compare(self, left: &Session, right: &Session) -> Ordering {
         match self.column {
-            SortColumn::Attention => {
-                self.directed(left.attention.sort_rank().cmp(&right.attention.sort_rank()))
-            }
+            SortColumn::Attention => self
+                .directed(left.attention.sort_rank().cmp(&right.attention.sort_rank()))
+                .then_with(|| self.compare_within_attention(left, right)),
             SortColumn::Name => self.directed(name_key(left).cmp(&name_key(right))),
-            SortColumn::Age => {
-                self.compare_known(right.status_updated_at, left.status_updated_at, Ord::cmp)
-            }
+            SortColumn::Age => self.compare_known(
+                left.status_updated_at,
+                right.status_updated_at,
+                |left, right| right.cmp(left),
+            ),
             SortColumn::Compaction => self.compare_known(
                 auto_compact_percent(left),
                 auto_compact_percent(right),
@@ -136,6 +138,19 @@ impl SortOrder {
                 f64::total_cmp,
             ),
         }
+    }
+
+    /// Waiting sessions are served first come, first served; every other state shows its
+    /// latest change first, so a session that just finished tops the idle sessions.
+    fn compare_within_attention(self, left: &Session, right: &Session) -> Ordering {
+        if left.attention.is_inbox() {
+            return self.compare_known(left.status_updated_at, right.status_updated_at, Ord::cmp);
+        }
+        self.compare_known(
+            left.status_updated_at,
+            right.status_updated_at,
+            |left, right| right.cmp(left),
+        )
     }
 
     fn directed(self, ascending: Ordering) -> Ordering {
@@ -187,7 +202,8 @@ fn name_key(session: &Session) -> String {
 mod tests {
     use super::*;
     use crate::model::{
-        AutoCompactWindow, AutoCompactWindowSource, ContextUsage, EpochMillis, TokenUsage,
+        Attention, AutoCompactWindow, AutoCompactWindowSource, ContextUsage, EpochMillis,
+        TokenUsage,
     };
 
     fn costing(cost: Option<f64>) -> Session {
@@ -292,6 +308,70 @@ mod tests {
         let ordering = order_by(SortColumn::Age).compare(&long_unchanged, &just_changed);
 
         assert_eq!(ordering, Ordering::Less);
+    }
+
+    #[test]
+    fn age_puts_sessions_without_a_status_time_last() {
+        let unknown_age = Session::default();
+        let known_age = Session {
+            status_updated_at: Some(EpochMillis(1_000)),
+            ..Session::default()
+        };
+
+        let ordering = order_by(SortColumn::Age).compare(&unknown_age, &known_age);
+
+        assert_eq!(ordering, Ordering::Greater);
+    }
+
+    fn changed_state_at(attention: Attention, millis: Option<u64>) -> Session {
+        Session {
+            attention,
+            status_updated_at: millis.map(EpochMillis),
+            ..Session::default()
+        }
+    }
+
+    fn sorted_change_times(order: SortOrder, sessions: Vec<Session>) -> Vec<Option<u64>> {
+        let mut sessions = sessions;
+        sessions.sort_by(|left, right| order.compare(left, right));
+        sessions
+            .iter()
+            .map(|session| session.status_updated_at.map(|EpochMillis(millis)| millis))
+            .collect()
+    }
+
+    #[test]
+    fn attention_puts_the_most_recently_idle_session_first_among_idle_ones() {
+        let sessions = [None, Some(1_000), Some(9_000), Some(5_000)]
+            .into_iter()
+            .map(|millis| changed_state_at(Attention::Idle, millis))
+            .collect();
+
+        let sorted = sorted_change_times(order_by(SortColumn::Attention), sessions);
+
+        assert_eq!(sorted, [Some(9_000), Some(5_000), Some(1_000), None]);
+    }
+
+    #[test]
+    fn attention_serves_the_longest_waiting_session_first() {
+        let sessions = [Some(9_000), None, Some(1_000)]
+            .into_iter()
+            .map(|millis| changed_state_at(Attention::NeedsPermission, millis))
+            .collect();
+
+        let sorted = sorted_change_times(order_by(SortColumn::Attention), sessions);
+
+        assert_eq!(sorted, [Some(1_000), Some(9_000), None]);
+    }
+
+    #[test]
+    fn attention_ranks_state_before_change_time() {
+        let recently_idle = changed_state_at(Attention::Idle, Some(9_000));
+        let long_waiting = changed_state_at(Attention::NeedsAnswer, Some(1_000));
+
+        let ordering = order_by(SortColumn::Attention).compare(&recently_idle, &long_waiting);
+
+        assert_eq!(ordering, Ordering::Greater);
     }
 
     #[test]
