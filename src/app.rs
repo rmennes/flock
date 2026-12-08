@@ -52,6 +52,7 @@ pub struct App {
     /// `Some` while the full-screen view of the selected session is open.
     detail_view: Option<DetailView>,
     detail_viewport: DetailViewport,
+    is_help_open: bool,
     refresh_error: Option<String>,
     watch_error: Option<String>,
     /// `Some` while unread tracking is on and its file loaded.
@@ -139,6 +140,7 @@ impl App {
             repositories: RepositoryResolver::default(),
             token_rates: TokenRateHistory::default(),
             detail_view: None,
+            is_help_open: false,
             detail_viewport: DetailViewport::default(),
             refresh_error: None,
             watch_error: None,
@@ -235,6 +237,8 @@ impl App {
         }
         if self.kill_confirmation.is_some() {
             self.answer_kill_confirmation(key);
+        } else if self.is_help_open {
+            self.handle_help_key(key);
         } else if self.detail_view.is_some() {
             self.handle_detail_view_key(key);
         } else if self.search_query.is_some() {
@@ -434,6 +438,27 @@ impl App {
         self.seen_store.is_some()
     }
 
+    pub fn is_help_open(&self) -> bool {
+        self.is_help_open
+    }
+
+    pub fn can_dismiss_selected(&self) -> bool {
+        self.is_tracking_unread()
+            && self
+                .selected_session()
+                .is_some_and(|session| session.attention == Attention::Unread)
+    }
+
+    pub fn can_kill_selected(&self) -> bool {
+        self.session_to_kill()
+            .is_some_and(|session| session.attention != Attention::Ended)
+    }
+
+    pub fn has_session_needing_you(&self) -> bool {
+        self.visible_sessions()
+            .any(|(session, _)| session.attention.needs_you())
+    }
+
     pub fn should_quit(&self) -> bool {
         self.should_quit
     }
@@ -441,6 +466,7 @@ impl App {
     fn handle_browse_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('?') => self.is_help_open = true,
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
             KeyCode::Char('n') => self.select_next_needing_you(),
@@ -489,6 +515,15 @@ impl App {
             return None;
         }
         self.selected_session()
+    }
+
+    fn handle_help_key(&mut self, key: KeyEvent) {
+        if matches!(
+            key.code,
+            KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Esc
+        ) {
+            self.is_help_open = false;
+        }
     }
 
     fn answer_kill_confirmation(&mut self, key: KeyEvent) {
@@ -612,6 +647,7 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.detail_view = None,
             KeyCode::Enter => self.request_jump_to_selected(),
+            KeyCode::Char('?') => self.is_help_open = true,
             KeyCode::Char('x') => self.ask_to_kill_selected(),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
@@ -1364,6 +1400,37 @@ mod tests {
         }
 
         assert_eq!(visited, ["w2", "w1", "w2", "w1"]);
+    }
+
+    #[test]
+    fn help_popup_swallows_keys_but_closes_on_q_and_still_quits_on_ctrl_c() {
+        let mut app = app_with_sessions(2);
+        app.handle_key(press(KeyCode::Char('?')));
+
+        app.handle_key(press(KeyCode::Char('j')));
+        app.handle_key(press(KeyCode::Char('q')));
+
+        assert_eq!(selected_session_id(&app), Some("s1"));
+        assert!(!app.is_help_open());
+        assert!(!app.should_quit());
+
+        app.handle_key(press(KeyCode::Char('?')));
+        app.handle_key(ctrl('c'));
+
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn kill_confirmation_takes_precedence_over_the_help_popup() {
+        let mut app = app_with(vec![Session {
+            process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+            ..session("a")
+        }]);
+        app.handle_key(press(KeyCode::Char('x')));
+        app.handle_key(press(KeyCode::Char('?')));
+
+        assert!(!app.is_help_open());
+        assert_eq!(app.kill_confirmation(), None);
     }
 
     #[test]

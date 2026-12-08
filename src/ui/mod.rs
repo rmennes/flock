@@ -5,6 +5,7 @@ mod detail_view;
 mod footer;
 mod format;
 mod header;
+mod help_popup;
 mod layout;
 mod search_bar;
 mod session_table;
@@ -26,9 +27,12 @@ const CONTEXT_PANEL_MIN_WIDTH: u16 = 60;
 pub fn render(frame: &mut Frame, app: &App) {
     if app.detail_view().is_some() {
         detail_view::render(frame, app);
-        return;
+    } else {
+        render_dashboard(frame, app);
     }
-    render_dashboard(frame, app);
+    if app.is_help_open() {
+        help_popup::render(frame, app);
+    }
 }
 
 /// What the full detail view shows for `frame_area`, so the app can clamp its scrolling.
