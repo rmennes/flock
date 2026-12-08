@@ -1,24 +1,26 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
-//! `~/.config/flock/config.toml`, with the view and sort column to start in. flock only
-//! reads it.
+//! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
+//! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`.
+//! flock only reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde::Deserialize;
 
-use crate::app::{SortColumn, SortOrder, ViewMode};
+use crate::app::{Column, EnabledColumns, SortColumn, SortOrder, ViewMode};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub view: ViewMode,
     pub sort: SortColumn,
+    pub columns: EnabledColumns,
 }
 
 impl Config {
-    pub fn sort_order(self) -> SortOrder {
+    pub fn sort_order(&self) -> SortOrder {
         SortOrder::by(self.sort)
     }
 }
@@ -28,6 +30,17 @@ impl Config {
 struct ConfigFile {
     view: Option<String>,
     sort: Option<String>,
+    #[serde(default)]
+    columns: ColumnsTable,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ColumnsTable {
+    #[serde(default)]
+    show: Vec<String>,
+    #[serde(default)]
+    hide: Vec<String>,
 }
 
 /// Reads the config file. A missing file means the defaults; an unreadable or invalid one
@@ -60,7 +73,36 @@ fn parse(text: &str) -> anyhow::Result<Config> {
     Ok(Config {
         view: view.unwrap_or_default(),
         sort: sort.unwrap_or_default(),
+        columns: parse_columns(&file.columns)?,
     })
+}
+
+fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
+    let shown = parse_column_names("columns.show", &table.show)?;
+    let hidden = parse_column_names("columns.hide", &table.hide)?;
+    if let Some(column) = hidden.iter().find(|column| column.is_always_shown()) {
+        bail!(
+            "column {:?} in `columns.hide` is always shown and cannot be hidden",
+            column.name()
+        );
+    }
+    if let Some(column) = shown.iter().find(|column| hidden.contains(column)) {
+        bail!(
+            "column {:?} is in both `columns.show` and `columns.hide`",
+            column.name()
+        );
+    }
+    Ok(EnabledColumns::with_changes(&shown, &hidden))
+}
+
+fn parse_column_names(key: &str, names: &[String]) -> anyhow::Result<Vec<Column>> {
+    names
+        .iter()
+        .map(|name| {
+            Column::from_name(name)
+                .with_context(|| invalid_value_message(key, name, &Column::ALL.map(Column::name)))
+        })
+        .collect()
 }
 
 fn parse_sort(name: &str) -> anyhow::Result<SortColumn> {
@@ -132,6 +174,59 @@ mod tests {
 
         assert!(message.contains("`sort`"), "{message}");
         assert!(message.contains("attention, name, age"), "{message}");
+    }
+
+    #[test]
+    fn columns_turns_on_opt_in_columns_and_hides_others() {
+        let config = parse("[columns]\nshow = [\"repo\"]\nhide = [\"dir\", \"host\"]\n")
+            .expect("config parses");
+
+        assert_eq!(
+            config.columns,
+            EnabledColumns::with_changes(&[Column::Repository], &[Column::Directory, Column::Host])
+        );
+    }
+
+    #[test]
+    fn without_columns_the_default_columns_are_enabled() {
+        let config = parse("view = \"flat\"").expect("config parses");
+
+        assert_eq!(config.columns, EnabledColumns::default());
+    }
+
+    #[test]
+    fn an_unknown_column_names_the_key_and_the_choices() {
+        let message = error_message("[columns]\nhide = [\"speed\"]");
+
+        assert!(message.contains("`columns.hide`"), "{message}");
+        assert!(message.contains("state, name, repo, dir"), "{message}");
+    }
+
+    #[test]
+    fn state_and_name_cannot_be_hidden() {
+        for column in ["state", "name"] {
+            let message = error_message(&format!("[columns]\nhide = [\"{column}\"]"));
+
+            assert!(message.contains("cannot be hidden"), "{message}");
+            assert!(message.contains(column), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_column_both_shown_and_hidden_is_rejected() {
+        let message = error_message("[columns]\nshow = [\"repo\"]\nhide = [\"repo\"]");
+
+        assert!(
+            message.contains("both `columns.show` and `columns.hide`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_under_columns_is_named() {
+        let message = error_message("[columns]\nwidth = 3");
+
+        assert!(message.contains("width"), "{message}");
     }
 
     #[test]

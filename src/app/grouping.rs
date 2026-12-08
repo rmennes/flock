@@ -35,6 +35,10 @@ impl RepositoryResolver {
             .entry(cwd.to_path_buf())
             .or_insert_with(|| repository_at(cwd))
     }
+
+    pub fn resolved(&self, cwd: &Path) -> Option<&Repository> {
+        self.repositories_by_cwd.get(cwd)
+    }
 }
 
 pub fn project_of(repository: &Repository) -> Group {

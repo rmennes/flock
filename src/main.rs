@@ -33,15 +33,16 @@ fn main() -> anyhow::Result<()> {
     }
     let config = config::load()?;
     let mut app = App::new(providers)
-        .with_view(starting_view(&cli, config))
-        .with_sort_order(config.sort_order());
+        .with_view(starting_view(&cli, &config))
+        .with_sort_order(config.sort_order())
+        .with_enabled_columns(config.columns);
     if cli.exit_on_jump {
         app = app.exit_on_jump();
     }
     tui::run(&mut app)
 }
 
-fn starting_view(cli: &Cli, config: Config) -> ViewMode {
+fn starting_view(cli: &Cli, config: &Config) -> ViewMode {
     cli.view.unwrap_or(config.view)
 }
 
@@ -87,7 +88,7 @@ mod tests {
         let cli = Cli::try_parse_from(["flock", "--view", "flat"]).expect("valid flag");
 
         assert_eq!(
-            starting_view(&cli, configured_for(ViewMode::Project)),
+            starting_view(&cli, &configured_for(ViewMode::Project)),
             ViewMode::Flat
         );
     }
@@ -97,7 +98,7 @@ mod tests {
         let cli = Cli::try_parse_from(["flock"]).expect("no flags");
 
         assert_eq!(
-            starting_view(&cli, configured_for(ViewMode::Project)),
+            starting_view(&cli, &configured_for(ViewMode::Project)),
             ViewMode::Project
         );
     }

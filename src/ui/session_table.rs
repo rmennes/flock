@@ -7,8 +7,8 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use super::format::{self, MISSING};
 use super::{charts, header, panel};
 use crate::app::{
-    App, Fold, GroupRow, SessionRow, SortColumn, SubagentRow, TableRow, ViewMode,
-    known_total_tokens,
+    App, Column, EnabledColumns, Fold, GroupRow, SessionRow, SortColumn, SubagentRow, TableRow,
+    ViewMode, known_total_tokens,
 };
 use crate::model::{Attention, AttentionSource, EpochMillis, Session, Subagent};
 use crate::search::{self, Field, SessionMatch, SubagentMatch};
@@ -30,31 +30,16 @@ const RUNNING_ICON: &str = "● ";
 const DONE_ICON: &str = "✓ ";
 const SUMMARY_SEPARATOR: &str = " · ";
 const SAME_MODEL_AS_SESSION: &str = "″";
-
-/// Declared in display order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Column {
-    State,
-    Name,
-    Directory,
-    Branch,
-    Host,
-    Model,
-    Compaction,
-    Context,
-    Tokens,
-    Cost,
-    Age,
-    Task,
-}
+const WORKTREE_MARKER: &str = " [WT]";
 
 /// As the table narrows, columns drop from the end of this list first.
-const COLUMNS_BY_PRIORITY: [Column; 12] = [
+const COLUMNS_BY_PRIORITY: [Column; 13] = [
     Column::State,
     Column::Name,
     Column::Task,
     Column::Compaction,
     Column::Cost,
+    Column::Repository,
     Column::Directory,
     Column::Age,
     Column::Model,
@@ -69,6 +54,7 @@ impl Column {
         match self {
             Column::State => "STATE",
             Column::Name => "NAME",
+            Column::Repository => "REPO",
             Column::Directory => "DIR",
             Column::Branch => "BRANCH",
             Column::Host => "HOST",
@@ -87,6 +73,7 @@ impl Column {
         match self {
             Column::State => 11,
             Column::Name => 14,
+            Column::Repository => 10,
             Column::Directory => 10,
             Column::Branch => 10,
             Column::Host => 4,
@@ -105,7 +92,7 @@ impl Column {
         match self {
             Column::Name => 4,
             Column::Task => 3,
-            Column::Directory | Column::Branch => 2,
+            Column::Repository | Column::Directory | Column::Branch => 2,
             _ => 0,
         }
     }
@@ -119,9 +106,12 @@ impl Column {
             Column::Tokens => Some(SortColumn::Tokens),
             Column::Cost => Some(SortColumn::Cost),
             Column::Age => Some(SortColumn::Age),
-            Column::Directory | Column::Branch | Column::Host | Column::Model | Column::Task => {
-                None
-            }
+            Column::Repository
+            | Column::Directory
+            | Column::Branch
+            | Column::Host
+            | Column::Model
+            | Column::Task => None,
         }
     }
 
@@ -136,12 +126,13 @@ impl Column {
     fn is_under_spanning_text(self) -> bool {
         matches!(
             self,
-            Column::State | Column::Name | Column::Directory | Column::Branch | Column::Host
+            Column::State
+                | Column::Name
+                | Column::Repository
+                | Column::Directory
+                | Column::Branch
+                | Column::Host
         )
-    }
-
-    fn is_always_shown(self) -> bool {
-        matches!(self, Column::State | Column::Name)
     }
 }
 
@@ -157,7 +148,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         frame.render_widget(Paragraph::new("No sessions match the search").dim(), inner);
         return;
     }
-    let columns = visible_columns(inner.width);
+    let columns = visible_columns(app.enabled_columns(), inner.width);
     let widths = column_widths(&columns, inner.width);
     let header = Row::new(columns.iter().map(|&column| header_cell(app, column))).bold();
     let now = format::now();
@@ -474,12 +465,15 @@ fn empty_cell() -> Cell<'static> {
     Cell::from("")
 }
 
-/// The most important columns whose minimum widths fit, in display order. State and name
-/// stay even when they do not fit.
-fn visible_columns(table_width: u16) -> Vec<Column> {
+/// The most important enabled columns whose minimum widths fit, in display order. State and
+/// name stay even when they do not fit.
+fn visible_columns(enabled: &EnabledColumns, table_width: u16) -> Vec<Column> {
     let mut columns = Vec::new();
     let mut used_width = 0;
-    for column in COLUMNS_BY_PRIORITY {
+    let enabled_by_priority = COLUMNS_BY_PRIORITY
+        .into_iter()
+        .filter(|&column| enabled.contains(column));
+    for column in enabled_by_priority {
         let spacing = if columns.is_empty() {
             0
         } else {
@@ -557,6 +551,7 @@ impl CellContext<'_> {
         match column {
             Column::State => state_cell(session),
             Column::Name => Cell::from(self.name_line()),
+            Column::Repository => Cell::from(self.repository_line()),
             Column::Directory => Cell::from(self.directory_line(width)),
             Column::Branch => Cell::from(owned_line(highlighted(
                 session.git_branch.as_deref().unwrap_or_default(),
@@ -615,6 +610,17 @@ impl CellContext<'_> {
             Fold::Leaf if self.session_row.group_row.is_some() => NO_MARKER,
             Fold::Leaf => "",
         }
+    }
+
+    fn repository_line(&self) -> Line<'static> {
+        let Some(repository) = self.app.repository_of(self.session) else {
+            return Line::default();
+        };
+        let mut spans = vec![Span::raw(repository.name.clone())];
+        if repository.is_worktree {
+            spans.push(WORKTREE_MARKER.dim());
+        }
+        Line::from(spans)
     }
 
     /// While a query is active, the directory is shown as the search matched it, `~/…`, cut
@@ -856,16 +862,54 @@ mod tests {
         );
     }
 
-    #[test]
-    fn every_column_fits_a_wide_table() {
-        let columns = visible_columns(160);
+    fn visible_default_columns(table_width: u16) -> Vec<Column> {
+        visible_columns(&EnabledColumns::default(), table_width)
+    }
 
-        assert_eq!(columns.len(), COLUMNS_BY_PRIORITY.len());
+    #[test]
+    fn every_default_column_fits_a_wide_table() {
+        let enabled = EnabledColumns::default();
+
+        let columns = visible_columns(&enabled, 160);
+
+        assert_eq!(columns.len(), enabled.count());
+    }
+
+    #[test]
+    fn a_shown_repository_column_sits_right_after_the_name() {
+        let enabled = EnabledColumns::with_changes(&[Column::Repository], &[]);
+
+        let columns = visible_columns(&enabled, 160);
+
+        assert_eq!(
+            columns[..3],
+            [Column::State, Column::Name, Column::Repository]
+        );
+    }
+
+    #[test]
+    fn a_hidden_column_leaves_its_width_to_the_next_most_important_one() {
+        let enabled = EnabledColumns::with_changes(&[], &[Column::Directory]);
+
+        let columns = visible_columns(&enabled, 78);
+
+        assert_eq!(
+            columns,
+            [
+                Column::State,
+                Column::Name,
+                Column::Model,
+                Column::Compaction,
+                Column::Cost,
+                Column::Age,
+                Column::Task,
+            ]
+        );
     }
 
     #[test]
     fn an_80_column_terminal_keeps_compaction_but_drops_context_tokens_branch_and_host() {
-        let columns = visible_columns(78);
+        let columns = visible_default_columns(78);
 
         assert_eq!(
             columns,
@@ -883,14 +927,14 @@ mod tests {
 
     #[test]
     fn a_40_column_terminal_keeps_only_state_and_name() {
-        let columns = visible_columns(38);
+        let columns = visible_default_columns(38);
 
         assert_eq!(columns, [Column::State, Column::Name]);
     }
 
     #[test]
     fn state_and_name_stay_on_the_narrowest_table() {
-        let columns = visible_columns(12);
+        let columns = visible_default_columns(12);
 
         assert_eq!(columns, [Column::State, Column::Name]);
     }
@@ -898,7 +942,7 @@ mod tests {
     #[test]
     fn column_widths_fill_the_table_exactly() {
         for table_width in [40, 78, 118, 198] {
-            let columns = visible_columns(table_width);
+            let columns = visible_default_columns(table_width);
 
             let widths = column_widths(&columns, table_width);
 
@@ -913,7 +957,7 @@ mod tests {
 
     #[test]
     fn columns_never_shrink_below_their_minimum_when_they_fit() {
-        let columns = visible_columns(78);
+        let columns = visible_default_columns(78);
 
         let widths = column_widths(&columns, 78);
 

@@ -1,3 +1,4 @@
+mod columns;
 mod folding;
 mod grouping;
 mod rows;
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+pub use columns::{Column, EnabledColumns};
 pub use grouping::Repository;
 pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
 pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_total_tokens};
@@ -42,6 +44,7 @@ pub struct App {
     /// Applies whenever no query ranks the rows by relevance.
     sort_order: SortOrder,
     view: ViewMode,
+    enabled_columns: EnabledColumns,
     fold_state: FoldState,
     repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
@@ -127,6 +130,7 @@ impl App {
             selected_row: 0,
             sort_order: SortOrder::default(),
             view: ViewMode::default(),
+            enabled_columns: EnabledColumns::default(),
             fold_state: FoldState::default(),
             repositories: RepositoryResolver::default(),
             token_rates: TokenRateHistory::default(),
@@ -154,6 +158,11 @@ impl App {
         self
     }
 
+    pub fn with_enabled_columns(mut self, enabled_columns: EnabledColumns) -> Self {
+        self.enabled_columns = enabled_columns;
+        self
+    }
+
     /// Quits once a jump succeeds, for running flock as a popup.
     pub fn exit_on_jump(mut self) -> Self {
         self.should_exit_on_jump = true;
@@ -169,6 +178,7 @@ impl App {
         match provider::collect_all(&mut self.providers) {
             Ok(sessions) => {
                 self.sessions = sessions;
+                self.resolve_repositories();
                 self.refresh_error = None;
                 self.token_rates.record(&self.sessions, Instant::now());
             }
@@ -354,12 +364,21 @@ impl App {
         self.view
     }
 
+    pub fn enabled_columns(&self) -> &EnabledColumns {
+        &self.enabled_columns
+    }
+
     pub fn token_rates(&self) -> &TokenRateHistory {
         &self.token_rates
     }
 
     pub fn detail_view(&self) -> Option<&DetailView> {
         self.detail_view.as_ref()
+    }
+
+    /// Resolved on every refresh, so the table never touches the filesystem while drawing.
+    pub fn repository_of(&self, session: &Session) -> Option<&Repository> {
+        self.repositories.resolved(&session.cwd)
     }
 
     pub fn home(&self) -> Option<&Path> {
@@ -692,6 +711,12 @@ impl App {
             ViewMode::Tree => rows::tree_rows(&source),
             ViewMode::Project | ViewMode::Host => rows::grouped_rows(&source, &groups),
         };
+    }
+
+    fn resolve_repositories(&mut self) {
+        for session in &self.sessions {
+            self.repositories.resolve(&session.cwd);
+        }
     }
 
     fn rebuild_session_matches(&mut self) {

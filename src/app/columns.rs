@@ -1,0 +1,140 @@
+/// A session table column, declared in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Column {
+    State,
+    Name,
+    Repository,
+    Directory,
+    Branch,
+    Host,
+    Model,
+    Compaction,
+    Context,
+    Tokens,
+    Cost,
+    Age,
+    Task,
+}
+
+impl Column {
+    pub const ALL: [Column; 13] = [
+        Column::State,
+        Column::Name,
+        Column::Repository,
+        Column::Directory,
+        Column::Branch,
+        Column::Host,
+        Column::Model,
+        Column::Compaction,
+        Column::Context,
+        Column::Tokens,
+        Column::Cost,
+        Column::Age,
+        Column::Task,
+    ];
+
+    /// The name used in the config file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Column::State => "state",
+            Column::Name => "name",
+            Column::Repository => "repo",
+            Column::Directory => "dir",
+            Column::Branch => "branch",
+            Column::Host => "host",
+            Column::Model => "model",
+            Column::Compaction => "cmp",
+            Column::Context => "ctx",
+            Column::Tokens => "tokens",
+            Column::Cost => "cost",
+            Column::Age => "age",
+            Column::Task => "task",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|column| column.name() == name)
+    }
+
+    /// A row without its state and name would not say what it is.
+    pub fn is_always_shown(self) -> bool {
+        matches!(self, Column::State | Column::Name)
+    }
+
+    fn is_shown_by_default(self) -> bool {
+        self != Column::Repository
+    }
+}
+
+/// The columns the table may show, before narrow terminals drop the least important ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnabledColumns(Vec<Column>);
+
+impl Default for EnabledColumns {
+    fn default() -> Self {
+        Self::with_changes(&[], &[])
+    }
+}
+
+impl EnabledColumns {
+    pub fn with_changes(shown: &[Column], hidden: &[Column]) -> Self {
+        let enabled = Column::ALL
+            .into_iter()
+            .filter(|column| column.is_shown_by_default() || shown.contains(column))
+            .filter(|column| column.is_always_shown() || !hidden.contains(column))
+            .collect();
+        Self(enabled)
+    }
+
+    pub fn contains(&self, column: Column) -> bool {
+        self.0.contains(&column)
+    }
+
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_column_is_found_by_its_name() {
+        for column in Column::ALL {
+            assert_eq!(Column::from_name(column.name()), Some(column));
+        }
+    }
+
+    #[test]
+    fn every_column_but_the_repository_is_enabled_by_default() {
+        let enabled = EnabledColumns::default();
+
+        assert!(!enabled.contains(Column::Repository));
+        assert_eq!(enabled.count(), Column::ALL.len() - 1);
+    }
+
+    #[test]
+    fn a_shown_column_is_enabled() {
+        let enabled = EnabledColumns::with_changes(&[Column::Repository], &[]);
+
+        assert!(enabled.contains(Column::Repository));
+    }
+
+    #[test]
+    fn hidden_columns_are_not_enabled() {
+        let enabled = EnabledColumns::with_changes(&[], &[Column::Directory, Column::Host]);
+
+        assert!(!enabled.contains(Column::Directory));
+        assert!(!enabled.contains(Column::Host));
+        assert_eq!(enabled.count(), Column::ALL.len() - 3);
+    }
+
+    #[test]
+    fn state_and_name_cannot_be_hidden() {
+        let enabled = EnabledColumns::with_changes(&[], &[Column::State, Column::Name]);
+
+        assert!(enabled.contains(Column::State));
+        assert!(enabled.contains(Column::Name));
+    }
+}

@@ -5,7 +5,7 @@ use ratatui::layout::{Position, Size};
 use ratatui::style::Modifier;
 
 use super::*;
-use crate::app::ViewMode;
+use crate::app::{Column, EnabledColumns, ViewMode};
 use crate::demo::{chat, realistic_sessions};
 use crate::jump::JumpOutcome;
 use crate::model::{Attention, AttentionSource, ChatRole, Location, Session, Subagent};
@@ -1019,4 +1019,37 @@ fn a_folded_session_counts_subagents_on_another_model() {
         line_containing(&screen, "▸ parent").contains("opus 4.5 +2"),
         "{screen}"
     );
+}
+
+#[test]
+fn a_shown_repository_column_names_the_main_repository_of_a_worktree() {
+    let parent = tempfile::tempdir().expect("temp dir");
+    let worktree_git_dir = parent.path().join("webapp/.git/worktrees/feature");
+    std::fs::create_dir_all(&worktree_git_dir).expect("worktree git dir");
+    std::fs::write(worktree_git_dir.join("commondir"), "../..").expect("commondir");
+    let worktree = parent.path().join("webapp-feature");
+    std::fs::create_dir_all(&worktree).expect("worktree dir");
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}", worktree_git_dir.display()),
+    )
+    .expect("git file");
+    let session = Session {
+        cwd: worktree,
+        ..named("feature-work")
+    };
+    let mut app = App::new(vec![Box::new(FixedProvider(vec![session]))])
+        .with_enabled_columns(EnabledColumns::with_changes(&[Column::Repository], &[]));
+    app.refresh();
+
+    let terminal = render_to_terminal(&mut app, MEDIUM);
+    let screen = screen_text(&terminal);
+
+    assert!(
+        line_containing(&screen, "STATE").contains("REPO"),
+        "{screen}"
+    );
+    let marker = position_in_row(&screen, "feature-work", "webapp [WT]");
+    let worktree_flag = &terminal.backend().buffer()[(marker.x + 7, marker.y)];
+    assert!(worktree_flag.modifier.contains(Modifier::DIM));
 }
