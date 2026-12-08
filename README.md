@@ -79,7 +79,13 @@ flock reads an optional config file at `$XDG_CONFIG_HOME/flock/config.toml`, or 
 ```toml
 view = "tree"        # flat, tree, project or host
 sort = "attention"   # attention, name, age, compaction, context, tokens or cost
+
+[columns]
+show = ["repo"]          # turn on columns that are off by default
+hide = ["dir", "host"]   # never show these, at any width
 ```
+
+Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
 
 ## Development
 

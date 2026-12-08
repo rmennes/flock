@@ -11,6 +11,9 @@ const MINUTE_MILLIS: u64 = 60_000;
 const CONTEXT_WINDOW: u64 = 200_000;
 const EXTENDED_CONTEXT_WINDOW: u64 = 1_000_000;
 const DEFAULT_AUTO_COMPACT_WINDOW: u64 = 400_000;
+const OPUS: &str = "claude-opus-4-5";
+const SONNET: &str = "claude-sonnet-4-5";
+const HAIKU: &str = "claude-haiku-4-5";
 
 /// Six live sessions covering every attention state, with usage, cost, context, chat and
 /// subagents filled in the way the Claude provider reports them. The webapp session has 27
@@ -26,7 +29,7 @@ pub fn realistic_sessions() -> Vec<Session> {
             session_id: "0c1d-webapp".into(),
             name: "webapp-d0".into(),
             title: Some("Fix login form validation".into()),
-            model: Some("claude-opus-4-5".into()),
+            model: Some(OPUS.into()),
             tokens: TokenUsage {
                 input: 402_000,
                 output: 89_000,
@@ -93,7 +96,7 @@ pub fn realistic_sessions() -> Vec<Session> {
             session_id: "7f2e-connector".into(),
             name: "connector-w3".into(),
             title: Some("Snowflake connector retries".into()),
-            model: Some("claude-sonnet-4-5".into()),
+            model: Some(SONNET.into()),
             tokens: TokenUsage {
                 input: 95_000,
                 output: 41_000,
@@ -159,7 +162,7 @@ pub fn realistic_sessions() -> Vec<Session> {
             session_id: "c3d4-pipeline".into(),
             name: "data-pipeline".into(),
             title: Some("Backfill partitions".into()),
-            model: Some("claude-haiku-4-5".into()),
+            model: Some(HAIKU.into()),
             tokens: TokenUsage {
                 input: 3_100_000,
                 output: 220_000,
@@ -183,7 +186,7 @@ pub fn realistic_sessions() -> Vec<Session> {
                     agent_id: format!("backfill-{month}"),
                     agent_type: "general-purpose".into(),
                     description: Some(format!("Backfill partition batch {month}")),
-                    model: Some("claude-haiku-4-5".into()),
+                    model: Some(HAIKU.into()),
                     tokens: tokens_of(30_000),
                     estimated_cost_usd: Some(0.03),
                     last_activity_at: Some(EpochMillis(now - (60 - month) * MINUTE_MILLIS)),
@@ -199,7 +202,7 @@ pub fn realistic_sessions() -> Vec<Session> {
             pid: 41410,
             session_id: "e5f6-infra".into(),
             name: "infra-tf".into(),
-            model: Some("claude-sonnet-4-5".into()),
+            model: Some(SONNET.into()),
             tokens: TokenUsage {
                 input: 12_000,
                 output: 2_000,
@@ -233,26 +236,33 @@ pub fn realistic_sessions() -> Vec<Session> {
     ]
 }
 
-/// 25 finished helpers, one a minute, and two still running.
+/// 25 finished helpers, one a minute, and two still running. Explorers run on haiku and
+/// the reviewer on the session's own model.
 fn webapp_subagents(now: u64) -> Vec<Subagent> {
-    const FINISHED_TASKS: [(&str, &str); 5] = [
-        ("Explore", "Find where forms validate input"),
+    const FINISHED_TASKS: [(&str, &str, &str); 5] = [
+        ("Explore", "Find where forms validate input", HAIKU),
         (
             "general-purpose",
             "Check the password rules against the API",
+            SONNET,
         ),
-        ("Explore", "List components that show toasts"),
-        ("code-reviewer", "Review the validator change"),
-        ("general-purpose", "Draft test cases for empty fields"),
+        ("Explore", "List components that show toasts", HAIKU),
+        ("code-reviewer", "Review the validator change", OPUS),
+        (
+            "general-purpose",
+            "Draft test cases for empty fields",
+            SONNET,
+        ),
     ];
     let mut subagents: Vec<Subagent> = (0..25_u64)
         .map(|index| {
-            let (agent_type, description) = FINISHED_TASKS[index as usize % FINISHED_TASKS.len()];
+            let (agent_type, description, model) =
+                FINISHED_TASKS[index as usize % FINISHED_TASKS.len()];
             Subagent {
                 agent_id: format!("webapp-done-{index}"),
                 agent_type: agent_type.into(),
                 description: Some(format!("{description} ({})", index + 1)),
-                model: Some("claude-sonnet-4-5".into()),
+                model: Some(model.into()),
                 tokens: tokens_of(10_000 + index * 1_000),
                 estimated_cost_usd: Some(0.05),
                 started_at: Some(EpochMillis(now - (90 - index) * MINUTE_MILLIS)),
@@ -266,7 +276,7 @@ fn webapp_subagents(now: u64) -> Vec<Subagent> {
             agent_id: "webapp-live-1".into(),
             agent_type: "Explore".into(),
             description: Some("Find every form that posts credentials".into()),
-            model: Some("claude-haiku-4-5".into()),
+            model: Some(HAIKU.into()),
             is_running: true,
             tokens: tokens_of(42_000),
             estimated_cost_usd: Some(0.04),
@@ -278,7 +288,7 @@ fn webapp_subagents(now: u64) -> Vec<Subagent> {
             agent_id: "webapp-live-2".into(),
             agent_type: "test-runner".into(),
             description: Some("Run the auth test suite and report failures".into()),
-            model: Some("claude-sonnet-4-5".into()),
+            model: Some(SONNET.into()),
             is_running: true,
             tokens: tokens_of(8_000),
             estimated_cost_usd: Some(0.02),
@@ -298,7 +308,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             agent_id: "flock-plan".into(),
             agent_type: "Plan".into(),
             description: Some("Design the subagent tree view".into()),
-            model: Some("claude-opus-4-5".into()),
+            model: Some(OPUS.into()),
             tokens: tokens_of(64_000),
             estimated_cost_usd: Some(1.2),
             started_at: minutes_ago(20),
@@ -309,7 +319,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             agent_id: "flock-read-abtop".into(),
             agent_type: "Explore".into(),
             description: Some("Read abtop's tree rendering".into()),
-            model: Some("claude-haiku-4-5".into()),
+            model: Some(HAIKU.into()),
             is_running: true,
             parent_agent_id: Some("flock-plan".into()),
             tokens: tokens_of(18_000),
@@ -321,7 +331,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             agent_id: "flock-widths".into(),
             agent_type: "Explore".into(),
             description: Some("Map ratatui table column widths".into()),
-            model: Some("claude-haiku-4-5".into()),
+            model: Some(HAIKU.into()),
             parent_agent_id: Some("flock-plan".into()),
             tokens: tokens_of(9_500),
             estimated_cost_usd: Some(0.01),
@@ -333,7 +343,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             agent_id: "flock-review".into(),
             agent_type: "code-reviewer".into(),
             description: Some("Review session_table.rs".into()),
-            model: Some("claude-sonnet-4-5".into()),
+            model: Some(SONNET.into()),
             is_running: true,
             tokens: tokens_of(21_000),
             estimated_cost_usd: Some(0.11),
