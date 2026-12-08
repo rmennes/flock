@@ -71,6 +71,7 @@ The `--json` output leaves out prompts, answers and shell commands, so it is saf
 | `s` / `S` | Cycle the sort column / reverse it |
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
 | `x` | Kill the selected session, after confirmation |
+| `?` | Show every key |
 | `q` | Quit |
 
 ### Configuration

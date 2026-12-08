@@ -5,11 +5,14 @@ use ratatui::layout::{Position, Size};
 use ratatui::style::Modifier;
 
 use super::*;
-use crate::app::{Column, EnabledColumns, ViewMode};
+use crate::app::{Column, EnabledColumns, TableRow, ViewMode};
 use crate::demo::{chat, realistic_sessions};
 use crate::jump::JumpOutcome;
-use crate::model::{Attention, AttentionSource, ChatRole, Location, Session, Subagent};
+use crate::model::{
+    Attention, AttentionSource, ChatRole, EpochMillis, Location, Session, Subagent,
+};
 use crate::provider::FixedProvider;
+use crate::seen::SeenStore;
 
 const SMALL: Size = Size::new(80, 24);
 const MEDIUM: Size = Size::new(120, 40);
@@ -265,9 +268,13 @@ fn footer_hints_follow_the_mode() {
 
     let detail = render_to_text(&mut app, SMALL);
 
-    assert_shows(&browsing, &["/ search", "s/S sort"]);
+    assert_shows(
+        &browsing,
+        &["? help", "q quit", "j/k move", "enter jump", "/ search"],
+    );
     assert_shows(&searching, &["esc cancel", "ranked by relevance"]);
-    assert_shows(&detail, &["esc/tab/q back", "g/G top/bottom"]);
+    assert!(!searching.contains("? help"), "{searching}");
+    assert_shows(&detail, &["? help", "esc back", "j/k scroll", "enter jump"]);
 }
 
 #[test]
@@ -285,14 +292,52 @@ fn jump_outcome_replaces_the_key_hints() {
     );
 }
 
-#[test]
-fn the_dismiss_hint_shows_only_while_unread_tracking_is_on() {
+fn unread_tracking_app(sessions: Vec<Session>) -> (App, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temp dir");
-    let mut tracking = App::new(Vec::new()).track_unread(Some(directory.path().join("seen.json")));
-    let mut not_tracking = App::new(Vec::new());
+    let path = directory.path().join("seen.json");
+    SeenStore::load(path.clone())
+        .expect("load empty store")
+        .save(&[])
+        .expect("save empty store");
+    let mut app = App::new(vec![Box::new(FixedProvider(sessions))]).track_unread(Some(path));
+    app.refresh();
+    (app, directory)
+}
+
+fn finished_turn(name: &str) -> Session {
+    Session {
+        attention: Attention::Idle,
+        attention_source: AttentionSource::Reported,
+        status_updated_at: Some(EpochMillis(100)),
+        ..named(name)
+    }
+}
+
+#[test]
+fn footer_shows_dismiss_only_for_an_unread_selected_session() {
+    let (mut tracking, _directory) = unread_tracking_app(vec![finished_turn("one")]);
+    let mut idle_tracking = App::new(Vec::new());
+    let mut idle = app_with(vec![named("one")]);
 
     assert!(render_to_text(&mut tracking, LARGE).contains("d dismiss"));
-    assert!(!render_to_text(&mut not_tracking, LARGE).contains("d dismiss"));
+    assert!(!render_to_text(&mut idle_tracking, LARGE).contains("d dismiss"));
+    assert!(!render_to_text(&mut idle, LARGE).contains("d dismiss"));
+}
+
+#[test]
+fn footer_hides_dismiss_when_the_selected_session_is_not_unread() {
+    let (mut app, _directory) = unread_tracking_app(vec![
+        finished_turn("unread"),
+        Session {
+            attention: Attention::Working,
+            ..named("working")
+        },
+    ]);
+    press(&mut app, KeyCode::Char('j'));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert!(!screen.contains("d dismiss"), "{screen}");
 }
 
 #[test]
@@ -324,7 +369,7 @@ fn kill_confirmation_replaces_the_key_hints() {
 }
 
 #[test]
-fn footer_mentions_kill() {
+fn footer_shows_kill_for_a_live_session_in_browse_and_detail_view() {
     let mut app = app_with(vec![named("one")]);
     let browsing = render_to_text(&mut app, MEDIUM);
     press(&mut app, KeyCode::Tab);
@@ -333,6 +378,145 @@ fn footer_mentions_kill() {
 
     assert_shows(&browsing, &["x kill"]);
     assert_shows(&detail, &["x kill"]);
+}
+
+#[test]
+fn footer_hides_kill_for_ended_sessions() {
+    let mut app = app_with(vec![Session {
+        attention: Attention::Ended,
+        ..named("one")
+    }]);
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert!(!screen.contains("x kill"), "{screen}");
+}
+
+#[test]
+fn footer_hides_kill_for_the_earlier_subagents_row() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut screens = Vec::new();
+    for _ in 0..app.rows().len() {
+        if matches!(app.selected_row(), Some(TableRow::EarlierSubagents(_))) {
+            screens.push(render_to_text(&mut app, LARGE));
+        }
+        press(&mut app, KeyCode::Char('j'));
+    }
+
+    assert!(!screens.is_empty());
+    for screen in screens {
+        assert!(!screen.contains("x kill"), "{screen}");
+    }
+}
+
+#[test]
+fn footer_shows_next_waiting_only_when_a_session_needs_you() {
+    let mut quiet = app_with(vec![named("one")]);
+    let mut waiting = app_with(vec![Session {
+        attention: Attention::NeedsAnswer,
+        ..named("one")
+    }]);
+
+    assert!(!render_to_text(&mut quiet, LARGE).contains("n/N waiting"));
+    assert!(render_to_text(&mut waiting, LARGE).contains("n/N waiting"));
+}
+
+#[test]
+fn footer_no_longer_lists_keys_that_live_in_the_help_popup() {
+    let mut app = app_with(vec![named("one")]);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    for hint in ["v view", "space fold", "s/S sort", "tab detail"] {
+        assert!(!screen.contains(hint), "{hint:?} in\n{screen}");
+    }
+}
+
+#[test]
+fn help_popup_lists_every_browse_key() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('?'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &[
+            "v  ",
+            "cycle the view",
+            "space",
+            "fold or unfold",
+            "s/S",
+            "sort column",
+            "quit",
+        ],
+    );
+}
+
+#[test]
+fn help_popup_lists_dismiss_only_while_unread_tracking_is_on() {
+    let (mut tracking, _directory) = unread_tracking_app(vec![finished_turn("one")]);
+    let mut not_tracking = app_with(vec![named("one")]);
+    press(&mut tracking, KeyCode::Char('?'));
+    press(&mut not_tracking, KeyCode::Char('?'));
+
+    assert!(render_to_text(&mut tracking, MEDIUM).contains("dismiss an unread session"));
+    assert!(!render_to_text(&mut not_tracking, MEDIUM).contains("dismiss an unread session"));
+}
+
+#[test]
+fn help_popup_closes_on_esc_question_mark_and_q_without_quitting() {
+    for closing_key in [KeyCode::Esc, KeyCode::Char('?'), KeyCode::Char('q')] {
+        let mut app = app_with(vec![named("one")]);
+        press(&mut app, KeyCode::Char('?'));
+
+        press(&mut app, closing_key);
+
+        let screen = render_to_text(&mut app, MEDIUM);
+        assert!(!screen.contains("cycle the view"), "{screen}");
+        assert!(!app.should_quit());
+    }
+}
+
+#[test]
+fn question_mark_while_searching_is_typed_into_the_query() {
+    let mut app = app_with(vec![named("one")]);
+
+    search_for(&mut app, "?");
+
+    let screen = render_to_text(&mut app, MEDIUM);
+    assert!(!screen.contains("cycle the view"), "{screen}");
+    assert!(!app.is_help_open());
+    assert_eq!(app.search_query().map(|query| query.text()), Some("?"));
+}
+
+#[test]
+fn help_popup_opens_over_the_detail_view_with_its_own_keys() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Char('?'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &["pgup/pgdn", "scroll a page", "back to the dashboard"],
+    );
+    assert!(!screen.contains("cycle the view"), "{screen}");
+}
+
+#[test]
+fn help_popup_renders_on_tiny_terminals_without_panicking() {
+    for size in [Size::new(1, 1), Size::new(10, 3), Size::new(30, 8)] {
+        let mut dashboard = app_with(vec![named("one")]);
+        let mut detail = app_with(vec![named("one")]);
+        press(&mut detail, KeyCode::Tab);
+        press(&mut dashboard, KeyCode::Char('?'));
+        press(&mut detail, KeyCode::Char('?'));
+
+        render_to_text(&mut dashboard, size);
+        render_to_text(&mut detail, size);
+    }
 }
 
 #[test]
@@ -663,15 +847,6 @@ fn header_names_the_current_view_and_v_cycles_it() {
     for (header, view) in headers.iter().zip(["tree", "project", "host", "flat"]) {
         assert!(header.contains(&format!("view: {view}")), "{header}");
     }
-}
-
-#[test]
-fn footer_mentions_views_and_folding() {
-    let mut app = app_with(vec![named("one")]);
-
-    let screen = render_to_text(&mut app, SMALL);
-
-    assert_shows(&screen, &["v view", "space fold"]);
 }
 
 #[test]

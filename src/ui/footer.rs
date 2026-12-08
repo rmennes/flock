@@ -7,14 +7,9 @@ use ratatui::text::{Line, Span};
 
 use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest};
 
-/// Ordered so the hints that clip first on an 80-column terminal are the least needed.
-const DASHBOARD_KEY_HINTS: &str = "q quit  j/k move  enter jump  tab detail  / search  v view  space fold  s/S sort  n/N waiting  x kill";
-const DASHBOARD_KEY_HINTS_WITH_UNREAD: &str = "q quit  j/k move  enter jump  tab detail  / search  v view  space fold  s/S sort  n/N waiting  d dismiss  x kill";
 /// `s` is typed into the query, so the sort order cannot change while searching.
 const SEARCH_KEY_HINTS: &str =
     "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";
-const DETAIL_VIEW_KEY_HINTS: &str =
-    "esc/tab/q back  j/k scroll  pgup/pgdn page  g/G top/bottom  enter jump  x kill";
 
 /// A kill waiting for confirmation wins over everything. A fresh jump or kill outcome wins
 /// over the standing errors, which return once it expires.
@@ -35,17 +30,30 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(footer, area);
 }
 
-fn key_hints(app: &App) -> &'static str {
-    if app.detail_view().is_some() {
-        return DETAIL_VIEW_KEY_HINTS;
+/// Ordered so the hints that clip first on an 80-column terminal are the least needed.
+fn key_hints(app: &App) -> String {
+    let mut hints = if app.detail_view().is_some() {
+        vec!["? help", "esc back", "j/k scroll", "enter jump"]
+    } else if app.search_query().is_some() {
+        return SEARCH_KEY_HINTS.to_owned();
+    } else {
+        browse_hints(app)
+    };
+    if app.can_kill_selected() {
+        hints.push("x kill");
     }
-    if app.search_query().is_some() {
-        return SEARCH_KEY_HINTS;
+    hints.join("  ")
+}
+
+fn browse_hints(app: &App) -> Vec<&'static str> {
+    let mut hints = vec!["? help", "q quit", "j/k move", "enter jump", "/ search"];
+    if app.has_session_needing_you() {
+        hints.push("n/N waiting");
     }
-    if app.is_tracking_unread() {
-        return DASHBOARD_KEY_HINTS_WITH_UNREAD;
+    if app.can_dismiss_selected() {
+        hints.push("d dismiss");
     }
-    DASHBOARD_KEY_HINTS
+    hints
 }
 
 fn kill_prompt(request: &KillRequest) -> String {
