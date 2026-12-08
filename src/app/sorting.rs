@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::model::Session;
+use crate::model::{Attention, Session};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortColumn {
@@ -108,13 +108,15 @@ impl SortOrder {
     /// Sessions without a value for the column sort last in either direction.
     pub fn compare(self, left: &Session, right: &Session) -> Ordering {
         match self.column {
-            SortColumn::Attention => {
-                self.directed(left.attention.sort_rank().cmp(&right.attention.sort_rank()))
-            }
+            SortColumn::Attention => self
+                .directed(left.attention.sort_rank().cmp(&right.attention.sort_rank()))
+                .then_with(|| self.compare_within_attention(left, right)),
             SortColumn::Name => self.directed(name_key(left).cmp(&name_key(right))),
-            SortColumn::Age => {
-                self.compare_known(right.status_updated_at, left.status_updated_at, Ord::cmp)
-            }
+            SortColumn::Age => self.compare_known(
+                left.status_updated_at,
+                right.status_updated_at,
+                |left, right| right.cmp(left),
+            ),
             SortColumn::Compaction => self.compare_known(
                 auto_compact_percent(left),
                 auto_compact_percent(right),
@@ -136,6 +138,29 @@ impl SortOrder {
                 f64::total_cmp,
             ),
         }
+    }
+
+    /// Waiting sessions are served first come, first served; every other state shows its
+    /// latest change first, so a session that just finished tops the idle sessions. Among
+    /// unread sessions, those that end in a question come before the rest.
+    fn compare_within_attention(self, left: &Session, right: &Session) -> Ordering {
+        if left.attention.is_inbox() {
+            return self.compare_known(left.status_updated_at, right.status_updated_at, Ord::cmp);
+        }
+        self.compare_questions_first(left, right).then_with(|| {
+            self.compare_known(
+                left.status_updated_at,
+                right.status_updated_at,
+                |left, right| right.cmp(left),
+            )
+        })
+    }
+
+    fn compare_questions_first(self, left: &Session, right: &Session) -> Ordering {
+        if left.attention != Attention::Unread {
+            return Ordering::Equal;
+        }
+        self.directed(right.ends_with_question().cmp(&left.ends_with_question()))
     }
 
     fn directed(self, ascending: Ordering) -> Ordering {
@@ -187,7 +212,8 @@ fn name_key(session: &Session) -> String {
 mod tests {
     use super::*;
     use crate::model::{
-        AutoCompactWindow, AutoCompactWindowSource, ContextUsage, EpochMillis, TokenUsage,
+        Attention, AutoCompactWindow, AutoCompactWindowSource, ContextUsage, EpochMillis,
+        TokenUsage,
     };
 
     fn costing(cost: Option<f64>) -> Session {
@@ -292,6 +318,147 @@ mod tests {
         let ordering = order_by(SortColumn::Age).compare(&long_unchanged, &just_changed);
 
         assert_eq!(ordering, Ordering::Less);
+    }
+
+    #[test]
+    fn age_puts_sessions_without_a_status_time_last() {
+        let unknown_age = Session::default();
+        let known_age = Session {
+            status_updated_at: Some(EpochMillis(1_000)),
+            ..Session::default()
+        };
+
+        let ordering = order_by(SortColumn::Age).compare(&unknown_age, &known_age);
+
+        assert_eq!(ordering, Ordering::Greater);
+    }
+
+    fn changed_state_at(attention: Attention, millis: Option<u64>) -> Session {
+        Session {
+            attention,
+            status_updated_at: millis.map(EpochMillis),
+            ..Session::default()
+        }
+    }
+
+    fn sorted_change_times(order: SortOrder, sessions: Vec<Session>) -> Vec<Option<u64>> {
+        let mut sessions = sessions;
+        sessions.sort_by(|left, right| order.compare(left, right));
+        sessions
+            .iter()
+            .map(|session| session.status_updated_at.map(|EpochMillis(millis)| millis))
+            .collect()
+    }
+
+    #[test]
+    fn attention_puts_the_most_recently_idle_session_first_among_idle_ones() {
+        let sessions = [None, Some(1_000), Some(9_000), Some(5_000)]
+            .into_iter()
+            .map(|millis| changed_state_at(Attention::Idle, millis))
+            .collect();
+
+        let sorted = sorted_change_times(order_by(SortColumn::Attention), sessions);
+
+        assert_eq!(sorted, [Some(9_000), Some(5_000), Some(1_000), None]);
+    }
+
+    #[test]
+    fn attention_serves_the_longest_waiting_session_first() {
+        let sessions = [Some(9_000), None, Some(1_000)]
+            .into_iter()
+            .map(|millis| changed_state_at(Attention::NeedsPermission, millis))
+            .collect();
+
+        let sorted = sorted_change_times(order_by(SortColumn::Attention), sessions);
+
+        assert_eq!(sorted, [Some(1_000), Some(9_000), None]);
+    }
+
+    fn unread(session_id: &str, millis: u64, last_answer: &str) -> Session {
+        Session {
+            session_id: session_id.into(),
+            last_answer: Some(last_answer.into()),
+            ..changed_state_at(Attention::Unread, Some(millis))
+        }
+    }
+
+    fn sorted_session_ids(sessions: &mut [Session]) -> Vec<&str> {
+        sessions.sort_by(|left, right| order_by(SortColumn::Attention).compare(left, right));
+        sessions
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn attention_puts_unread_questions_before_other_unread_sessions() {
+        let mut sessions = [
+            unread("newest-statement", 9_000, "Done."),
+            unread("old-question", 1_000, "Proceed?"),
+            unread("newer-question", 5_000, "Proceed?"),
+            unread("older-statement", 2_000, "Done."),
+        ];
+
+        let ids = sorted_session_ids(&mut sessions);
+
+        assert_eq!(
+            ids,
+            [
+                "newer-question",
+                "old-question",
+                "newest-statement",
+                "older-statement"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_question_does_not_reorder_idle_sessions() {
+        let mut sessions = [
+            Session {
+                session_id: "statement".into(),
+                last_answer: Some("Done.".into()),
+                ..changed_state_at(Attention::Idle, Some(9_000))
+            },
+            Session {
+                session_id: "question".into(),
+                last_answer: Some("Proceed?".into()),
+                ..changed_state_at(Attention::Idle, Some(1_000))
+            },
+        ];
+
+        let ids = sorted_session_ids(&mut sessions);
+
+        assert_eq!(ids, ["statement", "question"]);
+    }
+
+    #[test]
+    fn attention_ranks_unread_below_errored_and_above_working() {
+        let mut sessions = [
+            Session {
+                session_id: "working".into(),
+                ..changed_state_at(Attention::Working, Some(9_000))
+            },
+            unread("unread", 1_000, "Done."),
+            Session {
+                session_id: "errored".into(),
+                ..changed_state_at(Attention::Errored, Some(1_000))
+            },
+        ];
+
+        let ids = sorted_session_ids(&mut sessions);
+
+        assert_eq!(ids, ["errored", "unread", "working"]);
+    }
+
+    #[test]
+    fn attention_ranks_state_before_change_time() {
+        let recently_idle = changed_state_at(Attention::Idle, Some(9_000));
+        let long_waiting = changed_state_at(Attention::NeedsAnswer, Some(1_000));
+
+        let ordering = order_by(SortColumn::Attention).compare(&recently_idle, &long_waiting);
+
+        assert_eq!(ordering, Ordering::Greater);
     }
 
     #[test]

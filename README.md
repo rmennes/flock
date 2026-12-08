@@ -20,7 +20,7 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 - **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, JetBrains IDEs and desktop apps.
 - **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
 - **Views.** A flat list, a subagent tree, or sessions grouped by project or by host.
-- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only action that changes anything is a confirmed kill.
+- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill and, if you turn on `track_unread`, the small file of what you have seen.
 
 The reasoning behind these choices is in the [design doc](docs/design.md).
 
@@ -63,12 +63,13 @@ The `--json` output leaves out prompts, answers and shell commands, so it is saf
 | --- | --- |
 | `j` / `k` | Move the selection |
 | `enter` | Jump to the selected agent |
-| `n` / `N` | Next / previous session waiting for you |
+| `n` / `N` | Next / previous session waiting for you, or unread with `track_unread` |
 | `/` | Search |
 | `tab` | Open the full detail view |
 | `v` | Cycle the view |
 | `space` | Fold or unfold a group or subagent tree |
 | `s` / `S` | Cycle the sort column / reverse it |
+| `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
 | `x` | Kill the selected session, after confirmation |
 | `q` | Quit |
 
@@ -79,6 +80,7 @@ flock reads an optional config file at `$XDG_CONFIG_HOME/flock/config.toml`, or 
 ```toml
 view = "tree"        # flat, tree, project or host
 sort = "attention"   # attention, name, age, compaction, context, tokens or cost
+track_unread = false # tell finished-and-unseen sessions apart from idle ones
 
 [columns]
 show = ["repo"]          # turn on columns that are off by default
@@ -86,6 +88,14 @@ hide = ["dir", "host"]   # never show these, at any width
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
+
+#### Unread sessions
+
+Claude Code reports a session as idle once a turn ends, so an agent that finished, or ended its answer with "Shall I proceed?", looks the same as one you dealt with hours ago. With `track_unread = true`, a session that finished a turn you haven't looked at shows as `unread`, ranked just below errors and above working sessions. `n` / `N` visit unread sessions along with the ones waiting for you.
+
+Jumping to a session marks it seen, and so does `d`, which dismisses an unread session without jumping. It turns unread again the next time it finishes a turn. A trailing `?` in the state (`unread ?`) means the last answer ends in a question; those come first among the unread sessions. That check is a guess, so it only orders and marks.
+
+Only sessions whose state Claude Code reported itself can be unread, never ones flock inferred. The first time you turn the option on, every session that is already idle counts as seen. flock keeps what you have seen in `$XDG_STATE_HOME/flock/seen.json`, or `~/.local/state/flock/seen.json`: session IDs and timestamps, pruned to the live sessions whenever it is written. A file flock can't read is shown in the footer and unread tracking stays off until you fix or delete it. With the option off, flock never touches the file.
 
 ## Development
 

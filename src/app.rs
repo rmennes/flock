@@ -20,9 +20,10 @@ pub use token_rate::{TOKEN_RATE_HISTORY_LEN, TokenRateHistory};
 pub use view_mode::ViewMode;
 
 use crate::jump::JumpOutcome;
-use crate::model::{Location, Session, Subagent};
+use crate::model::{Attention, Location, Session, Subagent};
 use crate::provider::{self, Provider};
 use crate::search::{QueryInput, Searcher, SessionMatch};
+use crate::seen::SeenStore;
 use folding::{FoldKey, FoldState};
 use grouping::RepositoryResolver;
 use rows::RowSource;
@@ -53,6 +54,9 @@ pub struct App {
     detail_viewport: DetailViewport,
     refresh_error: Option<String>,
     watch_error: Option<String>,
+    /// `Some` while unread tracking is on and its file loaded.
+    seen_store: Option<SeenStore>,
+    seen_error: Option<String>,
     requested_jump: Option<JumpRequest>,
     running_jump_target: Option<String>,
     /// `Some` while the footer asks the user to confirm killing a session.
@@ -138,6 +142,8 @@ impl App {
             detail_viewport: DetailViewport::default(),
             refresh_error: None,
             watch_error: None,
+            seen_store: None,
+            seen_error: None,
             requested_jump: None,
             running_jump_target: None,
             kill_confirmation: None,
@@ -163,6 +169,20 @@ impl App {
         self
     }
 
+    /// Turns on unread tracking with its marks kept at `store_path`. When the file cannot be
+    /// used, tracking stays off and the footer says why.
+    pub fn track_unread(mut self, store_path: Option<PathBuf>) -> Self {
+        let Some(store_path) = store_path else {
+            self.seen_error = Some("unread tracking is off: set XDG_STATE_HOME or HOME".to_owned());
+            return self;
+        };
+        match SeenStore::load(store_path) {
+            Ok(store) => self.seen_store = Some(store),
+            Err(error) => self.seen_error = Some(format!("unread tracking is off: {error:#}")),
+        }
+        self
+    }
+
     /// Quits once a jump succeeds, for running flock as a popup.
     pub fn exit_on_jump(mut self) -> Self {
         self.should_exit_on_jump = true;
@@ -178,6 +198,8 @@ impl App {
         match provider::collect_all(&mut self.providers) {
             Ok(sessions) => {
                 self.sessions = sessions;
+                self.seed_seen_store_on_first_run();
+                self.mark_unread_sessions();
                 self.resolve_repositories();
                 self.refresh_error = None;
                 self.token_rates.record(&self.sessions, Instant::now());
@@ -326,14 +348,17 @@ impl App {
     /// The session the selected row shows or belongs to, or the only member of a selected
     /// group; `None` for a group of several sessions.
     pub fn selected_session(&self) -> Option<&Session> {
-        let session_index = match self.selected_row()? {
+        Some(&self.sessions[self.selected_session_index()?])
+    }
+
+    fn selected_session_index(&self) -> Option<usize> {
+        match self.selected_row()? {
             TableRow::Group(row) => match row.session_indices.as_slice() {
-                [only_member] => *only_member,
-                _ => return None,
+                [only_member] => Some(*only_member),
+                _ => None,
             },
-            row => row.session_index()?,
-        };
-        Some(&self.sessions[session_index])
+            row => row.session_index(),
+        }
     }
 
     pub fn selected_subagent(&self) -> Option<&Subagent> {
@@ -400,6 +425,15 @@ impl App {
         self.watch_error.as_deref()
     }
 
+    /// Why unread tracking is off or its marks could not be saved.
+    pub fn seen_error(&self) -> Option<&str> {
+        self.seen_error.as_deref()
+    }
+
+    pub fn is_tracking_unread(&self) -> bool {
+        self.seen_store.is_some()
+    }
+
     pub fn should_quit(&self) -> bool {
         self.should_quit
     }
@@ -409,8 +443,9 @@ impl App {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
-            KeyCode::Char('n') => self.select_next_inbox(),
-            KeyCode::Char('N') => self.select_previous_inbox(),
+            KeyCode::Char('n') => self.select_next_needing_you(),
+            KeyCode::Char('N') => self.select_previous_needing_you(),
+            KeyCode::Char('d') => self.dismiss_selected_if_unread(),
             KeyCode::Char('/') => self.search_query = Some(QueryInput::default()),
             KeyCode::Char('s') => self.change_sort_order(self.sort_order.with_next_column()),
             KeyCode::Char('S') => self.change_sort_order(self.sort_order.reversed()),
@@ -809,6 +844,74 @@ impl App {
         });
         self.show_action_status(ActionStatusKind::Running, format!("jumping to {target}…"));
         self.running_jump_target = Some(target);
+        self.mark_selected_session_seen();
+    }
+
+    fn dismiss_selected_if_unread(&mut self) {
+        if self
+            .selected_session()
+            .is_some_and(|session| session.attention == Attention::Unread)
+        {
+            self.mark_selected_session_seen();
+        }
+    }
+
+    /// Takes effect at once: an unread session turns idle and drops to its new place.
+    fn mark_selected_session_seen(&mut self) {
+        let Some(session_index) = self.selected_session_index() else {
+            return;
+        };
+        let Some(store) = self.seen_store.as_mut() else {
+            return;
+        };
+        let session = &mut self.sessions[session_index];
+        store.mark_seen(session);
+        let was_unread = session.attention == Attention::Unread;
+        if was_unread {
+            session.attention = Attention::Idle;
+        }
+        self.save_seen_store();
+        if was_unread {
+            let selected = self.selected_row_identity();
+            self.rebuild_rows();
+            self.reselect(selected);
+        }
+    }
+
+    /// Enabling the feature should not flood the user with sessions that finished long ago.
+    fn seed_seen_store_on_first_run(&mut self) {
+        let Some(store) = self
+            .seen_store
+            .as_mut()
+            .filter(|store| store.needs_seeding())
+        else {
+            return;
+        };
+        store.mark_idle_sessions_seen(&self.sessions);
+        self.save_seen_store();
+    }
+
+    fn mark_unread_sessions(&mut self) {
+        let Some(store) = self.seen_store.as_ref() else {
+            return;
+        };
+        for session in self
+            .sessions
+            .iter_mut()
+            .filter(|session| store.is_unread(session))
+        {
+            session.attention = Attention::Unread;
+        }
+    }
+
+    fn save_seen_store(&mut self) {
+        let Some(store) = self.seen_store.as_mut() else {
+            return;
+        };
+        self.seen_error = store
+            .save(&self.sessions)
+            .err()
+            .map(|error| format!("unread marks not saved: {error:#}"));
     }
 
     fn show_action_status(&mut self, kind: ActionStatusKind, message: String) {
@@ -829,31 +932,31 @@ impl App {
         self.selected_row = self.selected_row.saturating_sub(1);
     }
 
-    fn select_next_inbox(&mut self) {
+    fn select_next_needing_you(&mut self) {
         let row_count = self.rows.len();
         let selected = self.selected_row;
-        let next_inbox = (1..=row_count)
+        let next = (1..=row_count)
             .map(|step| (selected + step) % row_count)
-            .find(|&position| self.is_inbox_row(position));
-        self.selected_row = next_inbox.unwrap_or(selected);
+            .find(|&position| self.is_row_needing_you(position));
+        self.selected_row = next.unwrap_or(selected);
     }
 
-    fn select_previous_inbox(&mut self) {
+    fn select_previous_needing_you(&mut self) {
         let row_count = self.rows.len();
         let selected = self.selected_row;
-        let previous_inbox = (1..=row_count)
+        let previous = (1..=row_count)
             .map(|step| (selected + row_count - step) % row_count)
-            .find(|&position| self.is_inbox_row(position));
-        self.selected_row = previous_inbox.unwrap_or(selected);
+            .find(|&position| self.is_row_needing_you(position));
+        self.selected_row = previous.unwrap_or(selected);
     }
 
-    /// A session waiting for the user, or a folded group hiding one.
-    fn is_inbox_row(&self, position: usize) -> bool {
-        let is_inbox = |session_index: usize| self.sessions[session_index].attention.is_inbox();
+    /// A session waiting for or unread by the user, or a folded group hiding one.
+    fn is_row_needing_you(&self, position: usize) -> bool {
+        let needs_you = |session_index: usize| self.sessions[session_index].attention.needs_you();
         match &self.rows[position] {
-            TableRow::Session(row) => is_inbox(row.session_index),
+            TableRow::Session(row) => needs_you(row.session_index),
             TableRow::Group(row) => {
-                !row.is_expanded && row.session_indices.iter().copied().any(is_inbox)
+                !row.is_expanded && row.session_indices.iter().copied().any(needs_you)
             }
             TableRow::Subagent(_) | TableRow::EarlierSubagents(_) => false,
         }
@@ -892,7 +995,9 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::model::{Attention, EpochMillis};
+    use std::fs;
+
+    use crate::model::{Attention, AttentionSource, EpochMillis};
     use crate::provider::FixedProvider;
 
     fn press(code: KeyCode) -> KeyEvent {
@@ -1279,6 +1384,280 @@ mod tests {
         app.handle_key(press(KeyCode::Char('n')));
 
         assert_eq!(selected_session_id(&app), Some("busy2"));
+    }
+
+    fn finished(session_id: &str, status_time: u64) -> Session {
+        Session {
+            attention: Attention::Idle,
+            attention_source: AttentionSource::Reported,
+            status_updated_at: Some(EpochMillis(status_time)),
+            ..session(session_id)
+        }
+    }
+
+    fn seen_path(directory: &tempfile::TempDir) -> PathBuf {
+        directory.path().join("seen.json")
+    }
+
+    fn tracking_app(directory: &tempfile::TempDir, batches: Vec<Vec<Session>>) -> App {
+        let mut app = App::new(vec![Box::new(ScriptedProvider(batches.into()))])
+            .track_unread(Some(seen_path(directory)));
+        app.refresh();
+        app
+    }
+
+    fn attention_of(app: &App, session_id: &str) -> Attention {
+        app.sessions()
+            .iter()
+            .find(|session| session.session_id == session_id)
+            .map(|session| session.attention)
+            .unwrap_or_else(|| panic!("no session {session_id}"))
+    }
+
+    fn seed_existing_file(directory: &tempfile::TempDir) {
+        SeenStore::load(seen_path(directory))
+            .expect("store loads")
+            .save(&[])
+            .expect("save succeeds");
+    }
+
+    #[test]
+    fn without_tracking_a_finished_session_stays_idle_and_no_file_is_written() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut app = app_with(vec![finished("a", 100)]);
+
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+        assert!(!seen_path(&directory).exists());
+        assert!(!app.is_tracking_unread());
+    }
+
+    #[test]
+    fn the_first_run_marks_existing_idle_sessions_seen_and_writes_the_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+
+        let app = tracking_app(&directory, vec![vec![finished("old", 100)]]);
+
+        assert_eq!(attention_of(&app, "old"), Attention::Idle);
+        assert!(seen_path(&directory).exists());
+        assert_eq!(app.seen_error(), None);
+    }
+
+    #[test]
+    fn a_session_finishing_after_the_first_run_is_unread() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut app = tracking_app(
+            &directory,
+            vec![
+                vec![finished("a", 100)],
+                vec![finished("a", 100), finished("b", 200)],
+            ],
+        );
+
+        app.refresh();
+
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+        assert_eq!(attention_of(&app, "b"), Attention::Unread);
+    }
+
+    #[test]
+    fn with_an_existing_file_every_unseen_finished_session_is_unread() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+
+        let app = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+
+        assert_eq!(attention_of(&app, "a"), Attention::Unread);
+    }
+
+    #[test]
+    fn a_session_that_is_not_idle_is_not_unread() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let working = Session {
+            attention: Attention::Working,
+            ..finished("a", 100)
+        };
+
+        let app = tracking_app(&directory, vec![vec![working]]);
+
+        assert_eq!(attention_of(&app, "a"), Attention::Working);
+    }
+
+    #[test]
+    fn dismissing_marks_the_session_seen_at_once_and_it_stays_seen_after_a_refresh() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+
+        app.handle_key(press(KeyCode::Char('d')));
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+        app.refresh();
+
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+    }
+
+    #[test]
+    fn a_dismissed_session_is_unread_again_when_it_finishes_another_turn() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(
+            &directory,
+            vec![vec![finished("a", 100)], vec![finished("a", 200)]],
+        );
+        app.handle_key(press(KeyCode::Char('d')));
+
+        app.refresh();
+
+        assert_eq!(attention_of(&app, "a"), Attention::Unread);
+    }
+
+    #[test]
+    fn dismissing_survives_a_restart() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+        app.handle_key(press(KeyCode::Char('d')));
+
+        let restarted = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+
+        assert_eq!(attention_of(&restarted, "a"), Attention::Idle);
+    }
+
+    #[test]
+    fn dismissing_a_session_that_is_not_unread_changes_nothing() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let working = Session {
+            attention: Attention::Working,
+            ..finished("a", 100)
+        };
+        let mut app = tracking_app(&directory, vec![vec![working], vec![finished("a", 100)]]);
+
+        app.handle_key(press(KeyCode::Char('d')));
+        app.refresh();
+
+        assert_eq!(attention_of(&app, "a"), Attention::Unread);
+    }
+
+    #[test]
+    fn jumping_to_an_unread_session_marks_it_seen() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+
+        app.handle_key(press(KeyCode::Enter));
+
+        assert!(app.take_jump_request().is_some());
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+    }
+
+    #[test]
+    fn jumping_to_a_working_session_makes_its_next_finish_unread() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let working = Session {
+            attention: Attention::Working,
+            ..finished("a", 100)
+        };
+        let mut app = tracking_app(
+            &directory,
+            vec![
+                vec![working],
+                vec![finished("a", 100)],
+                vec![finished("a", 200)],
+            ],
+        );
+        app.handle_key(press(KeyCode::Enter));
+
+        app.refresh();
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+        app.refresh();
+
+        assert_eq!(attention_of(&app, "a"), Attention::Unread);
+    }
+
+    #[test]
+    fn marking_seen_prunes_sessions_that_are_gone() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(
+            &directory,
+            vec![
+                vec![finished("gone", 100), finished("a", 100)],
+                vec![finished("a", 100)],
+            ],
+        );
+        app.handle_key(press(KeyCode::Char('d')));
+        app.refresh();
+        app.handle_key(press(KeyCode::Char('d')));
+
+        let text = fs::read_to_string(seen_path(&directory)).expect("file exists");
+
+        assert!(!text.contains("gone"), "{text}");
+    }
+
+    #[test]
+    fn a_corrupt_file_turns_tracking_off_and_is_reported_and_kept() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        fs::write(seen_path(&directory), "{not json").expect("write file");
+
+        let mut app = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+        assert!(
+            app.seen_error()
+                .is_some_and(|error| error.contains("seen.json"))
+        );
+        assert_eq!(
+            fs::read_to_string(seen_path(&directory)).expect("file kept"),
+            "{not json"
+        );
+    }
+
+    #[test]
+    fn a_failed_write_is_reported_and_the_mark_still_applies() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(&directory, vec![vec![finished("a", 100)]]);
+        fs::remove_file(seen_path(&directory)).expect("remove file");
+        fs::create_dir(seen_path(&directory)).expect("block the file path");
+
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_eq!(attention_of(&app, "a"), Attention::Idle);
+        assert!(
+            app.seen_error()
+                .is_some_and(|error| error.contains("not saved"))
+        );
+    }
+
+    #[test]
+    fn tracking_without_a_state_directory_is_reported() {
+        let app = App::new(Vec::new()).track_unread(None);
+
+        assert!(app.seen_error().is_some());
+        assert!(!app.is_tracking_unread());
+    }
+
+    #[test]
+    fn n_visits_unread_sessions_along_with_inbox_sessions() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(
+            &directory,
+            vec![vec![waiting("w"), finished("u", 100), session("busy")]],
+        );
+        let mut visited = Vec::new();
+
+        for _ in 0..3 {
+            app.handle_key(press(KeyCode::Char('n')));
+            visited.push(selected_session_id(&app).unwrap_or_default().to_owned());
+        }
+
+        assert_eq!(visited, ["u", "w", "u"]);
     }
 
     fn costing(session_id: &str, cost: Option<f64>) -> Session {

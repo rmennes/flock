@@ -286,6 +286,29 @@ fn jump_outcome_replaces_the_key_hints() {
 }
 
 #[test]
+fn the_dismiss_hint_shows_only_while_unread_tracking_is_on() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let mut tracking = App::new(Vec::new()).track_unread(Some(directory.path().join("seen.json")));
+    let mut not_tracking = App::new(Vec::new());
+
+    assert!(render_to_text(&mut tracking, LARGE).contains("d dismiss"));
+    assert!(!render_to_text(&mut not_tracking, LARGE).contains("d dismiss"));
+}
+
+#[test]
+fn a_seen_file_problem_replaces_the_key_hints() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = directory.path().join("seen.json");
+    std::fs::write(&path, "{not json").expect("write file");
+    let mut app = App::new(Vec::new()).track_unread(Some(path));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(&screen, &["unread tracking is off", "invalid seen file"]);
+    assert!(!screen.contains("j/k move"), "{screen}");
+}
+
+#[test]
 fn kill_confirmation_replaces_the_key_hints() {
     let mut app = app_with(vec![Session {
         pid: 4242,

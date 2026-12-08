@@ -38,6 +38,9 @@ stateDiagram-v2
   Working --> NeedsPermission: tool approval prompt
   Working --> NeedsAnswer: question or elicitation
   Working --> Idle: turn finished
+  Idle --> Unread: finished since last seen
+  Unread --> Idle: jumped to or dismissed
+  Unread --> Working: new prompt
   NeedsPermission --> Working: approved or denied
   NeedsAnswer --> Working: answered
   Idle --> Working: new prompt
@@ -49,6 +52,14 @@ stateDiagram-v2
 ```
 
 `NeedsPermission` and `NeedsAnswer` make up the inbox. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
+
+`Unread` exists only when `track_unread` is on. It is derived in the app after each refresh, not reported by the provider: an idle session whose own reported status time is newer than the last time you saw it through flock. That is a fact about the session, so it ranks between errored and working. A session without a status time or with an inferred state is never unread, since a wrong unread mark costs more than a missed one.
+
+Whether an unread session ended in a question is a guess from the last line of its answer. The guess never makes a session unread. It only marks the state and orders the question-asking sessions first within unread.
+
+Seen times live in a small file under the XDG state directory, written only when you jump or dismiss. The first run records every already-idle session as seen, so enabling the feature doesn't flood the list, and each write drops sessions that are gone, which keeps the file to the live sessions.
+
+Within a state, order follows when the session entered it. The inbox is first come, first served, so the longest wait is never buried under new prompts. Every other state shows its newest change first, so the agent that just finished sits at the top of the idle sessions instead of among ones you already dealt with.
 
 ## Where the waiting signal comes from
 
@@ -101,7 +112,7 @@ The layout borrows abtop's shape: a dense, btop-style dashboard rather than a pl
 - **Overview band**, shown when the terminal is tall enough:
   - A usage panel with total tokens by kind and a token-rate sparkline.
   - A context panel with a bar per session showing how close it is to compacting, plus how full its whole window is.
-- **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, compaction, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals; compaction outlasts context. The panel title says how many columns a narrow terminal dropped, so nothing disappears silently.
+- **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then unread (when tracked), then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, compaction, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals; compaction outlasts context. The panel title says how many columns a narrow terminal dropped, so nothing disappears silently.
   - A **model** column shows each session's model as family and version, coloured by family but subdued so it never competes with the attention colours. A subagent on its session's model shows a ditto mark, so the rows that differ stand out, and a folded session counts its subagents on another model.
   - An optional **repo** column names the repository the project view groups by, so the two always agree. A git worktree counts as part of its main repository and is marked as a worktree; a submodule stays a repository of its own.
   - The config file chooses the columns: it can turn on columns that are off by default and hide others at any width. A hidden column's width goes to the rest, and state and name can't be hidden because a row would no longer say what it is.

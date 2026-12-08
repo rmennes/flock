@@ -1,7 +1,7 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
 //! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
-//! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`.
-//! flock only reads it.
+//! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
+//! whether to `track_unread`. flock only reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ pub struct Config {
     pub view: ViewMode,
     pub sort: SortColumn,
     pub columns: EnabledColumns,
+    pub track_unread: bool,
 }
 
 impl Config {
@@ -32,6 +33,8 @@ struct ConfigFile {
     sort: Option<String>,
     #[serde(default)]
     columns: ColumnsTable,
+    #[serde(default)]
+    track_unread: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -74,6 +77,7 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         view: view.unwrap_or_default(),
         sort: sort.unwrap_or_default(),
         columns: parse_columns(&file.columns)?,
+        track_unread: file.track_unread,
     })
 }
 
@@ -227,6 +231,27 @@ mod tests {
         let message = error_message("[columns]\nwidth = 3");
 
         assert!(message.contains("width"), "{message}");
+    }
+
+    #[test]
+    fn unread_tracking_is_off_by_default() {
+        assert!(!parse("").expect("empty config parses").track_unread);
+    }
+
+    #[test]
+    fn track_unread_turns_unread_tracking_on() {
+        assert!(
+            parse("track_unread = true")
+                .expect("config parses")
+                .track_unread
+        );
+    }
+
+    #[test]
+    fn track_unread_must_be_a_boolean() {
+        let message = error_message("track_unread = \"yes\"");
+
+        assert!(message.contains("track_unread"), "{message}");
     }
 
     #[test]

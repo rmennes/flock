@@ -170,6 +170,9 @@ pub enum Attention {
     Working,
     NeedsPermission,
     NeedsAnswer,
+    /// Idle since a turn finished that the user has not looked at; never reported by a
+    /// provider, only derived when unread tracking is on.
+    Unread,
     Idle,
     Errored,
     Ended,
@@ -182,15 +185,38 @@ impl Attention {
             Attention::NeedsPermission => 0,
             Attention::NeedsAnswer => 1,
             Attention::Errored => 2,
-            Attention::Working => 3,
-            Attention::Idle => 4,
-            Attention::Ended => 5,
+            Attention::Unread => 3,
+            Attention::Working => 4,
+            Attention::Idle => 5,
+            Attention::Ended => 6,
         }
     }
 
     pub fn is_inbox(self) -> bool {
         matches!(self, Attention::NeedsPermission | Attention::NeedsAnswer)
     }
+
+    pub fn needs_you(self) -> bool {
+        self.is_inbox() || self == Attention::Unread
+    }
+}
+
+impl Session {
+    /// A guess: the agent's last words end in a question to the user.
+    pub fn ends_with_question(&self) -> bool {
+        self.last_answer.as_deref().is_some_and(ends_with_question)
+    }
+}
+
+fn ends_with_question(text: &str) -> bool {
+    let Some(last_line) = text.lines().rev().find(|line| !line.trim().is_empty()) else {
+        return false;
+    };
+    last_line
+        .trim_end_matches(|character: char| {
+            character.is_whitespace() || matches!(character, '*' | '_' | '`')
+        })
+        .ends_with('?')
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -328,6 +354,7 @@ mod tests {
             Attention::Working,
             Attention::NeedsPermission,
             Attention::NeedsAnswer,
+            Attention::Unread,
             Attention::Idle,
             Attention::Errored,
             Attention::Ended,
@@ -454,5 +481,66 @@ mod tests {
         let json = serde_json::to_value(&location).expect("location serializes");
 
         assert_eq!(json, serde_json::json!({"kind": "rex", "block_id": "b1"}));
+    }
+
+    #[test]
+    fn unread_and_inbox_states_need_the_user() {
+        assert!(Attention::Unread.needs_you());
+        assert!(Attention::NeedsAnswer.needs_you());
+        assert!(!Attention::Idle.needs_you());
+        assert!(!Attention::Working.needs_you());
+    }
+
+    #[test]
+    fn a_last_line_ending_in_a_question_mark_is_a_question() {
+        assert!(ends_with_question("Done.\nShall I proceed?"));
+    }
+
+    #[test]
+    fn a_statement_is_not_a_question() {
+        assert!(!ends_with_question("All tests pass."));
+    }
+
+    #[test]
+    fn a_question_earlier_in_the_answer_does_not_count() {
+        assert!(!ends_with_question("Why did it fail?\nThe disk was full."));
+    }
+
+    #[test]
+    fn trailing_blank_lines_and_spaces_are_ignored() {
+        assert!(ends_with_question("Shall I proceed?  \n\n \n"));
+    }
+
+    #[test]
+    fn markdown_emphasis_and_code_after_the_question_mark_are_ignored() {
+        for text in [
+            "**Shall I proceed?**",
+            "_Shall I proceed?_",
+            "Use `foo`? `",
+            "Ok? *_`",
+        ] {
+            assert!(ends_with_question(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_question_mark_inside_code_followed_by_text_is_not_a_question() {
+        assert!(!ends_with_question("Run `a?` now."));
+    }
+
+    #[test]
+    fn empty_and_blank_answers_are_not_questions() {
+        assert!(!ends_with_question(""));
+        assert!(!ends_with_question("  \n\t\n"));
+    }
+
+    #[test]
+    fn a_closing_code_fence_after_a_question_is_not_a_question() {
+        assert!(!ends_with_question("Is this right?\n```"));
+    }
+
+    #[test]
+    fn a_session_without_an_answer_asks_no_question() {
+        assert!(!Session::default().ends_with_question());
     }
 }

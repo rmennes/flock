@@ -810,6 +810,9 @@ pub fn state_label(session: &Session) -> String {
     if session.attention_source == AttentionSource::Inferred {
         label.push('?');
     }
+    if session.attention == Attention::Unread && session.ends_with_question() {
+        label.push_str(" ?");
+    }
     label
 }
 
@@ -818,6 +821,7 @@ fn attention_label(attention: Attention) -> &'static str {
         Attention::Working => "working",
         Attention::NeedsPermission => "permission",
         Attention::NeedsAnswer => "question",
+        Attention::Unread => "unread",
         Attention::Idle => "idle",
         Attention::Errored => "error",
         Attention::Ended => "ended",
@@ -828,6 +832,7 @@ pub fn attention_colour(attention: Attention) -> Color {
     match attention {
         Attention::NeedsPermission => Color::Red,
         Attention::NeedsAnswer => Color::Yellow,
+        Attention::Unread => Color::Cyan,
         Attention::Idle => Color::Blue,
         Attention::Working => Color::Green,
         Attention::Errored => Color::LightRed,
@@ -853,6 +858,42 @@ mod tests {
             cell,
             Cell::from(Span::styled("idle?", Style::new().fg(Color::Blue)))
         );
+    }
+
+    fn unread_session(last_answer: &str) -> Session {
+        Session {
+            attention: Attention::Unread,
+            attention_source: AttentionSource::Reported,
+            last_answer: Some(last_answer.into()),
+            ..Session::default()
+        }
+    }
+
+    #[test]
+    fn unread_state_is_cyan_without_a_background() {
+        let cell = state_cell(&unread_session("Done."));
+
+        assert_eq!(
+            cell,
+            Cell::from(Span::styled("unread", Style::new().fg(Color::Cyan)))
+        );
+    }
+
+    #[test]
+    fn an_unread_session_ending_in_a_question_shows_a_question_marker() {
+        assert_eq!(state_label(&unread_session("Shall I proceed?")), "unread ?");
+    }
+
+    #[test]
+    fn an_idle_session_ending_in_a_question_shows_no_marker() {
+        let session = Session {
+            attention: Attention::Idle,
+            attention_source: AttentionSource::Reported,
+            last_answer: Some("Shall I proceed?".into()),
+            ..Session::default()
+        };
+
+        assert_eq!(state_label(&session), "idle");
     }
 
     #[test]
