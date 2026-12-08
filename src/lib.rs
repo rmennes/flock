@@ -1,6 +1,7 @@
 pub mod app;
 pub mod config;
 pub mod jump;
+pub mod kill;
 pub mod model;
 pub mod provider;
 pub mod search;

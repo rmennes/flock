@@ -4,7 +4,7 @@ mod capped_text;
 mod chat;
 mod config_roots;
 mod jsonl_follower;
-mod liveness;
+pub(crate) mod liveness;
 mod locations;
 mod pricing;
 mod session_file;
@@ -193,6 +193,7 @@ impl ClaudeProvider {
                 Location::Unknown
             });
         Session {
+            process_start_time: Some(live.process.start_time.clone()),
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, &settings, self.auto_compact_window_override),
