@@ -1,0 +1,94 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="flock" src="assets/logo.svg" width="320">
+  </picture>
+</p>
+
+flock is a terminal dashboard for the AI coding agents running on your machine. It answers three questions about each one — *where is it, what is it doing, and is it waiting for me?* — and jumps you straight to its window when it needs you.
+
+It supports Claude Code today. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
+
+## Why flock
+
+Running many agents in parallel turns into a polling chore. You cycle through windows looking for the one blocked on a permission prompt while the others sit idle. flock puts the sessions that need you at the top, as an inbox.
+
+- **Waiting is known, not guessed.** flock reads the status Claude Code records for each session, so a permission prompt never looks like a long build. When that status is missing, flock falls back to transcript heuristics and marks the result as a guess.
+- **Search.** Fuzzy search over session names, titles, directories, branches and prompts.
+- **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, JetBrains IDEs and desktop apps.
+- **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
+- **Views.** A flat list, a subagent tree, or sessions grouped by project or by host.
+- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only action that changes anything is a confirmed kill.
+
+The reasoning behind these choices is in the [design doc](docs/design.md).
+
+## Requirements
+
+- macOS. The jump adapters drive macOS apps.
+- Claude Code.
+- A recent stable Rust toolchain to build from source.
+
+## Install
+
+```sh
+cargo install --git https://github.com/rmennes/flock
+```
+
+Or from a clone:
+
+```sh
+just install    # or: cargo install --path .
+```
+
+## Usage
+
+```sh
+flock                   # open the dashboard
+flock --view project    # start in a view: flat, tree, project or host
+flock --exit-on-jump    # quit after jumping, for running flock as a popup
+flock --json            # print the current sessions as JSON and exit
+```
+
+The `--json` output leaves out prompts, answers and shell commands, so it is safe to pipe elsewhere.
+
+### Keys
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | Move the selection |
+| `enter` | Jump to the selected agent |
+| `n` / `N` | Next / previous session waiting for you |
+| `/` | Search |
+| `tab` | Open the full detail view |
+| `v` | Cycle the view |
+| `space` | Fold or unfold a group or subagent tree |
+| `s` / `S` | Cycle the sort column / reverse it |
+| `x` | Kill the selected session, after confirmation |
+| `q` | Quit |
+
+### Configuration
+
+flock reads an optional config file at `$XDG_CONFIG_HOME/flock/config.toml`, or `~/.config/flock/config.toml`:
+
+```toml
+view = "tree"        # flat, tree, project or host
+sort = "attention"   # attention, name, age, compaction, context, tokens or cost
+```
+
+## Development
+
+The common tasks are in the [justfile](justfile):
+
+```sh
+just run      # run against the agents on this machine
+just test
+just check    # formatting, clippy and tests, as CI runs them
+```
+
+## Acknowledgements
+
+flock's dashboard layout takes its inspiration from [abtop](https://github.com/graykode/abtop).
+
+## License
+
+[MIT](LICENSE)

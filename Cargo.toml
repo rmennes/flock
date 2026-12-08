@@ -2,6 +2,13 @@
 name = "flock"
 version = "0.1.0"
 edition = "2024"
+description = "A terminal dashboard for AI coding agents: see what each one is doing, which are waiting for you, and jump to them"
+license = "MIT"
+repository = "https://github.com/rmennes/flock"
+readme = "README.md"
+keywords = ["claude", "ai", "agents", "tui", "dashboard"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["/.github", "/.claude"]
 
 [dependencies]
 anyhow = "1.0.105"
