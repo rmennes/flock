@@ -1,0 +1,14 @@
+//! Runs flock on fictional sessions, for trying the UI without live agents and for
+//! recording the README screenshots. The sessions have no recorded process start time,
+//! so flock refuses to kill them.
+
+use flock::app::{App, ViewMode};
+use flock::demo;
+use flock::provider::FixedProvider;
+use flock::tui;
+
+fn main() -> anyhow::Result<()> {
+    let provider = FixedProvider(demo::realistic_sessions());
+    let mut app = App::new(vec![Box::new(provider)]).with_view(ViewMode::Tree);
+    tui::run(&mut app)
+}

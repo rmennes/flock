@@ -38,10 +38,9 @@ pub fn collect_all(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<Vec<Se
     Ok(sessions)
 }
 
-#[cfg(test)]
-pub(crate) struct FixedProvider(pub Vec<Session>);
+/// Reports the same sessions on every tick.
+pub struct FixedProvider(pub Vec<Session>);
 
-#[cfg(test)]
 impl Provider for FixedProvider {
     fn name(&self) -> &'static str {
         "fixed"

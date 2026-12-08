@@ -6,7 +6,7 @@ use ratatui::style::Modifier;
 
 use super::*;
 use crate::app::ViewMode;
-use crate::app::test_sessions::{chat, realistic_sessions};
+use crate::demo::{chat, realistic_sessions};
 use crate::jump::JumpOutcome;
 use crate::model::{Attention, AttentionSource, ChatRole, Location, Session};
 use crate::provider::FixedProvider;

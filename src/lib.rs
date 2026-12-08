@@ -1,5 +1,6 @@
 pub mod app;
 pub mod config;
+pub mod demo;
 pub mod jump;
 pub mod kill;
 pub mod model;

@@ -3,8 +3,6 @@ mod grouping;
 mod rows;
 mod sorting;
 mod subagent_tree;
-#[cfg(test)]
-pub(crate) mod test_sessions;
 mod token_rate;
 mod view_mode;
 

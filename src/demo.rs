@@ -1,3 +1,5 @@
+//! Fictional sessions, for tests and for running flock without live agents.
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::model::{
