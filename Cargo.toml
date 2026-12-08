@@ -1,6 +1,6 @@
 [package]
 name = "flock"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A terminal dashboard for AI coding agents: see what each one is doing, which are waiting for you, and jump to them"
 license = "MIT"
