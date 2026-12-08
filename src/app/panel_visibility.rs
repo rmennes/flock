@@ -30,6 +30,14 @@ impl Panel {
         }
     }
 
+    pub fn superscript_digit(self) -> char {
+        match self {
+            Panel::Usage => '¹',
+            Panel::Context => '²',
+            Panel::Detail => '³',
+        }
+    }
+
     pub fn from_digit(digit: char) -> Option<Self> {
         Self::ALL.into_iter().find(|panel| panel.digit() == digit)
     }

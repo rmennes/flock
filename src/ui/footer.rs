@@ -5,7 +5,9 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
-use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest};
+use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest, Panel, PanelVisibility};
+
+const PANEL_STRIP_GAP: u16 = 2;
 
 /// `s` is typed into the query, so the sort order cannot change while searching.
 const SEARCH_KEY_HINTS: &str =
@@ -25,9 +27,48 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     } else if let Some(error) = app.watch_error() {
         Line::from(error.to_owned().yellow())
     } else {
-        Line::from(key_hints(app).dim())
+        render_key_hints(frame, area, app);
+        return;
     };
     frame.render_widget(footer, area);
+}
+
+fn render_key_hints(frame: &mut Frame, area: Rect, app: &App) {
+    let hints = key_hints(app);
+    let hints_width = u16::try_from(hints.chars().count()).unwrap_or(u16::MAX);
+    frame.render_widget(Line::from(hints.dim()), area);
+    if app.detail_view().is_some() || app.search_query().is_some() {
+        return;
+    }
+    let strip = panel_strip(app.panel_visibility());
+    let strip_width = u16::try_from(strip.width()).unwrap_or(u16::MAX);
+    let needed_width = hints_width
+        .saturating_add(PANEL_STRIP_GAP)
+        .saturating_add(strip_width);
+    if needed_width > area.width {
+        return;
+    }
+    let strip_area = Rect {
+        x: area.right() - strip_width,
+        width: strip_width,
+        ..area
+    };
+    frame.render_widget(strip, strip_area);
+}
+
+fn panel_strip(visibility: PanelVisibility) -> Line<'static> {
+    let spans = Panel::ALL.into_iter().flat_map(|panel| {
+        let label = format!("{} {}", panel.digit(), panel.name());
+        let styled_label = if visibility.is_visible(panel) {
+            label.bold()
+        } else {
+            label.dim()
+        };
+        [styled_label, Span::raw("  ")]
+    });
+    let mut spans: Vec<Span<'static>> = spans.collect();
+    spans.pop();
+    Line::from(spans)
 }
 
 /// Ordered so the hints that clip first on an 80-column terminal are the least needed.

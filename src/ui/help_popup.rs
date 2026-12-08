@@ -60,6 +60,7 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
             binding("h/l  ←/→", "collapse / expand, or move to the parent"),
             binding("+/-", "expand / collapse everything"),
             binding("s/S", "cycle the sort column / reverse it"),
+            binding("1 2 3", "toggle the usage, context and detail panels"),
         ],
     },
     KeyGroup {

@@ -5,8 +5,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::format::{self, COST_PREFIX, MISSING};
-use super::{charts, panel, session_table};
-use crate::app::{App, GroupRow, TableRow, display_name, known_total_tokens};
+use super::{charts, numbered_panel, session_table};
+use crate::app::{App, GroupRow, Panel, TableRow, display_name, known_total_tokens};
 use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
 pub const LABEL_WIDTH: usize = 8;
@@ -35,7 +35,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_session(frame: &mut Frame, area: Rect, session: &Session) {
-    let block = panel(title(session), BORDER_COLOUR);
+    let block = numbered_panel(Panel::Detail, title(session), BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let (stats_area, chat_area) = split_stats_and_chat(inner, session);
@@ -50,7 +50,8 @@ fn render_session(frame: &mut Frame, area: Rect, session: &Session) {
 }
 
 fn render_subagent(frame: &mut Frame, area: Rect, session: &Session, subagent: &Subagent) {
-    let block = panel(
+    let block = numbered_panel(
+        Panel::Detail,
         Line::from(vec![
             format!(" {} ", subagent.agent_type).into(),
             format!("· {} ", display_name(session)).dim(),
@@ -109,7 +110,11 @@ fn subagent_lines(subagent: &Subagent, now: EpochMillis) -> Vec<Line<'static>> {
 }
 
 fn render_group(frame: &mut Frame, area: Rect, app: &App, group_row: &GroupRow) {
-    let block = panel(format!(" {} ", group_row.group.label), BORDER_COLOUR);
+    let block = numbered_panel(
+        Panel::Detail,
+        format!(" {} ", group_row.group.label),
+        BORDER_COLOUR,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let lines: Vec<Line> = group_row
