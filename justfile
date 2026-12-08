@@ -5,6 +5,10 @@ default:
 run *args:
     cargo run -- {{args}}
 
+# Run flock on fictional sessions
+demo:
+    cargo run --example demo
+
 build:
     cargo build --release
 
@@ -23,3 +27,8 @@ check: lint test
 
 install:
     cargo install --path .
+
+# Re-record the README screenshots from the demo; needs vhs
+screenshots:
+    cargo build --example demo
+    vhs assets/screenshots.tape

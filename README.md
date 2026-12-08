@@ -9,6 +9,8 @@ flock is a terminal dashboard for the AI coding agents running on your machine. 
 
 It supports Claude Code today. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
 
+![The flock dashboard: usage and context panels, the session table with two sessions waiting for you, and the selected session's details and chat](assets/screenshots/dashboard.png)
+
 ## Why flock
 
 Running many agents in parallel turns into a polling chore. You cycle through windows looking for the one blocked on a permission prompt while the others sit idle. flock puts the sessions that need you at the top, as an inbox.
@@ -21,6 +23,10 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 - **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only action that changes anything is a confirmed kill.
 
 The reasoning behind these choices is in the [design doc](docs/design.md).
+
+| Search | Grouped by project | Full detail view |
+| --- | --- | --- |
+| ![Fuzzy search narrowing the table to matching sessions](assets/screenshots/search.png) | ![Sessions grouped by project, with per-project cost and how many need you](assets/screenshots/project-view.png) | ![The full detail view with the session's chat log](assets/screenshots/detail.png) |
 
 ## Requirements
 
@@ -80,9 +86,11 @@ sort = "attention"   # attention, name, age, compaction, context, tokens or cost
 The common tasks are in the [justfile](justfile):
 
 ```sh
-just run      # run against the agents on this machine
+just run            # run against the agents on this machine
+just demo           # run on fictional sessions, no live agents needed
 just test
-just check    # formatting, clippy and tests, as CI runs them
+just check          # formatting, clippy and tests, as CI runs them
+just screenshots    # re-record the README screenshots (needs vhs)
 ```
 
 ## Acknowledgements
