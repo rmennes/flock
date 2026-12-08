@@ -78,6 +78,7 @@ The `--json` output leaves out prompts, answers and shell commands, so it is saf
 | `v` | Cycle the view |
 | `space` | Fold or unfold a group or subagent tree |
 | `s` / `S` | Cycle the sort column / reverse it |
+| `1` `2` `3` | Show or hide the usage, context and detail panels |
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
 | `x` | Kill the selected session, after confirmation |
 | `?` | Show every key |
@@ -95,9 +96,14 @@ track_unread = false # tell finished-and-unseen sessions apart from idle ones
 [columns]
 show = ["repo"]          # turn on columns that are off by default
 hide = ["dir", "host"]   # never show these, at any width
+
+[panels]
+hide = ["usage"]         # start with these panels hidden: usage, context or detail
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
+
+The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
 
 #### Unread sessions
 

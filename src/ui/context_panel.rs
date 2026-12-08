@@ -5,8 +5,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::format::{self, MISSING};
-use super::{charts, panel};
-use crate::app::App;
+use super::{charts, numbered_panel};
+use crate::app::{App, Panel};
 use crate::model::Session;
 
 const NAME_WIDTH: usize = 14;
@@ -14,7 +14,7 @@ const PERCENT_WIDTH: usize = 5;
 const BORDER_COLOUR: Color = Color::Magenta;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let block = panel(" context · cmp% ctx% ", BORDER_COLOUR);
+    let block = numbered_panel(Panel::Context, " context · cmp% ctx% ", BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let row_count = usize::from(inner.height);

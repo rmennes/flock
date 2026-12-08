@@ -5,8 +5,8 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
 use super::format::{self, MISSING};
-use super::{charts, panel};
-use crate::app::App;
+use super::{charts, numbered_panel};
+use crate::app::{App, Panel};
 use crate::model::TokenUsage;
 
 const TOTALS_WIDTH: u16 = 16;
@@ -15,7 +15,7 @@ const BORDER_COLOUR: Color = Color::Cyan;
 const GRAPH_COLOUR: Color = Color::Cyan;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let block = panel(" usage ", BORDER_COLOUR);
+    let block = numbered_panel(Panel::Usage, " usage ", BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let tokens = summed_tokens(app);

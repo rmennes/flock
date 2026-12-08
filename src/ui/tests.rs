@@ -572,8 +572,8 @@ fn medium_dashboard_adds_the_overview_band_and_every_column() {
     assert_shows(
         &screen,
         &[
-            "╭ usage ",
-            "╭ context ",
+            "╭ ¹usage ",
+            "╭ ²context ",
             "╭ sessions ",
             "tok/min",
             "total 14M",
@@ -1100,7 +1100,7 @@ fn a_selected_group_of_several_sessions_lists_its_members() {
         &screen,
         &[
             "▾ Rex  2 sessions",
-            "╭ Rex ",
+            "╭ ³Rex ",
             "permission ≈$12.3   Fix login form validation",
             "idle       ≈$-      docs-writer",
         ],
@@ -1274,4 +1274,162 @@ fn columns_hidden_by_config_are_not_counted_as_dropped() {
     let screen = render_to_text(&mut app, SMALL);
 
     assert_shows(&screen, &["╭ sessions · +4 cols hidden ─"]);
+}
+
+fn row_containing<'a>(screen: &'a str, needle: &str) -> Option<&'a str> {
+    screen.lines().find(|line| line.contains(needle))
+}
+
+#[test]
+fn every_toggleable_panel_title_leads_with_its_number() {
+    let mut app = app_with(realistic_sessions());
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(&screen, &["╭ ¹usage ", "╭ ²context ", "╭ ³"]);
+}
+
+#[test]
+fn panel_number_is_highlighted_apart_from_the_title() {
+    let mut app = app_with(realistic_sessions());
+
+    let terminal = render_to_terminal(&mut app, LARGE);
+
+    let screen = screen_text(&terminal);
+    let usage_digit = position_in_row(&screen, "usage", "¹usage");
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(usage_digit.x, usage_digit.y)].fg, Color::Yellow);
+    assert_ne!(buffer[(usage_digit.x + 1, usage_digit.y)].fg, Color::Yellow);
+    let digit_cell = &buffer[(usage_digit.x, usage_digit.y)];
+    let name_cell = &buffer[(usage_digit.x + 1, usage_digit.y)];
+    assert!(!digit_cell.modifier.contains(Modifier::BOLD));
+    assert!(name_cell.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn the_session_table_title_has_no_number() {
+    let mut app = app_with(vec![named("one")]);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    let table_title = row_containing(&screen, " sessions ").expect("table title");
+    assert!(!table_title.contains(char::is_numeric), "{table_title}");
+}
+
+#[test]
+fn pressing_a_number_hides_and_shows_its_panel() {
+    let mut app = app_with(realistic_sessions());
+
+    press(&mut app, KeyCode::Char('1'));
+    let without_usage = render_to_text(&mut app, LARGE);
+    press(&mut app, KeyCode::Char('1'));
+    let with_usage = render_to_text(&mut app, LARGE);
+
+    assert!(!without_usage.contains("╭ ¹usage"), "{without_usage}");
+    assert!(with_usage.contains("╭ ¹usage"), "{with_usage}");
+}
+
+#[test]
+fn hiding_the_usage_panel_gives_the_context_panel_the_full_width() {
+    let mut app = app_with(realistic_sessions());
+    let both = render_to_text(&mut app, LARGE);
+    press(&mut app, KeyCode::Char('1'));
+
+    let context_only = render_to_text(&mut app, LARGE);
+
+    let title_column = |screen: &str| {
+        row_containing(screen, "context ·")
+            .and_then(|line| line.find("context ·"))
+            .expect("context title")
+    };
+    assert!(
+        title_column(&context_only) < title_column(&both),
+        "{context_only}"
+    );
+    assert!(!context_only.contains("╭ ¹usage"), "{context_only}");
+}
+
+#[test]
+fn hiding_the_detail_panel_leaves_the_table_the_freed_rows() {
+    let mut app = app_with(realistic_sessions());
+    let table_rows = |screen: &str| screen.lines().filter(|line| line.contains('│')).count();
+    let before = table_rows(&render_to_text(&mut app, MEDIUM));
+
+    press(&mut app, KeyCode::Char('3'));
+    let after = render_to_text(&mut app, MEDIUM);
+
+    assert!(!after.contains("╭ ³"), "{after}");
+    assert!(table_rows(&after) >= before, "{after}");
+}
+
+#[test]
+fn hiding_every_panel_leaves_only_the_session_table() {
+    let mut app = app_with(realistic_sessions());
+    for digit in ['1', '2', '3'] {
+        press(&mut app, KeyCode::Char(digit));
+    }
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(&screen, &[" sessions "]);
+    for hidden in ["╭ ¹usage", "╭ ²context", "╭ ³", "tok/min"] {
+        assert!(!screen.contains(hidden), "{hidden:?} in\n{screen}");
+    }
+}
+
+#[test]
+fn footer_strip_lists_the_panels_with_hidden_ones_dimmed() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('2'));
+
+    let terminal = render_to_terminal(&mut app, MEDIUM);
+
+    let screen = screen_text(&terminal);
+    assert_shows(&screen, &["1 usage  2 context  3 detail"]);
+    let buffer = terminal.backend().buffer();
+    let shown = position_in_row(&screen, "1 usage  2 context", "1 usage");
+    let hidden = position_in_row(&screen, "1 usage  2 context", "2 context");
+    assert!(!buffer[(shown.x, shown.y)].modifier.contains(Modifier::DIM));
+    assert!(
+        buffer[(hidden.x, hidden.y)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
+}
+
+#[test]
+fn footer_strip_is_dropped_when_it_would_crowd_the_key_hints() {
+    let mut app = app_with(vec![named("one")]);
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["q quit", "/ search"]);
+    assert!(!screen.contains("3 detail"), "{screen}");
+}
+
+#[test]
+fn footer_strip_is_absent_while_searching_and_in_the_detail_view() {
+    let mut app = app_with(vec![named("one")]);
+    search_for(&mut app, "o");
+    let searching = render_to_text(&mut app, LARGE);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Tab);
+
+    let detail = render_to_text(&mut app, LARGE);
+
+    assert!(!searching.contains("3 detail"), "{searching}");
+    assert!(!detail.contains("3 detail"), "{detail}");
+}
+
+#[test]
+fn help_popup_documents_the_panel_number_keys() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('?'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &["1 2 3", "toggle the usage, context and detail panels"],
+    );
 }
