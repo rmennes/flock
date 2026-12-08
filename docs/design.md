@@ -4,7 +4,7 @@ flock is a terminal dashboard that answers three questions about every AI coding
 
 ## The problem
 
-Running many Claude Code sessions in parallel — in Rex panes, in a GoLand terminal, as Orca/SDK workers — turns into a polling chore. You cycle through windows to find the one blocked on a permission prompt or a question, while the others sit idle for minutes.
+Running many Claude Code sessions in parallel — in Rex panes, in a GoLand terminal, as SDK workers — turns into a polling chore. You cycle through windows to find the one blocked on a permission prompt or a question, while the others sit idle for minutes.
 
 abtop solves the *overview* part well, and flock takes it as its main inspiration. It leaves three gaps:
 
@@ -145,5 +145,4 @@ Codex/OpenCode, Claude Code hooks, desktop notifications, history search over fi
 
 ## Related
 
-- [Implementation plan](plan.md)
 - abtop architecture notes: https://github.com/graykode/abtop/blob/main/AGENTS.md

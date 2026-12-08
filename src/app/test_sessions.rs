@@ -189,7 +189,7 @@ pub fn realistic_sessions() -> Vec<Session> {
                 })
                 .collect(),
             location: Location::App {
-                bundle_id: "com.orca.app".into(),
+                bundle_id: "com.example.agent-host".into(),
             },
             ..Session::default()
         },

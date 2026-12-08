@@ -23,7 +23,7 @@ const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 /// Prefixes of user-role text that Claude Code or another harness wrote: local commands,
 /// shell escapes, interruptions, reminders and messages from other agents. None of it is text
 /// the user typed to the model.
-const HARNESS_TEXT_PREFIXES: [&str; 17] = [
+const HARNESS_TEXT_PREFIXES: [&str; 16] = [
     "<local-command-stdout>",
     "<local-command-stderr>",
     "<local-command-caveat>",
@@ -39,7 +39,6 @@ const HARNESS_TEXT_PREFIXES: [&str; 17] = [
     "<tools-used-before-summary>",
     "<fork-boilerplate>",
     "<total_tokens>",
-    "[Orca:",
     "[Request interrupted",
 ];
 
