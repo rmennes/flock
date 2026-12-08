@@ -30,7 +30,7 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 
 ## Requirements
 
-- macOS. The jump adapters drive macOS apps.
+- macOS or Linux. On Linux, jumping works for Rex, tmux and cmux; the iTerm2, JetBrains and desktop-app adapters drive macOS apps.
 - Claude Code.
 - A recent stable Rust toolchain to build from source.
 
