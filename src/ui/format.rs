@@ -5,11 +5,13 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::SortDirection;
 use crate::model::{EpochMillis, Location};
+use crate::provider::claude::base_model_id;
 use crate::search;
 
 const ELLIPSIS: char = '…';
 const ELLIPSIS_WIDTH: usize = 1;
 const TAB_AS_SPACES: &str = "    ";
+const CLAUDE_MODEL_PREFIX: &str = "claude-";
 /// Shown where a value is unknown or not recorded yet.
 pub const MISSING: &str = "-";
 /// Costs are estimates at API list prices, never a bill.
@@ -194,6 +196,25 @@ pub fn location_tag(location: &Location) -> &'static str {
     }
 }
 
+/// `claude-opus-4-5-20251101` reads `opus 4.5`; an id of another shape only loses its
+/// `claude-` prefix and snapshot date.
+pub fn model_label(model: &str) -> String {
+    let base_id = base_model_id(model);
+    let short_id = base_id.strip_prefix(CLAUDE_MODEL_PREFIX).unwrap_or(base_id);
+    match short_id.split_once('-') {
+        Some((family, version)) if is_dashed_version(version) => {
+            format!("{family} {}", version.replace('-', "."))
+        }
+        _ => short_id.to_owned(),
+    }
+}
+
+fn is_dashed_version(version: &str) -> bool {
+    version
+        .split('-')
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 pub fn location_description(location: &Location) -> String {
     match location {
         Location::Rex { block_id } => format!("Rex block {block_id}"),
@@ -240,6 +261,33 @@ mod tests {
 
         for (path, expected) in cases {
             assert_eq!(abbreviate_parents(path), expected);
+        }
+    }
+
+    #[test]
+    fn model_ids_read_as_family_and_version() {
+        let cases = [
+            ("claude-opus-4-5-20251101", "opus 4.5"),
+            ("claude-sonnet-4-5", "sonnet 4.5"),
+            ("claude-haiku-4-5[1m]", "haiku 4.5"),
+            ("claude-opus-5", "opus 5"),
+        ];
+
+        for (model, expected) in cases {
+            assert_eq!(model_label(model), expected);
+        }
+    }
+
+    #[test]
+    fn unknown_model_ids_lose_only_the_prefix_and_date() {
+        let cases = [
+            ("claude-3-5-sonnet-20241022", "3-5-sonnet"),
+            ("<synthetic>", "<synthetic>"),
+            ("gpt-5-codex", "gpt-5-codex"),
+        ];
+
+        for (model, expected) in cases {
+            assert_eq!(model_label(model), expected);
         }
     }
 

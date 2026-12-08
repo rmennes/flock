@@ -8,7 +8,7 @@ use super::*;
 use crate::app::ViewMode;
 use crate::demo::{chat, realistic_sessions};
 use crate::jump::JumpOutcome;
-use crate::model::{Attention, AttentionSource, ChatRole, Location, Session};
+use crate::model::{Attention, AttentionSource, ChatRole, Location, Session, Subagent};
 use crate::provider::FixedProvider;
 
 const SMALL: Size = Size::new(80, 24);
@@ -417,7 +417,7 @@ fn an_estimated_compaction_window_is_marked_with_a_tilde() {
 
     let screen = render_to_text(&mut app, MEDIUM);
 
-    let row = line_containing(&screen, "Dashboard layout");
+    let row = line_containing(&screen, "▾ Dashboard");
     assert!(row.contains("~40%   16%"), "{row}");
     assert_shows(&screen, &["40%  160k/~400k", "16%  160k/1.0M"]);
 }
@@ -685,7 +685,7 @@ fn a_folded_session_summarises_its_subagents() {
 
     assert_shows(&screen, &["▸ Backfill partitions", "4 subagents"]);
     press(&mut app, KeyCode::Char('-'));
-    let folded = render_to_text(&mut app, CAPTURE);
+    let folded = render_to_text(&mut app, LARGE);
     assert_shows(&folded, &["▸ Fix login form", "27 subagents · 2 running"]);
     assert!(!folded.contains("├─"), "{folded}");
 }
@@ -918,4 +918,105 @@ fn every_view_renders_on_tiny_terminals() {
             render_to_text(&mut app, Size::new(width, height));
         }
     }
+}
+
+fn running_subagent(description: &str, model: &str) -> Subagent {
+    Subagent {
+        agent_id: description.into(),
+        agent_type: "Explore".into(),
+        description: Some(description.into()),
+        model: Some(model.into()),
+        is_running: true,
+        ..Subagent::default()
+    }
+}
+
+fn opus_session_with_subagents(subagents: Vec<Subagent>) -> Session {
+    Session {
+        model: Some("claude-opus-4-5-20251101".into()),
+        subagents,
+        ..named("parent")
+    }
+}
+
+#[test]
+fn the_model_column_shows_family_and_version_in_a_subdued_colour() {
+    let mut app = app_with(vec![opus_session_with_subagents(Vec::new())]);
+
+    let terminal = render_to_terminal(&mut app, MEDIUM);
+    let screen = screen_text(&terminal);
+
+    let model = position_in_row(&screen, "parent", "opus 4.5");
+    let cell = &terminal.backend().buffer()[(model.x, model.y)];
+    assert_eq!(cell.fg, Color::Magenta);
+    assert!(cell.modifier.contains(Modifier::DIM));
+    assert!(
+        line_containing(&screen, "STATE").contains("MODEL"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_subagent_on_its_sessions_model_shows_a_ditto_mark_and_another_model_in_full() {
+    let long_task = "word ".repeat(30);
+    let mut app = app_in_view(
+        ViewMode::Tree,
+        vec![opus_session_with_subagents(vec![
+            running_subagent(&format!("same {long_task}"), "claude-opus-4-5"),
+            running_subagent(&format!("other {long_task}"), "claude-haiku-4-5"),
+        ])],
+    );
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert!(
+        line_containing(&screen, "Explore same").contains(" ″ "),
+        "{screen}"
+    );
+    assert!(
+        line_containing(&screen, "Explore other").contains(" haiku 4.5 "),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_folded_sonnet_session_keeps_its_count_of_subagents_on_another_model() {
+    let mut app = app_in_view(
+        ViewMode::Tree,
+        vec![Session {
+            model: Some("claude-sonnet-4-5".into()),
+            ..opus_session_with_subagents(vec![
+                running_subagent("first", "claude-haiku-4-5"),
+                running_subagent("second", "claude-haiku-4-5"),
+            ])
+        }],
+    );
+    press(&mut app, KeyCode::Char('-'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert!(
+        line_containing(&screen, "▸ parent").contains("sonnet 4.5 +2"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_folded_session_counts_subagents_on_another_model() {
+    let mut app = app_in_view(
+        ViewMode::Tree,
+        vec![opus_session_with_subagents(vec![
+            running_subagent("same", "claude-opus-4-5"),
+            running_subagent("haiku", "claude-haiku-4-5"),
+            running_subagent("sonnet", "claude-sonnet-4-5"),
+        ])],
+    );
+    press(&mut app, KeyCode::Char('-'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert!(
+        line_containing(&screen, "▸ parent").contains("opus 4.5 +2"),
+        "{screen}"
+    );
 }

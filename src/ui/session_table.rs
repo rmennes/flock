@@ -29,6 +29,7 @@ const NO_MARKER: &str = "  ";
 const RUNNING_ICON: &str = "● ";
 const DONE_ICON: &str = "✓ ";
 const SUMMARY_SEPARATOR: &str = " · ";
+const SAME_MODEL_AS_SESSION: &str = "″";
 
 /// Declared in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,6 +39,7 @@ enum Column {
     Directory,
     Branch,
     Host,
+    Model,
     Compaction,
     Context,
     Tokens,
@@ -47,7 +49,7 @@ enum Column {
 }
 
 /// As the table narrows, columns drop from the end of this list first.
-const COLUMNS_BY_PRIORITY: [Column; 11] = [
+const COLUMNS_BY_PRIORITY: [Column; 12] = [
     Column::State,
     Column::Name,
     Column::Task,
@@ -55,6 +57,7 @@ const COLUMNS_BY_PRIORITY: [Column; 11] = [
     Column::Cost,
     Column::Directory,
     Column::Age,
+    Column::Model,
     Column::Tokens,
     Column::Context,
     Column::Branch,
@@ -69,6 +72,7 @@ impl Column {
             Column::Directory => "DIR",
             Column::Branch => "BRANCH",
             Column::Host => "HOST",
+            Column::Model => "MODEL",
             Column::Compaction => "CMP%",
             Column::Context => "CTX%",
             Column::Tokens => "TOKENS",
@@ -86,6 +90,7 @@ impl Column {
             Column::Directory => 10,
             Column::Branch => 10,
             Column::Host => 4,
+            Column::Model => 13,
             Column::Compaction => 5,
             Column::Context => 5,
             Column::Tokens => 7,
@@ -114,7 +119,9 @@ impl Column {
             Column::Tokens => Some(SortColumn::Tokens),
             Column::Cost => Some(SortColumn::Cost),
             Column::Age => Some(SortColumn::Age),
-            Column::Directory | Column::Branch | Column::Host | Column::Task => None,
+            Column::Directory | Column::Branch | Column::Host | Column::Model | Column::Task => {
+                None
+            }
         }
     }
 
@@ -122,6 +129,14 @@ impl Column {
         matches!(
             self,
             Column::Compaction | Column::Context | Column::Tokens | Column::Cost | Column::Age
+        )
+    }
+
+    /// Group, subagent and `+N earlier` rows draw their one line over these columns.
+    fn is_under_spanning_text(self) -> bool {
+        matches!(
+            self,
+            Column::State | Column::Name | Column::Directory | Column::Branch | Column::Host
         )
     }
 
@@ -185,13 +200,22 @@ impl ColumnLayout<'_> {
         x.saturating_sub(COLUMN_SPACING)
     }
 
-    /// Where the text columns end: the first numeric column, or the table's right edge.
+    /// Where the spanning text ends: before the first column it must not cover, or at the
+    /// table's right edge.
     fn text_end(&self) -> u16 {
-        let first_numeric = self.columns.iter().find(|column| column.is_numeric());
-        first_numeric.map_or_else(
-            || self.x_of(Column::Task),
+        let first_uncovered = self
+            .columns
+            .iter()
+            .find(|column| !column.is_under_spanning_text());
+        first_uncovered.map_or_else(
+            || self.width(),
             |&column| self.x_of(column).saturating_sub(COLUMN_SPACING),
         )
+    }
+
+    fn width(&self) -> u16 {
+        let spacing = COLUMN_SPACING * (self.widths.len() as u16).saturating_sub(1);
+        self.widths.iter().sum::<u16>() + spacing
     }
 }
 
@@ -369,9 +393,13 @@ fn subagent_table_row(
     columns: &[Column],
     now: EpochMillis,
 ) -> Row<'static> {
-    let subagent =
-        &app.sessions()[subagent_row.session_index].subagents[subagent_row.subagent_index];
+    let session = &app.sessions()[subagent_row.session_index];
+    let subagent = &session.subagents[subagent_row.subagent_index];
     let cells = columns.iter().map(|&column| match column {
+        Column::Model if shows_same_model(subagent, session) => {
+            Cell::from(SAME_MODEL_AS_SESSION.dim())
+        }
+        Column::Model => Cell::from(model_span(subagent.model.as_deref())),
         Column::Tokens => aligned_cell(
             column,
             Line::from(
@@ -535,6 +563,7 @@ impl CellContext<'_> {
                 self.session_match.highlights(Field::GitBranch),
             ))),
             Column::Host => Cell::from(format::location_tag(&session.location)),
+            Column::Model => Cell::from(self.model_line()),
             Column::Compaction => aligned_cell(column, compaction_line(session)),
             Column::Context => aligned_cell(column, context_line(session)),
             Column::Tokens => aligned_cell(
@@ -604,6 +633,25 @@ impl CellContext<'_> {
         owned_line(highlighted(&shown, &highlights))
     }
 
+    /// A folded session counts the subagents that run another model, which its tree would
+    /// otherwise show.
+    fn model_line(&self) -> Line<'static> {
+        let session = self.session;
+        let model = model_span(session.model.as_deref());
+        if self.session_row.fold != Fold::Folded {
+            return Line::from(model);
+        }
+        let other_model_count = session
+            .subagents
+            .iter()
+            .filter(|subagent| subagent.model.is_some() && !shows_same_model(subagent, session))
+            .count();
+        if other_model_count == 0 {
+            return Line::from(model);
+        }
+        Line::from(vec![model, format!(" +{other_model_count}").dim()])
+    }
+
     fn task_line(&self) -> Line<'static> {
         let session = self.session;
         let (task_field, task_or_reason) = if session.attention.is_inbox() {
@@ -640,6 +688,33 @@ fn subagent_summary(subagents: &[Subagent]) -> String {
         summary.push_str(&format!("{SUMMARY_SEPARATOR}{running_count} running"));
     }
     summary
+}
+
+/// Snapshot dates and the `[1m]` marker are not shown, so they do not count as a difference.
+fn shows_same_model(subagent: &Subagent, session: &Session) -> bool {
+    let label = |model: &Option<String>| model.as_deref().map(format::model_label);
+    label(&subagent.model) == label(&session.model)
+}
+
+fn model_span(model: Option<&str>) -> Span<'static> {
+    let Some(model) = model else {
+        return Span::raw(MISSING);
+    };
+    let label = format::model_label(model);
+    let style = model_style(&label);
+    Span::styled(label, style)
+}
+
+/// Dimmed, so the family colours stay apart from the state colours.
+fn model_style(label: &str) -> Style {
+    let family = label.split_once(' ').map(|(family, _)| family);
+    let colour = match family {
+        Some("opus") => Color::Magenta,
+        Some("sonnet") => Color::Cyan,
+        Some("haiku") => Color::Green,
+        _ => return Style::new(),
+    };
+    Style::new().fg(colour).add_modifier(Modifier::DIM)
 }
 
 fn context_line(session: &Session) -> Line<'static> {

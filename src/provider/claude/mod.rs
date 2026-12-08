@@ -35,6 +35,8 @@ use settings::SessionSettings;
 use subagents::SessionSubagents;
 use transcript::{TranscriptSummary, TranscriptTail};
 
+pub(crate) use pricing::base_model_id;
+
 /// Sessions of Claude Code, read from the session files and transcripts it keeps in its
 /// config directories.
 pub struct ClaudeProvider {
