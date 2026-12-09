@@ -9,10 +9,17 @@ pub const GRAPH_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// spike on every burst.
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Growth older than this can no longer reach the graph, even with buckets as long as the
+/// whole window.
+const RETENTION: Duration = Duration::from_secs(2 * 15 * 60);
+
 /// Tokens added across all live sessions over the last [`GRAPH_WINDOW`], oldest sample first.
 #[derive(Debug, Default)]
 pub struct TokenRateHistory {
     previous_sample: Option<TokenSample>,
+    /// Graph buckets sit on a grid anchored here, so a sample never moves between buckets as
+    /// newer samples arrive.
+    graph_origin: Option<Instant>,
     growth: VecDeque<TokenGrowth>,
 }
 
@@ -34,6 +41,7 @@ impl TokenRateHistory {
     /// first appears with a long history does not distort the rate.
     pub fn record(&mut self, sessions: &[Session], now: Instant) {
         let Some(previous) = &self.previous_sample else {
+            self.graph_origin = Some(now);
             self.previous_sample = Some(TokenSample::of(sessions, now));
             return;
         };
@@ -48,12 +56,12 @@ impl TokenRateHistory {
             added: sample.tokens_added_since(previous),
         });
         self.previous_sample = Some(sample);
-        self.drop_growth_older_than_graph_window(now);
+        self.drop_growth_older_than_retention(now);
     }
 
-    fn drop_growth_older_than_graph_window(&mut self, now: Instant) {
+    fn drop_growth_older_than_retention(&mut self, now: Instant) {
         while let Some(oldest) = self.growth.front() {
-            if now.saturating_duration_since(oldest.taken_at) < GRAPH_WINDOW {
+            if now.saturating_duration_since(oldest.taken_at) < RETENTION {
                 return;
             }
             self.growth.pop_front();
@@ -83,26 +91,67 @@ impl TokenRateHistory {
         Some(per_minute(added, elapsed).total())
     }
 
-    /// Tokens per minute in `bucket_count` equal slices of [`GRAPH_WINDOW`] ending at the
-    /// newest sample, oldest slice first.
+    /// Tokens per minute in `bucket_count` equal slices of [`GRAPH_WINDOW`], oldest slice first.
+    /// The slice still filling up is left out, and each sample is spread over the time it
+    /// covers, so a finished slice never changes value.
     pub fn graph_rates(&self, bucket_count: usize) -> Vec<TokenUsage> {
-        let Some(newest) = self.growth.back() else {
-            return vec![TokenUsage::default(); bucket_count];
-        };
-        let bucket_length = GRAPH_WINDOW.div_f64(bucket_count as f64);
-        let mut added_by_bucket = vec![TokenUsage::default(); bucket_count];
-        for growth in &self.growth {
-            let age = newest.taken_at.saturating_duration_since(growth.taken_at);
-            let buckets_from_newest = (age.as_secs_f64() / bucket_length.as_secs_f64()) as usize;
-            let Some(index) = bucket_count.checked_sub(buckets_from_newest + 1) else {
-                continue;
-            };
-            added_by_bucket[index] = added_by_bucket[index] + growth.added;
+        let mut added_by_bucket = vec![FractionalTokens::default(); bucket_count];
+        let bucket_seconds = GRAPH_WINDOW.as_secs_f64() / bucket_count as f64;
+        if let (Some(newest), Some(origin)) = (self.growth.back(), self.graph_origin) {
+            let seconds_since_origin =
+                |instant: Instant| instant.saturating_duration_since(origin).as_secs_f64();
+            let filling_bucket = (seconds_since_origin(newest.taken_at) / bucket_seconds) as usize;
+            for growth in &self.growth {
+                let end = seconds_since_origin(growth.taken_at);
+                let start = end - growth.elapsed.as_secs_f64();
+                let first_bucket = (start / bucket_seconds) as usize;
+                let last_bucket = (end / bucket_seconds) as usize;
+                for bucket in first_bucket..=last_bucket {
+                    if bucket >= filling_bucket {
+                        break;
+                    }
+                    let Some(index) = (bucket + bucket_count).checked_sub(filling_bucket) else {
+                        continue;
+                    };
+                    let bucket_start = bucket as f64 * bucket_seconds;
+                    let overlap = end.min(bucket_start + bucket_seconds) - start.max(bucket_start);
+                    let share = overlap.max(0.0) / (end - start);
+                    added_by_bucket[index].add_share(growth.added, share);
+                }
+            }
         }
         added_by_bucket
             .into_iter()
-            .map(|added| per_minute(added, bucket_length))
+            .map(|added| added.per_minute_over(bucket_seconds))
             .collect()
+    }
+}
+
+/// A slice of a sample's growth, which rarely divides into whole tokens.
+#[derive(Debug, Clone, Copy, Default)]
+struct FractionalTokens {
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+}
+
+impl FractionalTokens {
+    fn add_share(&mut self, tokens: TokenUsage, share: f64) {
+        self.input += tokens.input as f64 * share;
+        self.output += tokens.output as f64 * share;
+        self.cache_read += tokens.cache_read as f64 * share;
+        self.cache_write += tokens.cache_write as f64 * share;
+    }
+
+    fn per_minute_over(self, seconds: f64) -> TokenUsage {
+        let scale = |count: f64| (count * 60.0 / seconds).round() as u64;
+        TokenUsage {
+            input: scale(self.input),
+            output: scale(self.output),
+            cache_read: scale(self.cache_read),
+            cache_write: scale(self.cache_write),
+        }
     }
 }
 
@@ -198,10 +247,17 @@ mod tests {
 
         session.tokens.input = 9_000;
         session.tokens.cache_read = 45_000;
-        history.record(&[session], start + Duration::from_secs(30));
+        history.record(
+            std::slice::from_ref(&session),
+            start + Duration::from_secs(30),
+        );
+        history.record(&[session], start + Duration::from_secs(60));
 
-        let rate = history.graph_rates(1)[0];
-        assert_eq!((rate.input, rate.output, rate.cache_read), (600, 0, 3_000));
+        let rate = history.graph_rates(15)[14];
+        assert_eq!(
+            (rate.input, rate.output, rate.cache_read),
+            (9_000, 0, 45_000)
+        );
     }
 
     #[test]
@@ -270,6 +326,40 @@ mod tests {
     }
 
     #[test]
+    fn steady_growth_gives_every_finished_bucket_the_same_rate() {
+        let (history, _) = history_growing_by_one_output_token_per_second(600);
+
+        let rates = history.graph_rates(200);
+
+        let steady_rates = &rates[rates.len() - 100..];
+        assert!(steady_rates.iter().all(|rate| rate.output == 60));
+    }
+
+    #[test]
+    fn finished_buckets_keep_their_value_as_samples_arrive() {
+        let mut history = TokenRateHistory::default();
+        let start = Instant::now();
+        let mut output = 0;
+        let mut finished_rates_by_second = Vec::new();
+        for second in 0..=120 {
+            output += if second % 7 < 3 { 10 } else { 1 };
+            history.record(
+                &[session_with_tokens("a", output)],
+                start + Duration::from_secs(second),
+            );
+            finished_rates_by_second.push(history.graph_rates(200));
+        }
+
+        let before = &finished_rates_by_second[100];
+        let after = &finished_rates_by_second[120];
+        let buckets_finished_since = 4;
+        assert_eq!(
+            before[buckets_finished_since..],
+            after[..before.len() - buckets_finished_since]
+        );
+    }
+
+    #[test]
     fn graph_rates_without_samples_are_all_zero() {
         let history = TokenRateHistory::default();
 
@@ -278,9 +368,8 @@ mod tests {
 
     #[test]
     fn samples_older_than_the_graph_window_are_dropped() {
-        let (history, _) =
-            history_growing_by_one_output_token_per_second(GRAPH_WINDOW.as_secs() + 30);
+        let (history, _) = history_growing_by_one_output_token_per_second(RETENTION.as_secs() + 30);
 
-        assert!(history.growth.len() <= GRAPH_WINDOW.as_secs() as usize);
+        assert!(history.growth.len() <= RETENTION.as_secs() as usize);
     }
 }
