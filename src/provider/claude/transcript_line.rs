@@ -31,6 +31,10 @@ pub struct TranscriptLine<'a> {
     pub timestamp: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub message: Option<&'a RawValue>,
+    #[serde(borrow)]
+    pub operation: Option<Cow<'a, str>>,
+    content: Option<&'a RawValue>,
+    tool_use_result: Option<&'a RawValue>,
     pub custom_title: Option<String>,
     pub ai_title: Option<String>,
     pub agent_name: Option<String>,
@@ -47,9 +51,31 @@ impl<'a> TranscriptLine<'a> {
         serde_json::from_str(self.message?.get()).ok()
     }
 
+    /// The id of the background task or async agent this tool result started.
+    pub fn started_background_task_id(&self) -> Option<String> {
+        let result: BackgroundStart = serde_json::from_str(self.tool_use_result?.get()).ok()?;
+        result
+            .background_task_id
+            .or(result.agent_id.filter(|_| result.is_async))
+    }
+
+    /// The text a queued message carries, such as a task notification.
+    pub fn queued_text(&self) -> Option<String> {
+        serde_json::from_str(self.content?.get()).ok()
+    }
+
     pub fn user_message(&self) -> Option<UserMessage<'a>> {
         serde_json::from_str(self.message?.get()).ok()
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackgroundStart {
+    background_task_id: Option<String>,
+    agent_id: Option<String>,
+    #[serde(default)]
+    is_async: bool,
 }
 
 #[derive(Deserialize)]

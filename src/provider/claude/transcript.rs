@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,8 @@ const HARNESS_TEXT_PREFIXES: [&str; 16] = [
     "[Request interrupted",
 ];
 
+const TERMINAL_TASK_STATUSES: [&str; 4] = ["completed", "failed", "killed", "stopped"];
+
 /// Tool input keys that best describe what a tool call is doing, most descriptive first.
 const TOOL_ARGUMENT_KEYS: [&str; 9] = [
     "file_path",
@@ -74,6 +76,7 @@ pub struct TranscriptSummary {
     last_answer: LastAnswer,
     chat: ChatTail,
     pending_tools: Vec<PendingTool>,
+    background_task_ids: HashSet<String>,
     is_awaiting_reply: bool,
 }
 
@@ -113,12 +116,20 @@ impl TranscriptSummary {
             .map(|tool| tool.description.as_str())
     }
 
+    /// Whether a background command or async agent has started and not yet reported back.
+    pub fn has_background_work(&self) -> bool {
+        !self.background_task_ids.is_empty()
+    }
+
     pub fn activity(&self) -> TranscriptActivity {
         if !self.pending_tools.is_empty() {
             return TranscriptActivity::ToolPending;
         }
         if self.is_awaiting_reply {
             return TranscriptActivity::AwaitingReply;
+        }
+        if self.has_background_work() {
+            return TranscriptActivity::BackgroundWork;
         }
         TranscriptActivity::Quiet
     }
@@ -167,6 +178,9 @@ impl TranscriptSummary {
         }
         match line.kind.as_ref() {
             "user" => self.apply_user_line(&line),
+            "queue-operation" if line.operation.as_deref() == Some("enqueue") => {
+                self.apply_queued_message(&line)
+            }
             "assistant" => self.apply_assistant_line(&line),
             "system" if line.subtype.as_deref() == Some(COMPACT_BOUNDARY_SUBTYPE) => {
                 self.apply_compaction(&line)
@@ -191,6 +205,9 @@ impl TranscriptSummary {
         {
             replace_if_changed(&mut self.git_branch, branch);
         }
+        if let Some(task_id) = line.started_background_task_id() {
+            self.background_task_ids.insert(task_id);
+        }
         let Some(content) = line.user_message().and_then(|message| message.content()) else {
             return;
         };
@@ -211,6 +228,15 @@ impl TranscriptSummary {
         self.last_prompt = Some(prompt);
         self.pending_tools.clear();
         self.is_awaiting_reply = true;
+    }
+
+    fn apply_queued_message(&mut self, line: &TranscriptLine) {
+        let Some(text) = line.queued_text() else {
+            return;
+        };
+        if let Some(task_id) = finished_task_id(&text) {
+            self.background_task_ids.remove(task_id);
+        }
     }
 
     fn apply_assistant_line(&mut self, line: &TranscriptLine) {
@@ -350,6 +376,22 @@ fn tool_result_ids<'a>(blocks: &'a [UserBlock]) -> impl Iterator<Item = &'a str>
         .iter()
         .filter(|block| block.kind == "tool_result")
         .filter_map(|block| block.tool_use_id.as_deref())
+}
+
+/// The id of the task a notification reports as finished. Notifications without a terminal
+/// status, such as monitor events, leave their task running.
+fn finished_task_id(notification: &str) -> Option<&str> {
+    let status = tag_text(notification, "status")?;
+    if !TERMINAL_TASK_STATUSES.contains(&status) {
+        return None;
+    }
+    tag_text(notification, "task-id")
+}
+
+fn tag_text<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let (_, after_open) = text.split_once(&format!("<{tag}>"))?;
+    let (inner, _) = after_open.split_once(&format!("</{tag}>"))?;
+    Some(inner.trim())
 }
 
 /// The text the user typed, or `None` for tool results and text a harness wrote.
@@ -498,6 +540,39 @@ mod tests {
             "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": id, "content": "ok"}
             ]},
+        }))
+    }
+
+    fn background_bash_started(task_id: &str) -> String {
+        jsonl(json!({
+            "type": "user",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "running in background"}
+            ]},
+            "toolUseResult": {"stdout": "", "backgroundTaskId": task_id},
+        }))
+    }
+
+    fn async_agent_started(agent_id: &str) -> String {
+        jsonl(json!({
+            "type": "user",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t2", "content": "launched"}
+            ]},
+            "toolUseResult": {"isAsync": true, "status": "async_launched", "agentId": agent_id},
+        }))
+    }
+
+    fn task_notification(task_id: &str, status: Option<&str>) -> String {
+        let status_tag = status
+            .map(|status| format!("<status>{status}</status>"))
+            .unwrap_or_default();
+        jsonl(json!({
+            "type": "queue-operation",
+            "operation": "enqueue",
+            "content": format!(
+                "<task-notification>\n<task-id>{task_id}</task-id>\n{status_tag}\n</task-notification>"
+            ),
         }))
     }
 
@@ -1102,5 +1177,54 @@ mod tests {
         }
         assert_eq!(full.usage().tokens().total(), 153);
         assert_eq!(full.compactions, 1);
+    }
+
+    #[test]
+    fn background_command_is_work_until_its_notification_reports_it_finished() {
+        let started = [
+            user_prompt("run it"),
+            background_bash_started("b1"),
+            reply_line("r1", "m", json!({}), text_block("Started it.")),
+        ]
+        .concat();
+        assert_eq!(
+            summary_of(&started).activity(),
+            TranscriptActivity::BackgroundWork
+        );
+
+        let finished = [started, task_notification("b1", Some("completed"))].concat();
+        assert_eq!(summary_of(&finished).activity(), TranscriptActivity::Quiet);
+    }
+
+    #[test]
+    fn async_agent_is_work_until_it_is_killed_or_fails() {
+        for status in ["failed", "killed", "stopped"] {
+            let transcript = [
+                async_agent_started("a1"),
+                task_notification("a1", Some(status)),
+            ]
+            .concat();
+
+            assert!(!summary_of(&transcript).has_background_work(), "{status}");
+        }
+        assert!(summary_of(&async_agent_started("a1")).has_background_work());
+    }
+
+    #[test]
+    fn notification_without_a_terminal_status_keeps_the_task_running() {
+        let transcript = [background_bash_started("m1"), task_notification("m1", None)].concat();
+
+        assert!(summary_of(&transcript).has_background_work());
+    }
+
+    #[test]
+    fn synchronous_agent_result_is_not_background_work() {
+        let transcript = jsonl(json!({
+            "type": "user",
+            "message": {"role": "user", "content": []},
+            "toolUseResult": {"isAsync": false, "agentId": "a2"},
+        }));
+
+        assert!(!summary_of(&transcript).has_background_work());
     }
 }

@@ -38,6 +38,8 @@ stateDiagram-v2
   Working --> NeedsPermission: tool approval prompt
   Working --> NeedsAnswer: question or elicitation
   Working --> Idle: turn finished
+  Working --> Background: turn finished, background task running
+  Background --> Working: task reported back
   Idle --> Unread: finished since last seen
   Unread --> Idle: jumped to or dismissed
   Unread --> Working: new prompt
@@ -52,6 +54,8 @@ stateDiagram-v2
 ```
 
 `NeedsPermission` and `NeedsAnswer` make up the inbox. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
+
+Claude Code reports `idle` the moment a turn ends, even while a background command or async agent is still running. flock reads the transcript for those: a background start result opens a task, and its queued task notification with a terminal status closes it. An open task turns a reported `idle` into `Background`, ranked just below working. The state is shown without the guess mark because the transcript states it outright, and it is never unread. When the task finishes, Claude Code starts a turn to handle the notification and reports `busy` again.
 
 `Unread` exists only when `track_unread` is on. It is derived in the app after each refresh, not reported by the provider: an idle session whose own reported status time is newer than the last time you saw it through flock. That is a fact about the session, so it ranks between errored and working. A session without a status time or with an inferred state is never unread, since a wrong unread mark costs more than a missed one.
 

@@ -807,7 +807,9 @@ fn state_cell(session: &Session) -> Cell<'static> {
 
 pub fn state_label(session: &Session) -> String {
     let mut label = attention_label(session.attention).to_owned();
-    if session.attention_source == AttentionSource::Inferred {
+    if session.attention_source == AttentionSource::Inferred
+        && session.attention != Attention::Background
+    {
         label.push('?');
     }
     if session.attention == Attention::Unread && session.ends_with_question() {
@@ -822,6 +824,7 @@ fn attention_label(attention: Attention) -> &'static str {
         Attention::NeedsPermission => "permission",
         Attention::NeedsAnswer => "question",
         Attention::Unread => "unread",
+        Attention::Background => "background",
         Attention::Idle => "idle",
         Attention::Errored => "error",
         Attention::Ended => "ended",
@@ -833,6 +836,7 @@ pub fn attention_colour(attention: Attention) -> Color {
         Attention::NeedsPermission => Color::Red,
         Attention::NeedsAnswer => Color::Yellow,
         Attention::Unread => Color::Cyan,
+        Attention::Background => Color::Magenta,
         Attention::Idle => Color::Blue,
         Attention::Working => Color::Green,
         Attention::Errored => Color::LightRed,
@@ -843,6 +847,17 @@ pub fn attention_colour(attention: Attention) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_state_is_not_marked_as_a_guess() {
+        let session = Session {
+            attention: Attention::Background,
+            attention_source: AttentionSource::Inferred,
+            ..Session::default()
+        };
+
+        assert_eq!(state_label(&session), "background");
+    }
 
     #[test]
     fn inferred_state_is_marked_with_a_question_mark() {

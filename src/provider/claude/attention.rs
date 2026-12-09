@@ -6,6 +6,8 @@ use crate::model::{Attention, AttentionSource};
 pub enum TranscriptActivity {
     ToolPending,
     AwaitingReply,
+    /// The turn is over, but a background command or async agent has not reported back.
+    BackgroundWork,
     Quiet,
 }
 
@@ -20,13 +22,23 @@ pub struct Assessment {
 const PERMISSION_REASONS: [&str; 3] = ["permission prompt", "sandbox request", "worker request"];
 
 /// Combines the status Claude Code reports in its session file with the transcript activity.
-/// A recognised reported status always wins; the transcript is only a fallback.
+/// A recognised reported status wins, except that `idle` is overridden while background work
+/// is still running: Claude Code reports `idle` as soon as the turn ends and has no field for
+/// the tasks it is still waiting on. The transcript is otherwise only a fallback.
 pub fn assess_attention(
     status: Option<&str>,
     waiting_for: Option<&str>,
     activity: TranscriptActivity,
 ) -> Assessment {
-    match status.and_then(|status| reported_attention(status, waiting_for)) {
+    let reported = status.and_then(|status| reported_attention(status, waiting_for));
+    if reported == Some(Attention::Idle) && activity == TranscriptActivity::BackgroundWork {
+        return Assessment {
+            attention: Attention::Background,
+            source: AttentionSource::Inferred,
+            waiting_reason: None,
+        };
+    }
+    match reported {
         Some(attention) => Assessment {
             attention,
             source: AttentionSource::Reported,
@@ -57,6 +69,7 @@ fn reported_attention(status: &str, waiting_for: Option<&str>) -> Option<Attenti
 fn inferred_attention(activity: TranscriptActivity) -> Attention {
     match activity {
         TranscriptActivity::ToolPending | TranscriptActivity::AwaitingReply => Attention::Working,
+        TranscriptActivity::BackgroundWork => Attention::Background,
         TranscriptActivity::Quiet => Attention::Idle,
     }
 }
@@ -64,7 +77,7 @@ fn inferred_attention(activity: TranscriptActivity) -> Attention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use TranscriptActivity::{AwaitingReply, Quiet, ToolPending};
+    use TranscriptActivity::{AwaitingReply, BackgroundWork, Quiet, ToolPending};
 
     #[test]
     fn maps_every_known_status_and_reason() {
@@ -132,6 +145,7 @@ mod tests {
         let cases = [
             (None, ToolPending, Attention::Working),
             (None, AwaitingReply, Attention::Working),
+            (None, BackgroundWork, Attention::Background),
             (None, Quiet, Attention::Idle),
             (Some("compacting"), Quiet, Attention::Idle),
         ];
@@ -145,6 +159,23 @@ mod tests {
                 "status {status:?}, activity {activity:?}"
             );
         }
+    }
+
+    #[test]
+    fn reported_idle_is_background_while_background_work_runs() {
+        let assessment = assess_attention(Some("idle"), None, BackgroundWork);
+
+        assert_eq!(
+            (assessment.attention, assessment.source),
+            (Attention::Background, AttentionSource::Inferred)
+        );
+    }
+
+    #[test]
+    fn a_prompt_waiting_on_the_user_outranks_background_work() {
+        let assessment = assess_attention(Some("waiting"), Some("input needed"), BackgroundWork);
+
+        assert_eq!(assessment.attention, Attention::NeedsAnswer);
     }
 
     #[test]
