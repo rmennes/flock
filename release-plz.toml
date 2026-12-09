@@ -6,3 +6,6 @@ git_tag_name = "v{{ version }}"
 # Only tag after a release PR has been merged.
 release_always = false
 changelog_update = true
+# flock is a binary; its lib API is not a public contract, so skip the semver check.
+semver_check = false
+features_always_increment_minor = true
