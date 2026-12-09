@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/rmennes/flock/compare/v0.2.0...v0.3.0) - 2026-12-09
+
+### Added
+
+- stack the token rate graph by kind over a fixed 15m window
+- show the repository in the details panel
+- show the app's real name as the session host
+
+### Other
+
+- bump minor on feat commits and skip the lib semver check
+- Merge pull request #14 from rmennes/stacked-token-rate-graph
+- ignore .idea directory
+
 ## [0.2.0](https://github.com/rmennes/flock/compare/v0.1.0...v0.2.0) - 2026-12-08
 
 ### Added
