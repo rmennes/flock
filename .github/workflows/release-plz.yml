@@ -44,7 +44,33 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: release-plz/action@v0.5
+        id: release-plz
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Check out the release PR branch
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON(steps.release-plz.outputs.pr).head_branch }}
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Build the demo
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        run: cargo build --example demo
+      - name: Re-record the README screenshots
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        uses: charmbracelet/vhs-action@v2
+        with:
+          path: assets/screenshots.tape
+      - name: Push updated screenshots to the release PR
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        run: |
+          git add assets/screenshots
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --message "chore: update README screenshots"
+          git push
