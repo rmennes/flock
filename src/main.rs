@@ -5,6 +5,7 @@ use clap::Parser;
 
 use flock::app::{App, ViewMode};
 use flock::config::{self, Config};
+use flock::cost_ledger;
 use flock::provider::{self, Provider};
 use flock::seen;
 use flock::tui;
@@ -40,6 +41,9 @@ fn main() -> anyhow::Result<()> {
         .with_panel_visibility(config.panels);
     if config.track_unread {
         app = app.track_unread(seen::state_path());
+    }
+    if config.track_cost {
+        app = app.track_cost(cost_ledger::state_path());
     }
     if cli.exit_on_jump {
         app = app.exit_on_jump();

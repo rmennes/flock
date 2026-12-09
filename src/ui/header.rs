@@ -3,8 +3,11 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 
+use unicode_width::UnicodeWidthStr;
+
 use super::format::{self, COST_PREFIX, MISSING};
 use crate::app::{App, known_total_tokens};
+use crate::cost_ledger::{CostSummary, WINDOW_DAYS};
 use crate::model::Session;
 
 const SEPARATOR: &str = " · ";
@@ -42,7 +45,40 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         SEPARATOR.dim(),
         sort_hint(app).dim(),
     ];
-    frame.render_widget(Line::from(spans), area);
+    let left = Line::from(spans);
+    let observed_cost = app.observed_cost().map(observed_cost_line);
+    frame.render_widget(left.clone(), area);
+    if let Some(right) = observed_cost.filter(|right| fits_beside(&left, right, area)) {
+        let right_width = u16::try_from(right.width()).unwrap_or(area.width);
+        let right_area = Rect {
+            x: area.right() - right_width,
+            width: right_width,
+            ..area
+        };
+        frame.render_widget(right, right_area);
+    }
+}
+
+fn fits_beside(left: &Line, right: &Line, area: Rect) -> bool {
+    left.width() + SEPARATOR.width() + right.width() <= usize::from(area.width)
+}
+
+/// For example `30d ≈$412.80+ · since Dec 9`.
+fn observed_cost_line(summary: CostSummary) -> Line<'static> {
+    let mut spans = vec![
+        format!("{WINDOW_DAYS}d ").dim(),
+        format_cost(summary.total_usd, summary.has_unpriced_usage).into(),
+    ];
+    if let Some(since) = summary.tracking_since {
+        spans.push(SEPARATOR.dim());
+        spans.push(format!("since {}", since.short_label()).dim());
+    }
+    Line::from(spans)
+}
+
+fn format_cost(total_usd: f64, is_lower_bound: bool) -> String {
+    let lower_bound_marker = if is_lower_bound { "+" } else { "" };
+    format!("{COST_PREFIX}{total_usd:.2}{lower_bound_marker}")
 }
 
 /// Sums the costs that are known. A `+` marks the sum as a lower bound when a session has
@@ -58,9 +94,7 @@ pub fn total_cost(sessions: &[&Session]) -> String {
     let has_unpriced_usage = sessions.iter().any(|session| {
         session.estimated_cost_usd.is_none() && known_total_tokens(session).is_some()
     });
-    let lower_bound_marker = if has_unpriced_usage { "+" } else { "" };
-    let total: f64 = known_costs.iter().sum();
-    format!("{COST_PREFIX}{total:.2}{lower_bound_marker}")
+    format_cost(known_costs.iter().sum(), has_unpriced_usage)
 }
 
 fn sort_hint(app: &App) -> Span<'static> {
@@ -78,6 +112,7 @@ fn sort_hint(app: &App) -> Span<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cost_ledger::Day;
     use crate::model::TokenUsage;
 
     fn priced(cost: Option<f64>, output_tokens: u64) -> Session {
@@ -114,5 +149,37 @@ mod tests {
         let sessions = [priced(None, 10)];
 
         assert_eq!(total_cost(&sessions.each_ref()), "≈$-");
+    }
+
+    fn line_text(line: &Line) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn the_observed_cost_line_shows_the_window_and_total() {
+        let summary = CostSummary {
+            total_usd: 412.8,
+            has_unpriced_usage: false,
+            tracking_since: None,
+        };
+
+        assert_eq!(line_text(&observed_cost_line(summary)), "30d ≈$412.80");
+    }
+
+    #[test]
+    fn the_observed_cost_line_marks_a_lower_bound_and_the_tracking_start() {
+        let summary = CostSummary {
+            total_usd: 412.8,
+            has_unpriced_usage: true,
+            tracking_since: Some(Day::from_ymd(2026, 12, 9)),
+        };
+
+        assert_eq!(
+            line_text(&observed_cost_line(summary)),
+            "30d ≈$412.80+ · since Dec 9"
+        );
     }
 }

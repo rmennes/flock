@@ -1,3 +1,4 @@
+use crate::civil_date::days_from_civil;
 use crate::model::EpochMillis;
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -22,18 +23,6 @@ fn parse_days_since_epoch(date: &str) -> Option<i64> {
         return None;
     }
     Some(days_from_civil(year, month, day))
-}
-
-/// Howard Hinnant's `days_from_civil`: counts days in 400-year eras of years that start in
-/// March, so the leap day falls at the end of a year.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_from_march = (month + 9) % 12;
-    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 fn parse_seconds_of_day(clock: &str) -> Option<i64> {

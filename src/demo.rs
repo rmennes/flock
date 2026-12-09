@@ -2,6 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::cost_ledger::{CostLedger, Day};
 use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
     ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
@@ -239,6 +240,20 @@ pub fn realistic_sessions() -> Vec<Session> {
 
 /// 25 finished helpers, one a minute, and two still running. Explorers run on haiku and
 /// the reviewer on the session's own model.
+/// Twelve days of observed cost, so the header shows the figure and when tracking began.
+pub fn observed_cost_ledger() -> CostLedger {
+    let today = Day::today();
+    let daily_costs: Vec<(Day, f64)> = (0..12)
+        .map(|days_ago| {
+            (
+                today.days_before(days_ago),
+                28.0 + 11.5 * (days_ago % 4) as f64,
+            )
+        })
+        .collect();
+    CostLedger::in_memory(today.days_before(11), &daily_costs)
+}
+
 fn webapp_subagents(now: u64) -> Vec<Subagent> {
     const FINISHED_TASKS: [(&str, &str, &str); 5] = [
         ("Explore", "Find where forms validate input", HAIKU),

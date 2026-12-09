@@ -24,6 +24,8 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(error.to_owned().red())
     } else if let Some(error) = app.seen_error() {
         Line::from(error.to_owned().red())
+    } else if let Some(error) = app.cost_error() {
+        Line::from(error.to_owned().red())
     } else if let Some(error) = app.watch_error() {
         Line::from(error.to_owned().yellow())
     } else {
