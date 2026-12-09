@@ -20,7 +20,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     };
     let block = panel(detail::title(session), BORDER_COLOUR);
     let inner = block.inner(body_area);
-    let lines = content_lines(session, inner.width, format::now());
+    let lines = content_lines(app, session, inner.width);
     let block = block.title_bottom(scroll_position(
         view.scroll_offset(),
         inner.height,
@@ -40,7 +40,7 @@ pub fn viewport(app: &App, frame_area: Rect) -> DetailViewport {
     };
     let [_, body_area, _] = split_screen(frame_area);
     let inner = Block::bordered().inner(body_area);
-    let line_count = content_lines(session, inner.width, format::now()).len();
+    let line_count = content_lines(app, session, inner.width).len();
     let line_count = u16::try_from(line_count).unwrap_or(u16::MAX);
     DetailViewport {
         page_height: inner.height,
@@ -57,9 +57,9 @@ fn split_screen(area: Rect) -> [Rect; 3] {
     .areas(area)
 }
 
-fn content_lines(session: &Session, width: u16, now: EpochMillis) -> Vec<Line<'static>> {
-    let mut lines = detail::stat_lines(session, width);
-    lines.extend(state_lines(session, now));
+fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
+    let mut lines = detail::stat_lines(session, app.repository_of(session), width);
+    lines.extend(state_lines(session, format::now()));
     lines.extend(chat_section(session, width));
     lines
 }
