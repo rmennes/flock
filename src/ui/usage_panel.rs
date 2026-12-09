@@ -1,18 +1,25 @@
+use std::time::Duration;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
+use super::charts::{self, GraphLayer};
 use super::format::{self, MISSING};
-use super::{charts, numbered_panel};
-use crate::app::{App, Panel};
+use super::numbered_panel;
+use crate::app::{App, GRAPH_WINDOW, Panel};
 use crate::model::TokenUsage;
 
 const TOTALS_WIDTH: u16 = 16;
+const ONE_MINUTE: Duration = Duration::from_secs(60);
 const LABEL_WIDTH: usize = 9;
 const BORDER_COLOUR: Color = Color::Cyan;
-const GRAPH_COLOUR: Color = Color::Cyan;
+const INPUT_COLOUR: Color = Color::Cyan;
+const OUTPUT_COLOUR: Color = Color::Green;
+const CACHE_READ_COLOUR: Color = Color::Blue;
+const CACHE_WRITE_COLOUR: Color = Color::Magenta;
 
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let block = numbered_panel(Panel::Usage, " usage ", BORDER_COLOUR);
@@ -30,29 +37,28 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 fn summed_tokens(app: &App) -> TokenUsage {
     app.sessions()
         .iter()
-        .fold(TokenUsage::default(), |sum, session| TokenUsage {
-            input: sum.input + session.tokens.input,
-            output: sum.output + session.tokens.output,
-            cache_read: sum.cache_read + session.tokens.cache_read,
-            cache_write: sum.cache_write + session.tokens.cache_write,
-        })
+        .fold(TokenUsage::default(), |sum, session| sum + session.tokens)
 }
 
 fn token_kind_lines(tokens: TokenUsage) -> Vec<Line<'static>> {
     [
-        ("input", tokens.input),
-        ("output", tokens.output),
-        ("cache rd", tokens.cache_read),
-        ("cache wr", tokens.cache_write),
+        ("input", INPUT_COLOUR, tokens.input),
+        ("output", OUTPUT_COLOUR, tokens.output),
+        ("cache rd", CACHE_READ_COLOUR, tokens.cache_read),
+        ("cache wr", CACHE_WRITE_COLOUR, tokens.cache_write),
     ]
     .into_iter()
-    .map(|(label, count)| {
+    .map(|(label, colour, count)| {
         Line::from(vec![
-            format!("{label:<LABEL_WIDTH$}").dim(),
+            format!("{label:<LABEL_WIDTH$}").fg(colour),
             format!("{:>6}", format::compact_count(count)).into(),
         ])
     })
     .collect()
+}
+
+fn minutes_label(window: Duration) -> String {
+    format!("{}m", window.as_secs() / 60)
 }
 
 fn render_rate(frame: &mut Frame, area: Rect, app: &App, total_tokens: u64) {
@@ -60,25 +66,54 @@ fn render_rate(frame: &mut Frame, area: Rect, app: &App, total_tokens: u64) {
         return;
     }
     let token_rates = app.token_rates();
-    let rate = token_rates
-        .latest()
-        .map_or_else(|| MISSING.to_owned(), format::compact_count);
+    let rate_over = |window: Option<Duration>| {
+        let rate = match window {
+            Some(window) => token_rates.average_total(window),
+            None => token_rates.latest_total(),
+        };
+        rate.map_or_else(|| MISSING.to_owned(), format::compact_count)
+    };
     let mut lines = vec![Line::from(vec![
-        rate.bold(),
+        "Σ ".dim(),
+        rate_over(None).bold(),
+        "/".dim(),
+        rate_over(Some(ONE_MINUTE)).bold(),
+        "/".dim(),
+        rate_over(Some(GRAPH_WINDOW)).bold(),
         " tok/min".dim(),
         "  total ".dim(),
         format::compact_count(total_tokens).bold(),
+        format!("  graph {}", minutes_label(GRAPH_WINDOW)).dim(),
     ])];
-    let history: Vec<u64> = token_rates.tokens_per_minute().iter().copied().collect();
-    let graph_rows = charts::braille_graph(
-        &history,
+    let rates = token_rates.graph_rates(usize::from(area.width) * 2);
+    let rate_history =
+        |kind: fn(&TokenUsage) -> u64| -> Vec<u64> { rates.iter().map(kind).collect() };
+    let cache_read = rate_history(|rate| rate.cache_read);
+    let cache_write = rate_history(|rate| rate.cache_write);
+    let input = rate_history(|rate| rate.input);
+    let output = rate_history(|rate| rate.output);
+    let layers = [
+        GraphLayer {
+            values: &cache_read,
+            colour: CACHE_READ_COLOUR,
+        },
+        GraphLayer {
+            values: &cache_write,
+            colour: CACHE_WRITE_COLOUR,
+        },
+        GraphLayer {
+            values: &input,
+            colour: INPUT_COLOUR,
+        },
+        GraphLayer {
+            values: &output,
+            colour: OUTPUT_COLOUR,
+        },
+    ];
+    lines.extend(charts::stacked_braille_graph(
+        &layers,
         area.width.into(),
         area.height.saturating_sub(1).into(),
-    );
-    lines.extend(
-        graph_rows
-            .into_iter()
-            .map(|row| Line::from(row.fg(GRAPH_COLOUR))),
-    );
+    ));
     frame.render_widget(Paragraph::new(lines), area);
 }

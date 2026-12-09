@@ -4,8 +4,9 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::charts::{self, GraphLayer};
 use super::format::{self, COST_PREFIX, MISSING};
-use super::{charts, numbered_panel, session_table};
+use super::{numbered_panel, session_table};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow, display_name, known_total_tokens};
 use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
@@ -290,9 +291,13 @@ fn tokens_line(session: &Session, width: u16) -> Line<'static> {
         .saturating_sub(used_width)
         .min(TURN_SPARKLINE_MAX_WIDTH);
     if !session.recent_turn_tokens.is_empty() && sparkline_width > 0 {
-        let sparkline = charts::braille_graph(&session.recent_turn_tokens, sparkline_width, 1);
+        let turn_layer = GraphLayer {
+            values: &session.recent_turn_tokens,
+            colour: Color::Magenta,
+        };
+        let sparkline = charts::stacked_braille_graph(&[turn_layer], sparkline_width, 1);
         spans.push("  ".into());
-        spans.extend(sparkline.into_iter().map(|row| row.magenta()));
+        spans.extend(sparkline.into_iter().flat_map(|row| row.spans));
     }
     Line::from(spans)
 }

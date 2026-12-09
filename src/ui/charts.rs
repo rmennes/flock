@@ -1,5 +1,5 @@
 use ratatui::style::{Color, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 
 const BRAILLE_BLANK: u32 = 0x2800;
 const DOTS_PER_CELL_ROW: usize = 4;
@@ -10,39 +10,109 @@ const METER_CELL: &str = "■";
 const WARNING_PERCENT: f64 = 80.0;
 const CRITICAL_PERCENT: f64 = 90.0;
 
-/// A btop-style area graph of the latest `width * 2` values, two values per braille cell,
-/// scaled to the largest. Rows are returned top first; older values are padded with zero so
-/// the graph grows in from the right.
-pub fn braille_graph(values: &[u64], width: usize, height: usize) -> Vec<String> {
+pub struct GraphLayer<'a> {
+    pub values: &'a [u64],
+    pub colour: Color,
+}
+
+/// A btop-style stacked area graph of the latest `width * 2` samples, two per braille cell,
+/// scaled to the largest stack. Layers stack bottom to top in the order given; a cell takes
+/// the colour of the layer holding its highest dot. Rows are returned top first, and older
+/// samples are padded with zero so the graph grows in from the right.
+pub fn stacked_braille_graph(
+    layers: &[GraphLayer],
+    width: usize,
+    height: usize,
+) -> Vec<Line<'static>> {
     let sample_count = width * 2;
-    let latest = &values[values.len().saturating_sub(sample_count)..];
-    let padded: Vec<u64> = std::iter::repeat_n(0, sample_count - latest.len())
-        .chain(latest.iter().copied())
-        .collect();
-    let largest = padded.iter().copied().max().unwrap_or(0).max(1);
-    let dot_rows = height * DOTS_PER_CELL_ROW;
-    let dot_heights: Vec<usize> = padded
+    let padded_layers: Vec<Vec<u64>> = layers
         .iter()
-        .map(|&value| dot_height(value, largest, dot_rows))
+        .map(|layer| latest_padded(layer.values, sample_count))
+        .collect();
+    let stack_totals: Vec<u64> = (0..sample_count)
+        .map(|sample| padded_layers.iter().map(|values| values[sample]).sum())
+        .collect();
+    let largest = stack_totals.iter().copied().max().unwrap_or(0).max(1);
+    let dot_rows = height * DOTS_PER_CELL_ROW;
+    let columns: Vec<StackedColumn> = (0..sample_count)
+        .map(|sample| {
+            let layer_values: Vec<u64> =
+                padded_layers.iter().map(|values| values[sample]).collect();
+            StackedColumn::new(&layer_values, largest, dot_rows)
+        })
         .collect();
     (0..height)
         .rev()
         .map(|cell_row| {
-            dot_heights
+            columns
                 .chunks(2)
-                .map(|pair| braille_cell(pair[0], pair[1], cell_row * DOTS_PER_CELL_ROW))
-                .collect()
+                .map(|pair| graph_cell(&pair[0], &pair[1], layers, cell_row * DOTS_PER_CELL_ROW))
+                .collect::<Vec<Span<'static>>>()
+                .into()
         })
         .collect()
 }
 
-/// Any non-zero value lights at least one dot, so a trickle of activity stays visible.
-fn dot_height(value: u64, largest: u64, dot_rows: usize) -> usize {
-    if value == 0 {
-        return 0;
+fn latest_padded(values: &[u64], sample_count: usize) -> Vec<u64> {
+    let latest = &values[values.len().saturating_sub(sample_count)..];
+    std::iter::repeat_n(0, sample_count - latest.len())
+        .chain(latest.iter().copied())
+        .collect()
+}
+
+/// One sample's stack, as the dot height where each layer ends.
+struct StackedColumn {
+    layer_tops: Vec<usize>,
+}
+
+impl StackedColumn {
+    /// Any non-zero layer lights at least one dot, so a trickle of activity stays visible.
+    fn new(layer_values: &[u64], largest: u64, dot_rows: usize) -> Self {
+        let mut stacked_value = 0;
+        let layer_tops = layer_values
+            .iter()
+            .map(|&value| {
+                stacked_value += value;
+                if stacked_value == 0 {
+                    return 0;
+                }
+                let scaled = (stacked_value as f64 / largest as f64 * dot_rows as f64).round();
+                (scaled as usize).clamp(1, dot_rows)
+            })
+            .collect();
+        Self { layer_tops }
     }
-    let scaled = (value as f64 / largest as f64 * dot_rows as f64).round() as usize;
-    scaled.clamp(1, dot_rows)
+
+    fn height(&self) -> usize {
+        self.layer_tops.last().copied().unwrap_or(0)
+    }
+
+    fn layer_at(&self, dot: usize) -> usize {
+        self.layer_tops
+            .iter()
+            .position(|&top| top > dot)
+            .expect("dot is below the column height")
+    }
+}
+
+fn graph_cell(
+    left: &StackedColumn,
+    right: &StackedColumn,
+    layers: &[GraphLayer],
+    lowest_dot: usize,
+) -> Span<'static> {
+    let taller = if right.height() > left.height() {
+        right
+    } else {
+        left
+    };
+    let glyph = braille_cell(left.height(), right.height(), lowest_dot).to_string();
+    if taller.height() <= lowest_dot {
+        return Span::raw(glyph);
+    }
+    let highest_dot = taller.height().min(lowest_dot + DOTS_PER_CELL_ROW) - 1;
+    let colour = layers[taller.layer_at(highest_dot)].colour;
+    Span::styled(glyph, Style::new().fg(colour))
 }
 
 fn braille_cell(left_height: usize, right_height: usize, lowest_dot: usize) -> char {
@@ -83,39 +153,79 @@ pub fn context_colour(percent: f64) -> Color {
 mod tests {
     use super::*;
 
+    fn single_layer_rows(values: &[u64], width: usize, height: usize) -> Vec<String> {
+        let layer = GraphLayer {
+            values,
+            colour: Color::Cyan,
+        };
+        stacked_braille_graph(&[layer], width, height)
+            .iter()
+            .map(|row| row.to_string())
+            .collect()
+    }
+
     #[test]
     fn graph_of_rising_values_fills_from_the_bottom() {
-        let rows = braille_graph(&[1, 2, 3, 4], 2, 1);
+        let rows = single_layer_rows(&[1, 2, 3, 4], 2, 1);
 
         assert_eq!(rows, ["⣠⣾"]);
     }
 
     #[test]
     fn graph_spans_several_rows_for_tall_values() {
-        let rows = braille_graph(&[0, 8], 1, 2);
+        let rows = single_layer_rows(&[0, 8], 1, 2);
 
         assert_eq!(rows, ["⢸", "⢸"]);
     }
 
     #[test]
     fn graph_pads_short_history_on_the_left() {
-        let rows = braille_graph(&[4, 4], 3, 1);
+        let rows = single_layer_rows(&[4, 4], 3, 1);
 
         assert_eq!(rows, ["\u{2800}\u{2800}⣿"]);
     }
 
     #[test]
     fn graph_keeps_only_the_latest_values() {
-        let rows = braille_graph(&[100, 100, 0, 4], 1, 1);
+        let rows = single_layer_rows(&[100, 100, 0, 4], 1, 1);
 
         assert_eq!(rows, ["⢸"]);
     }
 
     #[test]
     fn small_non_zero_values_light_one_dot() {
-        let rows = braille_graph(&[1, 1_000], 1, 1);
+        let rows = single_layer_rows(&[1, 1_000], 1, 1);
 
         assert_eq!(rows, ["⣸"]);
+    }
+
+    #[test]
+    fn layers_stack_and_each_cell_takes_the_colour_of_its_highest_layer() {
+        let bottom = GraphLayer {
+            values: &[4, 4],
+            colour: Color::Blue,
+        };
+        let top = GraphLayer {
+            values: &[4, 4],
+            colour: Color::Green,
+        };
+
+        let rows = stacked_braille_graph(&[bottom, top], 1, 2);
+
+        assert_eq!(rows[0].spans[0].style.fg, Some(Color::Green));
+        assert_eq!(rows[1].spans[0].style.fg, Some(Color::Blue));
+    }
+
+    #[test]
+    fn empty_cells_carry_no_colour() {
+        let layer = GraphLayer {
+            values: &[0, 0],
+            colour: Color::Cyan,
+        };
+
+        let rows = stacked_braille_graph(&[layer], 1, 1);
+
+        assert_eq!(rows[0].spans[0].style.fg, None);
     }
 
     #[test]
