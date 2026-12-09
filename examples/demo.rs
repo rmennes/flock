@@ -9,6 +9,8 @@ use flock::tui;
 
 fn main() -> anyhow::Result<()> {
     let provider = FixedProvider(demo::realistic_sessions());
-    let mut app = App::new(vec![Box::new(provider)]).with_view(ViewMode::Tree);
+    let mut app = App::new(vec![Box::new(provider)])
+        .with_view(ViewMode::Tree)
+        .with_cost_ledger(demo::observed_cost_ledger());
     tui::run(&mut app)
 }

@@ -1,7 +1,7 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
 //! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
 //! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
-//! whether to `track_unread`, and under `[panels]` which dashboard panels to `hide`. flock
+//! whether to `track_unread` and `track_cost`, and under `[panels]` which dashboard panels to `hide`. flock
 //! only reads it.
 
 use std::ffi::OsString;
@@ -20,6 +20,7 @@ pub struct Config {
     pub columns: EnabledColumns,
     pub panels: PanelVisibility,
     pub track_unread: bool,
+    pub track_cost: bool,
 }
 
 impl Config {
@@ -39,6 +40,8 @@ struct ConfigFile {
     panels: PanelsTable,
     #[serde(default)]
     track_unread: bool,
+    #[serde(default)]
+    track_cost: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -90,6 +93,7 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         columns: parse_columns(&file.columns)?,
         panels: parse_panels(&file.panels)?,
         track_unread: file.track_unread,
+        track_cost: file.track_cost,
     })
 }
 
@@ -310,6 +314,27 @@ mod tests {
         let message = error_message("track_unread = \"yes\"");
 
         assert!(message.contains("track_unread"), "{message}");
+    }
+
+    #[test]
+    fn cost_tracking_is_off_by_default() {
+        assert!(!parse("").expect("empty config parses").track_cost);
+    }
+
+    #[test]
+    fn track_cost_turns_cost_tracking_on() {
+        assert!(
+            parse("track_cost = true")
+                .expect("config parses")
+                .track_cost
+        );
+    }
+
+    #[test]
+    fn track_cost_must_be_a_boolean() {
+        let message = error_message("track_cost = \"yes\"");
+
+        assert!(message.contains("track_cost"), "{message}");
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_tota
 pub use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 
+use crate::cost_ledger::{CostLedger, CostSummary, Day};
 use crate::jump::JumpOutcome;
 use crate::model::{Attention, Location, Session, Subagent};
 use crate::provider::{self, Provider};
@@ -61,6 +62,8 @@ pub struct App {
     /// `Some` while unread tracking is on and its file loaded.
     seen_store: Option<SeenStore>,
     seen_error: Option<String>,
+    cost_ledger: Option<CostLedger>,
+    cost_error: Option<String>,
     requested_jump: Option<JumpRequest>,
     running_jump_target: Option<String>,
     /// `Some` while the footer asks the user to confirm killing a session.
@@ -150,6 +153,8 @@ impl App {
             watch_error: None,
             seen_store: None,
             seen_error: None,
+            cost_ledger: None,
+            cost_error: None,
             requested_jump: None,
             running_jump_target: None,
             kill_confirmation: None,
@@ -194,6 +199,25 @@ impl App {
         self
     }
 
+    /// Turns on the observed cost ledger kept at `ledger_path`. When the file cannot be
+    /// used, the ledger stays off and the footer says why.
+    pub fn track_cost(mut self, ledger_path: Option<PathBuf>) -> Self {
+        let Some(ledger_path) = ledger_path else {
+            self.cost_error = Some("observed cost is off: set XDG_STATE_HOME or HOME".to_owned());
+            return self;
+        };
+        match CostLedger::load(ledger_path, Day::today()) {
+            Ok(ledger) => self.cost_ledger = Some(ledger),
+            Err(error) => self.cost_error = Some(format!("observed cost is off: {error:#}")),
+        }
+        self
+    }
+
+    pub fn with_cost_ledger(mut self, ledger: CostLedger) -> Self {
+        self.cost_ledger = Some(ledger);
+        self
+    }
+
     /// Quits once a jump succeeds, for running flock as a popup.
     pub fn exit_on_jump(mut self) -> Self {
         self.should_exit_on_jump = true;
@@ -211,6 +235,7 @@ impl App {
                 self.sessions = sessions;
                 self.seed_seen_store_on_first_run();
                 self.mark_unread_sessions();
+                self.record_observed_cost();
                 self.resolve_repositories();
                 self.refresh_error = None;
                 self.token_rates.record(&self.sessions, Instant::now());
@@ -449,6 +474,17 @@ impl App {
     /// Why unread tracking is off or its marks could not be saved.
     pub fn seen_error(&self) -> Option<&str> {
         self.seen_error.as_deref()
+    }
+
+    /// Why the observed cost is off or could not be saved.
+    pub fn cost_error(&self) -> Option<&str> {
+        self.cost_error.as_deref()
+    }
+
+    pub fn observed_cost(&self) -> Option<CostSummary> {
+        self.cost_ledger
+            .as_ref()
+            .map(|ledger| ledger.summary(Day::today()))
     }
 
     pub fn is_tracking_unread(&self) -> bool {
@@ -960,6 +996,20 @@ impl App {
         {
             session.attention = Attention::Unread;
         }
+    }
+
+    fn record_observed_cost(&mut self) {
+        let Some(ledger) = self.cost_ledger.as_mut() else {
+            return;
+        };
+        let today = Day::today();
+        if !ledger.record(&self.sessions, today) {
+            return;
+        }
+        self.cost_error = ledger
+            .save(today)
+            .err()
+            .map(|error| format!("observed cost not saved: {error:#}"));
     }
 
     fn save_seen_store(&mut self) {
