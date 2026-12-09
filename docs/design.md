@@ -100,6 +100,10 @@ Each session shows how much it has consumed and how close it is to its context l
 - **Context** is the size of the latest reply's input relative to the model's context window. Compactions are counted, so a session that has compacted several times stands out.
 - **Compaction** is the same input relative to the auto-compact window: the point where Claude Code compacts, which on large-window models sits well below the full window. It matches the percentage in Claude Code's own status line. flock takes the window from the user's settings or environment where it can. Otherwise it assumes Claude Code's client default and marks the figure with `~`, because the server can push a different default that flock cannot see.
 
+### Observed cost
+
+Live sessions cannot answer "what did I spend this month", and scanning every historical transcript is too slow, so with `track_cost` on flock keeps its own small daily ledger of the cost it has watched grow. Session cost is cumulative, so flock remembers per session how much is already counted and books only the increase on the day it is seen. A session met for the first time sets its starting point without adding cost, which keeps a restart, or a session that predates flock, from being counted in full. A cost that drops, because a reply was removed, lowers the starting point and never subtracts from past days. Entries older than the 30-day window are dropped when the ledger is saved. The header shows the window total, with the same lower-bound marker as the cost column when some usage had no price, and says since when it has been tracking until that reaches 30 days. It is an opt-in feature, like unread tracking, because it writes a file, and it is deliberately framed as observed cost rather than total cost. See [the README](../README.md#observed-cost).
+
 ## Session summary
 
 Claude Code already writes a short generated title for each session into the transcript, and a title the user sets with a rename takes precedence. flock shows that title as the session's summary. Unlike abtop, it never calls a model to summarise, so watching costs nothing.

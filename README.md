@@ -92,6 +92,7 @@ flock reads an optional config file at `$XDG_CONFIG_HOME/flock/config.toml`, or 
 view = "tree"        # flat, tree, project or host
 sort = "attention"   # attention, name, age, compaction, context, tokens or cost
 track_unread = false # tell finished-and-unseen sessions apart from idle ones
+track_cost = false   # show the cost flock observed over the last 30 days in the header
 
 [columns]
 show = ["repo"]          # turn on columns that are off by default
@@ -112,6 +113,19 @@ Claude Code reports a session as idle once a turn ends, so an agent that finishe
 Jumping to a session marks it seen, and so does `d`, which dismisses an unread session without jumping. It turns unread again the next time it finishes a turn. A trailing `?` in the state (`unread ?`) means the last answer ends in a question; those come first among the unread sessions. That check is a guess, so it only orders and marks.
 
 Only sessions whose state Claude Code reported itself can be unread, never ones flock inferred. The first time you turn the option on, every session that is already idle counts as seen. flock keeps what you have seen in `$XDG_STATE_HOME/flock/seen.json`, or `~/.local/state/flock/seen.json`: session IDs and timestamps, pruned to the live sessions whenever it is written. A file flock can't read is shown in the footer and unread tracking stays off until you fix or delete it. With the option off, flock never touches the file.
+
+#### Observed cost
+
+With `track_cost = true`, the top right of the header shows the cost flock has observed over the last 30 days, such as `30d ≈$412.80 · since Dec 9`.
+
+This is not the total cost of your Claude usage. It is only the cost flock could observe:
+
+- It starts at zero when you first turn the option on. The header shows `since <date>` until tracking is 30 days old.
+- Spend made while flock was not running is missed, and so is spend a session made before flock first saw it.
+- It only covers sessions flock discovered.
+- It is an estimate at API list prices, like the cost column. A trailing `+` means some usage had no known price, so the real figure is higher.
+
+flock books each session's growth in cost on the day it saw it, so a restart does not count a running session twice. Days are UTC. The figures live in a small file in flock's state directory, next to the unread-tracking file, and are dropped after 30 days. A file flock can't read or write is shown in the footer. With the option off, flock never touches it, and on a terminal too narrow for the figure the header leaves it out.
 
 ## Development
 
