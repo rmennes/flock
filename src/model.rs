@@ -195,6 +195,9 @@ pub enum Attention {
     /// Idle since a turn finished that the user has not looked at; never reported by a
     /// provider, only derived when unread tracking is on.
     Unread,
+    /// The turn is over but a background command or async agent is still running, so the
+    /// session will start working again by itself.
+    Background,
     Idle,
     Errored,
     Ended,
@@ -209,8 +212,9 @@ impl Attention {
             Attention::Errored => 2,
             Attention::Unread => 3,
             Attention::Working => 4,
-            Attention::Idle => 5,
-            Attention::Ended => 6,
+            Attention::Background => 5,
+            Attention::Idle => 6,
+            Attention::Ended => 7,
         }
     }
 
