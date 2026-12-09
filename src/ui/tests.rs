@@ -527,7 +527,7 @@ fn session_with_collect_errors_is_marked_and_explained() {
         ..named("one")
     }]);
 
-    let screen = render_to_text(&mut app, SMALL);
+    let screen = render_to_text(&mut app, MEDIUM);
 
     assert_shows(
         &screen,
@@ -707,7 +707,7 @@ fn detail_view_scrolls_to_the_end_of_a_long_answer() {
     let bottom = render_to_text(&mut app, SMALL);
 
     assert!(!top.contains("line 60"), "{top}");
-    assert_shows(&bottom, &["  line 60", "54-73/73"]);
+    assert_shows(&bottom, &["  line 60", "55-74/74"]);
     assert!(!bottom.contains("chat (1)"), "{bottom}");
 }
 
@@ -1014,7 +1014,7 @@ fn chat_log_sits_beside_the_stats_on_a_wide_terminal() {
 
     let screen = render_to_text(&mut app, CAPTURE);
 
-    let first_detail_line = line_containing(&screen, "dir     /work/acme/webapp");
+    let first_detail_line = line_containing(&screen, "repo    webapp");
     assert!(first_detail_line.contains("chat (9)"), "{screen}");
     let newest = line_containing(&screen, "⚙ Bash npm test");
     assert!(newest.contains("│"), "{newest}");

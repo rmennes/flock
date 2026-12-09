@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 
 use super::format::{self, COST_PREFIX, MISSING};
 use super::{charts, numbered_panel, session_table};
-use crate::app::{App, GroupRow, Panel, TableRow, display_name, known_total_tokens};
+use crate::app::{App, GroupRow, Panel, Repository, TableRow, display_name, known_total_tokens};
 use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
 pub const LABEL_WIDTH: usize = 8;
@@ -28,19 +28,20 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     if let (Some(subagent), Some(session)) = (app.selected_subagent(), app.selected_session()) {
         render_subagent(frame, area, session, subagent);
     } else if let Some(session) = app.selected_session() {
-        render_session(frame, area, session);
+        render_session(frame, area, app, session);
     } else if let Some(TableRow::Group(group_row)) = app.selected_row() {
         render_group(frame, area, app, group_row);
     }
 }
 
-fn render_session(frame: &mut Frame, area: Rect, session: &Session) {
+fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
+    let repository = app.repository_of(session);
     let block = numbered_panel(Panel::Detail, title(session), BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let (stats_area, chat_area) = split_stats_and_chat(inner, session);
+    let (stats_area, chat_area) = split_stats_and_chat(inner, session, repository);
     frame.render_widget(
-        Paragraph::new(stat_lines(session, stats_area.width)),
+        Paragraph::new(stat_lines(session, repository, stats_area.width)),
         stats_area,
     );
     frame.render_widget(
@@ -148,7 +149,11 @@ pub fn title(session: &Session) -> Line<'static> {
     ])
 }
 
-fn split_stats_and_chat(inner: Rect, session: &Session) -> (Rect, Rect) {
+fn split_stats_and_chat(
+    inner: Rect,
+    session: &Session,
+    repository: Option<&Repository>,
+) -> (Rect, Rect) {
     if inner.width >= SIDE_BY_SIDE_MIN_WIDTH {
         let [stats_area, chat_area] =
             Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -156,15 +161,21 @@ fn split_stats_and_chat(inner: Rect, session: &Session) -> (Rect, Rect) {
                 .areas(inner);
         return (stats_area, chat_area);
     }
-    let stat_count = u16::try_from(stat_lines(session, inner.width).len()).unwrap_or(u16::MAX);
+    let stat_count =
+        u16::try_from(stat_lines(session, repository, inner.width).len()).unwrap_or(u16::MAX);
     let stats_height = stat_count.min(inner.height.saturating_sub(CHAT_MIN_ROWS));
     let [stats_area, chat_area] =
         Layout::vertical([Constraint::Length(stats_height), Constraint::Fill(1)]).areas(inner);
     (stats_area, chat_area)
 }
 
-pub fn stat_lines(session: &Session, width: u16) -> Vec<Line<'static>> {
+pub fn stat_lines(
+    session: &Session,
+    repository: Option<&Repository>,
+    width: u16,
+) -> Vec<Line<'static>> {
     let mut lines = vec![
+        repository_line(repository),
         directory_line(session),
         labelled("where", format::location_description(&session.location)),
         process_line(session),
@@ -188,6 +199,17 @@ pub fn label(name: &str) -> Span<'static> {
 
 fn labelled(name: &str, text: String) -> Line<'static> {
     Line::from(vec![label(name), text.into()])
+}
+
+fn repository_line(repository: Option<&Repository>) -> Line<'static> {
+    let Some(repository) = repository else {
+        return labelled("repo", MISSING.to_owned());
+    };
+    let mut spans = vec![label("repo"), repository.name.clone().into()];
+    if repository.is_worktree {
+        spans.push(format!("  worktree of {}", format::home_relative(&repository.root)).dim());
+    }
+    Line::from(spans)
 }
 
 fn directory_line(session: &Session) -> Line<'static> {
@@ -425,8 +447,24 @@ mod tests {
     }
 
     #[test]
+    fn the_repository_line_names_the_main_repository_of_a_worktree() {
+        let repository = Repository {
+            root: "/work/acme/webapp".into(),
+            name: "webapp".into(),
+            is_worktree: true,
+        };
+
+        let lines = stat_lines(&Session::default(), Some(&repository), 80);
+
+        assert_eq!(
+            text_of(&lines)[0],
+            "repo    webapp  worktree of /work/acme/webapp"
+        );
+    }
+
+    #[test]
     fn missing_usage_renders_as_placeholders() {
-        let lines = stat_lines(&Session::default(), 80);
+        let lines = stat_lines(&Session::default(), None, 80);
 
         let text = text_of(&lines).join("\n");
         assert!(text.contains("context -"), "{text}");
