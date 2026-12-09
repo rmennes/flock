@@ -906,12 +906,26 @@ impl App {
     }
 
     fn dismiss_selected_if_unread(&mut self) {
-        if self
-            .selected_session()
-            .is_some_and(|session| session.attention == Attention::Unread)
-        {
-            self.mark_selected_session_seen();
+        if !self.can_dismiss_selected() {
+            return;
         }
+        let neighbour = self.identity_of_neighbouring_session_row();
+        self.mark_selected_session_seen();
+        if neighbour.is_some() {
+            self.reselect(neighbour);
+        }
+    }
+
+    /// The row after the selected session's rows, or the one before them when it is last.
+    fn identity_of_neighbouring_session_row(&self) -> Option<RowIdentity> {
+        let selected_index = self.selected_index()?;
+        let session_index = self.selected_session_index();
+        let is_other_row = |row: &&TableRow| row.session_index() != session_index;
+        let following = self.rows[selected_index..].iter().find(is_other_row);
+        let preceding = || self.rows[..selected_index].iter().rev().find(is_other_row);
+        following
+            .or_else(preceding)
+            .map(|row| self.identity_of(row))
     }
 
     /// Takes effect at once: an unread session turns idle and drops to its new place.
@@ -1613,6 +1627,45 @@ mod tests {
         let restarted = tracking_app(&directory, vec![vec![finished("a", 100)]]);
 
         assert_eq!(attention_of(&restarted, "a"), Attention::Idle);
+    }
+
+    #[test]
+    fn dismissing_selects_the_next_row_instead_of_following_the_dismissed_session() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(
+            &directory,
+            vec![vec![
+                finished("a", 300),
+                finished("b", 200),
+                finished("c", 100),
+            ]],
+        );
+        let dismissed = selected_session_id(&app).map(str::to_owned);
+        app.handle_key(press(KeyCode::Char('j')));
+        let next = selected_session_id(&app).map(str::to_owned);
+        app.handle_key(press(KeyCode::Char('k')));
+
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_ne!(selected_session_id(&app).map(str::to_owned), dismissed);
+        assert_eq!(selected_session_id(&app).map(str::to_owned), next);
+    }
+
+    #[test]
+    fn dismissing_the_last_row_selects_the_one_before_it() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let mut app = tracking_app(
+            &directory,
+            vec![vec![finished("a", 300), finished("b", 200)]],
+        );
+        let first = selected_session_id(&app).map(str::to_owned);
+        app.handle_key(press(KeyCode::Char('j')));
+
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_eq!(selected_session_id(&app).map(str::to_owned), first);
     }
 
     #[test]
