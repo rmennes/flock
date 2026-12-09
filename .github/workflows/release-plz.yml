@@ -58,6 +58,9 @@ jobs:
       - name: Build the demo
         if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
         run: cargo build --example demo
+      - name: Install zsh for the screenshot tape
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        run: sudo apt-get install --yes zsh
       - name: Re-record the README screenshots
         if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
         uses: charmbracelet/vhs-action@v2
