@@ -195,6 +195,7 @@ pub fn realistic_sessions() -> Vec<Session> {
                 .collect(),
             location: Location::App {
                 bundle_id: "com.example.agent-host".into(),
+                name: Some("Agent Host".into()),
             },
             ..Session::default()
         },

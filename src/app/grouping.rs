@@ -114,9 +114,11 @@ pub fn host_of(location: &Location) -> Group {
             format!("cmux {workspace_id}"),
         ),
         Location::Tmux { .. } => ("tmux".to_owned(), "tmux".to_owned()),
-        Location::JetBrains { bundle_id } | Location::App { bundle_id } => {
-            (format!("app:{bundle_id}"), bundle_id.clone())
-        }
+        Location::JetBrains { bundle_id } => (format!("app:{bundle_id}"), bundle_id.clone()),
+        Location::App { bundle_id, name } => (
+            format!("app:{bundle_id}"),
+            name.clone().unwrap_or_else(|| bundle_id.clone()),
+        ),
         Location::ITerm { .. } => ("iterm".to_owned(), "iTerm".to_owned()),
         Location::Unknown => ("unknown".to_owned(), "Unknown".to_owned()),
     };
@@ -246,5 +248,21 @@ mod tests {
             host_of(&Location::Tmux { pane: "%2".into() })
         );
         assert_eq!(host_of(&Location::Unknown).label, "Unknown");
+    }
+
+    #[test]
+    fn host_of_an_app_is_labelled_by_name_and_keyed_by_bundle_id() {
+        let named = host_of(&Location::App {
+            bundle_id: "com.example.ocra".into(),
+            name: Some("Ocra".into()),
+        });
+        let unnamed = host_of(&Location::App {
+            bundle_id: "com.example.ocra".into(),
+            name: None,
+        });
+
+        assert_eq!(named.label, "Ocra");
+        assert_eq!(unnamed.label, "com.example.ocra");
+        assert_eq!(named.key, unnamed.key);
     }
 }

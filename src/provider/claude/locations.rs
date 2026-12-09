@@ -57,6 +57,10 @@ mod tests {
         fn controlling_tty(&mut self, _pid: u32) -> anyhow::Result<Option<String>> {
             Ok(None)
         }
+
+        fn application_name(&mut self, _bundle_id: &str) -> Option<String> {
+            None
+        }
     }
 
     fn process(pid: u32, start_time: &str) -> ProcessIdentity {

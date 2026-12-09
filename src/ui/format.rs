@@ -184,15 +184,18 @@ pub fn tail_truncate(text: &str, char_indices: &[u32], max_chars: usize) -> (Str
 }
 
 /// A table-cell tag for where the agent runs.
-pub fn location_tag(location: &Location) -> &'static str {
+pub fn location_tag(location: &Location, width: usize) -> String {
     match location {
-        Location::Rex { .. } => "rex",
-        Location::Cmux { .. } => "cmux",
-        Location::Tmux { .. } => "tmux",
-        Location::JetBrains { .. } => "jb",
-        Location::ITerm { .. } => "iTrm",
-        Location::App { .. } => "app",
-        Location::Unknown => "-",
+        Location::Rex { .. } => "rex".to_owned(),
+        Location::Cmux { .. } => "cmux".to_owned(),
+        Location::Tmux { .. } => "tmux".to_owned(),
+        Location::JetBrains { .. } => "jb".to_owned(),
+        Location::ITerm { .. } => "iTrm".to_owned(),
+        Location::App {
+            name: Some(name), ..
+        } => truncate_to_width(name, width),
+        Location::App { name: None, .. } => "app".to_owned(),
+        Location::Unknown => "-".to_owned(),
     }
 }
 
@@ -222,7 +225,14 @@ pub fn location_description(location: &Location) -> String {
         Location::Tmux { pane } => format!("tmux pane {pane}"),
         Location::JetBrains { bundle_id } => format!("JetBrains IDE {bundle_id}"),
         Location::ITerm { tty } => format!("iTerm2 {tty}"),
-        Location::App { bundle_id } => format!("app {bundle_id}"),
+        Location::App {
+            bundle_id,
+            name: Some(name),
+        } => format!("{name} ({bundle_id})"),
+        Location::App {
+            bundle_id,
+            name: None,
+        } => format!("app {bundle_id}"),
         Location::Unknown => "unknown, cannot jump".to_owned(),
     }
 }
@@ -339,6 +349,39 @@ mod tests {
         let lines = wrap("see https://example.com/abc", 8);
 
         assert_eq!(lines, ["see", "https://", "example.", "com/abc"]);
+    }
+
+    fn app_location(name: Option<&str>) -> Location {
+        Location::App {
+            bundle_id: "com.example.ocra".into(),
+            name: name.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn location_tag_of_a_named_app_is_its_name() {
+        assert_eq!(location_tag(&app_location(Some("Ocra")), 8), "Ocra");
+    }
+
+    #[test]
+    fn location_tag_truncates_a_long_app_name() {
+        assert_eq!(
+            location_tag(&app_location(Some("Long Application")), 8),
+            "Long Ap…"
+        );
+    }
+
+    #[test]
+    fn location_tag_of_an_unnamed_app_is_generic() {
+        assert_eq!(location_tag(&app_location(None), 8), "app");
+    }
+
+    #[test]
+    fn location_description_of_a_named_app_includes_the_bundle_id() {
+        assert_eq!(
+            location_description(&app_location(Some("Ocra"))),
+            "Ocra (com.example.ocra)"
+        );
     }
 
     #[test]
