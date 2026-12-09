@@ -1,15 +1,18 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
+use super::command::CommandLine;
 use crate::model::Location;
 
 const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
 const JETBRAINS_BUNDLE_PREFIX: &str = "com.jetbrains.";
 const ITERM_TERM_PROGRAM: &str = "iTerm.app";
 const MAX_ANCESTOR_DEPTH: usize = 64;
+const BUNDLE_NAME_KEYS: [&str; 2] = ["CFBundleDisplayName", "CFBundleName"];
 
 /// A process's environment variables. Empty values count as unset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,6 +50,8 @@ pub trait ProcessTable {
     fn parent(&mut self, pid: u32) -> Option<u32>;
     /// The controlling terminal as a device path such as `/dev/ttys007`.
     fn controlling_tty(&mut self, pid: u32) -> anyhow::Result<Option<String>>;
+    /// The display name of the installed app with this bundle id, `None` when unknown.
+    fn application_name(&mut self, bundle_id: &str) -> Option<String>;
 }
 
 /// Works out where the window of the agent running as `pid` lives, from its environment
@@ -59,7 +64,7 @@ pub fn locate_in(processes: &mut impl ProcessTable, pid: u32) -> anyhow::Result<
         };
         let location = classify(&environment, || processes.controlling_tty(current))?;
         if location != Location::Unknown {
-            return Ok(location);
+            return Ok(with_application_name(processes, location));
         }
         match processes.parent(current) {
             Some(parent) if parent > 1 && parent != current => current = parent,
@@ -67,6 +72,19 @@ pub fn locate_in(processes: &mut impl ProcessTable, pid: u32) -> anyhow::Result<
         }
     }
     Ok(Location::Unknown)
+}
+
+fn with_application_name(processes: &mut impl ProcessTable, location: Location) -> Location {
+    match location {
+        Location::App {
+            bundle_id,
+            name: None,
+        } => {
+            let name = processes.application_name(&bundle_id);
+            Location::App { bundle_id, name }
+        }
+        other => other,
+    }
 }
 
 /// Picks the most specific location the environment's markers support.
@@ -124,6 +142,7 @@ fn app_location(bundle_id: &str) -> Location {
     }
     Location::App {
         bundle_id: bundle_id.to_string(),
+        name: None,
     }
 }
 
@@ -134,6 +153,46 @@ pub fn parse_tty(ps_output: &str) -> Option<String> {
         return None;
     }
     Some(format!("/dev/{tty}"))
+}
+
+fn is_plain_bundle_id(bundle_id: &str) -> bool {
+    !bundle_id.is_empty()
+        && bundle_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+}
+
+fn first_app_bundle(mdfind_output: &str) -> Option<&Path> {
+    mdfind_output
+        .lines()
+        .map(Path::new)
+        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+}
+
+fn read_bundle_name(app_bundle: &Path) -> Option<String> {
+    let info_plist = app_bundle.join("Contents/Info.plist");
+    let plist_name = BUNDLE_NAME_KEYS.iter().find_map(|key| {
+        let output = CommandLine::new(
+            "plutil",
+            [
+                "-extract",
+                key,
+                "raw",
+                "-o",
+                "-",
+                &info_plist.to_string_lossy(),
+            ],
+        )
+        .run()
+        .ok()?;
+        let name = output.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    });
+    plist_name.or_else(|| {
+        app_bundle
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+    })
 }
 
 /// Reads the running system. macOS exposes the environment of the user's own
@@ -189,6 +248,15 @@ impl ProcessTable for LiveProcessTable {
             .output()
             .with_context(|| format!("reading the terminal of process {pid}"))?;
         Ok(parse_tty(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    fn application_name(&mut self, bundle_id: &str) -> Option<String> {
+        if !is_plain_bundle_id(bundle_id) {
+            return None;
+        }
+        let query = format!("kMDItemCFBundleIdentifier == '{bundle_id}'");
+        let found = CommandLine::new("mdfind", [query]).run().ok()?;
+        read_bundle_name(first_app_bundle(&found)?)
     }
 }
 
@@ -359,7 +427,8 @@ mod tests {
         assert_eq!(
             location,
             Location::App {
-                bundle_id: "com.googlecode.iterm2".into()
+                bundle_id: "com.googlecode.iterm2".into(),
+                name: None
             }
         );
     }
@@ -383,7 +452,8 @@ mod tests {
         assert_eq!(
             location,
             Location::App {
-                bundle_id: "com.anthropic.claudefordesktop".into()
+                bundle_id: "com.anthropic.claudefordesktop".into(),
+                name: None
             }
         );
     }
@@ -411,12 +481,18 @@ mod tests {
     struct FakeProcessTable {
         environments: HashMap<u32, Environment>,
         parents: HashMap<u32, u32>,
+        application_names: HashMap<String, String>,
     }
 
     impl FakeProcessTable {
         fn with_process(mut self, pid: u32, parent: u32, entries: &[&str]) -> Self {
             self.environments.insert(pid, environment(entries));
             self.parents.insert(pid, parent);
+            self
+        }
+
+        fn with_application_name(mut self, bundle_id: &str, name: &str) -> Self {
+            self.application_names.insert(bundle_id.into(), name.into());
             self
         }
     }
@@ -432,6 +508,10 @@ mod tests {
 
         fn controlling_tty(&mut self, _pid: u32) -> anyhow::Result<Option<String>> {
             Ok(None)
+        }
+
+        fn application_name(&mut self, bundle_id: &str) -> Option<String> {
+            self.application_names.get(bundle_id).cloned()
         }
     }
 
@@ -467,9 +547,60 @@ mod tests {
         assert_eq!(
             locate_pid_100(&mut processes),
             Location::App {
-                bundle_id: "com.anthropic.claudefordesktop".into()
+                bundle_id: "com.anthropic.claudefordesktop".into(),
+                name: None
             }
         );
+    }
+
+    #[test]
+    fn locate_names_the_hosting_app() {
+        let mut processes = FakeProcessTable::default()
+            .with_process(100, 1, &["__CFBundleIdentifier=com.example.ocra"])
+            .with_application_name("com.example.ocra", "Ocra");
+
+        assert_eq!(
+            locate_pid_100(&mut processes),
+            Location::App {
+                bundle_id: "com.example.ocra".into(),
+                name: Some("Ocra".into())
+            }
+        );
+    }
+
+    #[test]
+    fn locate_keeps_the_app_when_its_name_cannot_be_resolved() {
+        let mut processes = FakeProcessTable::default().with_process(
+            100,
+            1,
+            &["__CFBundleIdentifier=com.example.ocra"],
+        );
+
+        assert_eq!(
+            locate_pid_100(&mut processes),
+            Location::App {
+                bundle_id: "com.example.ocra".into(),
+                name: None
+            }
+        );
+    }
+
+    #[test]
+    fn bundle_ids_with_query_syntax_are_rejected() {
+        assert!(is_plain_bundle_id("com.example.my-app2"));
+        assert!(!is_plain_bundle_id("x' || 'a' == 'a"));
+        assert!(!is_plain_bundle_id(""));
+    }
+
+    #[test]
+    fn first_app_bundle_skips_paths_that_are_not_apps() {
+        let output = "/Users/me/src/ocra\n/Applications/Ocra.app\n/Applications/Other.app\n";
+
+        assert_eq!(
+            first_app_bundle(output),
+            Some(Path::new("/Applications/Ocra.app"))
+        );
+        assert_eq!(first_app_bundle(""), None);
     }
 
     #[test]

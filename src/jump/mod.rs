@@ -41,7 +41,7 @@ pub fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcome> {
         Location::Tmux { pane } => tmux::focus(pane)?,
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),
         Location::ITerm { tty } => iterm::focus(tty)?,
-        Location::App { bundle_id } => {
+        Location::App { bundle_id, .. } => {
             CommandLine::activate_app(bundle_id).run()?;
             return Ok(JumpOutcome::AppActivated);
         }

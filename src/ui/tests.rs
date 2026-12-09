@@ -15,7 +15,7 @@ use crate::provider::FixedProvider;
 use crate::seen::SeenStore;
 
 const SMALL: Size = Size::new(80, 24);
-const MEDIUM: Size = Size::new(120, 40);
+const MEDIUM: Size = Size::new(140, 40);
 const LARGE: Size = Size::new(200, 50);
 
 fn render_to_terminal(app: &mut App, size: Size) -> Terminal<TestBackend> {
@@ -735,7 +735,7 @@ fn narrow_terminal_keeps_the_state_and_name_visible() {
     assert_shows(&screen, &["permission", "Fix login"]);
 }
 
-const CAPTURE: Size = Size::new(140, 45);
+const CAPTURE: Size = Size::new(144, 45);
 
 fn app_in_view(view: ViewMode, sessions: Vec<Session>) -> App {
     let mut app = App::new(vec![Box::new(FixedProvider(sessions))]).with_view(view);
