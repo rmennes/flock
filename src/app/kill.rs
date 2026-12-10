@@ -2,6 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use super::mode::Overlay;
 use super::{App, TableRow};
 use crate::model::{Attention, Session};
 
@@ -19,7 +20,7 @@ pub struct KillRequest {
 impl App {
     /// A subagent runs inside its session's process, so killing one means killing its session.
     pub(super) fn ask_to_kill_selected(&mut self) {
-        if self.is_killing {
+        if self.in_flight.is_killing {
             return;
         }
         if !self.can_kill_selected() {
@@ -36,14 +37,15 @@ impl App {
             self.fail(message);
             return;
         };
-        self.kill_confirmation = Some(KillRequest {
+        let request = KillRequest {
             session_name: session.name.clone(),
             pid: session.pid,
             process_start_time,
             subagent_type: self
                 .selected_subagent()
                 .map(|subagent| subagent.agent_type.clone()),
-        });
+        };
+        self.open_overlay(Overlay::KillConfirmation(request));
     }
 
     fn explain_refused_kill(&mut self) {
@@ -66,12 +68,9 @@ impl App {
             .is_some_and(|session| session.attention != Attention::Ended)
     }
 
-    pub fn kill_confirmation(&self) -> Option<&KillRequest> {
-        self.kill_confirmation.as_ref()
-    }
-
     pub(super) fn answer_kill_confirmation(&mut self, key: KeyEvent) {
-        let confirmation = self.kill_confirmation.take();
+        let confirmation = self.kill_confirmation().cloned();
+        self.close_overlay();
         if key.code == KeyCode::Char('y')
             && let Some(request) = confirmation
         {

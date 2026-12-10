@@ -1,27 +1,23 @@
 use super::PromptKey;
-use super::command::{self, CommandLine};
+use super::command;
+use crate::command_line::CommandLine;
 
 /// Selects the pane's window and the pane itself. When flock runs inside tmux, its own
 /// client also switches to the pane's session; otherwise whichever client shows that
 /// session follows along.
 pub(super) fn focus(pane: &str) -> anyhow::Result<()> {
     if std::env::var_os("TMUX").is_some() {
-        switch_client_command(pane).run()?;
+        switch_client_command(pane).run_and_wait()?;
     }
     command::run_all(&select_commands(pane))
 }
 
 pub(super) fn send_key(pane: &str, key: PromptKey) -> anyhow::Result<()> {
-    send_key_command(pane, key).run()?;
-    Ok(())
+    send_key_command(pane, key).run_and_wait()
 }
 
 fn send_key_command(pane: &str, key: PromptKey) -> CommandLine {
-    let key_name = match key {
-        PromptKey::AllowOnce => key.name(),
-        PromptKey::Deny => "Escape",
-    };
-    CommandLine::new("tmux", ["send-keys", "-t", pane, key_name])
+    CommandLine::new("tmux", ["send-keys", "-t", pane, key.tmux_name()])
 }
 
 fn switch_client_command(pane: &str) -> CommandLine {

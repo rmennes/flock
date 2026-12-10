@@ -18,13 +18,14 @@ impl PromptKey {
             Self::Deny => "escape",
         }
     }
-}
 
-pub(crate) fn supports_prompt_keys(location: &Location) -> bool {
-    matches!(
-        location,
-        Location::Rex { .. } | Location::Cmux { .. } | Location::Tmux { .. }
-    )
+    /// tmux key names are case-sensitive and know `Escape`, not `escape`.
+    pub fn tmux_name(self) -> &'static str {
+        match self {
+            Self::AllowOnce => "1",
+            Self::Deny => "Escape",
+        }
+    }
 }
 
 /// Presses `key` in the pane, tab or workspace the agent runs in.
@@ -33,7 +34,10 @@ pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Re
         Location::Rex { block_id } => rex::send_key(block_id, key),
         Location::Cmux { workspace_id } => cmux::send_key(workspace_id, key),
         Location::Tmux { pane } => tmux::send_key(pane, key),
-        _ => bail!("sending keys is not supported for this terminal"),
+        Location::JetBrains { .. }
+        | Location::ITerm { .. }
+        | Location::App { .. }
+        | Location::Unknown => bail!("sending keys is not supported for this terminal"),
     }
 }
 
@@ -42,14 +46,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tmux_names_escape_with_a_capital() {
+        assert_eq!(PromptKey::Deny.tmux_name(), "Escape");
+        assert_eq!(PromptKey::AllowOnce.tmux_name(), "1");
+    }
+
+    #[test]
     fn multiplexers_support_prompt_keys() {
-        assert!(supports_prompt_keys(&Location::Tmux { pane: "%1".into() }));
-        assert!(supports_prompt_keys(&Location::Rex {
-            block_id: "b".into()
-        }));
-        assert!(supports_prompt_keys(&Location::Cmux {
-            workspace_id: "w".into()
-        }));
+        assert!(Location::Tmux { pane: "%1".into() }.supports_prompt_keys());
+        assert!(
+            Location::Rex {
+                block_id: "b".into()
+            }
+            .supports_prompt_keys()
+        );
+        assert!(
+            Location::Cmux {
+                workspace_id: "w".into()
+            }
+            .supports_prompt_keys()
+        );
     }
 
     #[test]
@@ -65,7 +81,7 @@ mod tests {
                 name: None,
             },
         ] {
-            assert!(!supports_prompt_keys(&location), "{location:?}");
+            assert!(!location.supports_prompt_keys(), "{location:?}");
         }
     }
 

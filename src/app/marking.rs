@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use super::mode::Mode;
 use super::rows::{GroupRow, SessionRow, TableRow};
 use super::{App, ViewMode};
 use crate::marks::{self, MarksStore};
@@ -22,18 +23,27 @@ pub(super) struct RenameInput {
     input: QueryInput,
 }
 
+impl RenameInput {
+    pub(super) fn input(&self) -> &QueryInput {
+        &self.input
+    }
+}
+
 impl App {
     /// Turns on pins and nicknames kept at `store_path`. When the file cannot be used they
     /// stay off and the footer says why.
     pub fn track_marks(mut self, store_path: Option<PathBuf>) -> Self {
         self.marks_store = None;
         let Some(store_path) = store_path else {
-            self.marks_error = Some(format!("{MARKS_OFF_MESSAGE}: set XDG_STATE_HOME or HOME"));
+            self.diagnostics.marks_error =
+                Some(format!("{MARKS_OFF_MESSAGE}: set XDG_STATE_HOME or HOME"));
             return self;
         };
         match MarksStore::load(store_path) {
             Ok(store) => self.marks_store = Some(store),
-            Err(error) => self.marks_error = Some(format!("{MARKS_OFF_MESSAGE}: {error:#}")),
+            Err(error) => {
+                self.diagnostics.marks_error = Some(format!("{MARKS_OFF_MESSAGE}: {error:#}"))
+            }
         }
         self
     }
@@ -46,11 +56,7 @@ impl App {
 
     /// Why pins and nicknames are off or could not be saved.
     pub fn marks_error(&self) -> Option<&str> {
-        self.marks_error.as_deref()
-    }
-
-    pub fn rename_input(&self) -> Option<&QueryInput> {
-        self.rename.as_ref().map(|rename| &rename.input)
+        self.diagnostics.marks_error.as_deref()
     }
 
     /// Only a top-level session row can be pinned, which is the case in the flat and tree
@@ -106,18 +112,19 @@ impl App {
         };
         let session = &self.sessions[row.session_index];
         let input = QueryInput::with_text(store.nickname(&session.session_id).unwrap_or_default());
-        self.rename = Some(RenameInput {
+        let rename = RenameInput {
             session_id: session.session_id.clone(),
             input,
-        });
+        };
+        self.enter_mode(Mode::Rename(rename));
     }
 
     pub(super) fn handle_rename_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Esc => self.rename = None,
+            KeyCode::Esc => self.enter_mode(Mode::Browse),
             KeyCode::Enter => self.finish_rename(),
             _ => {
-                if let Some(rename) = self.rename.as_mut() {
+                if let Mode::Rename(rename) = &mut self.mode {
                     rename.input.handle_key(key);
                 }
             }
@@ -148,7 +155,7 @@ impl App {
     }
 
     fn finish_rename(&mut self) {
-        let Some(rename) = self.rename.take() else {
+        let Some(rename) = self.take_rename() else {
             return;
         };
         let Some(store) = self.marks_store.as_mut() else {
@@ -172,6 +179,16 @@ impl App {
         }
     }
 
+    fn take_rename(&mut self) -> Option<RenameInput> {
+        match std::mem::take(&mut self.mode) {
+            Mode::Rename(rename) => Some(rename),
+            other => {
+                self.mode = other;
+                None
+            }
+        }
+    }
+
     fn selected_pin_key(&self) -> Option<String> {
         match self.selected_row()? {
             TableRow::Group(row) => Some(row.group.key.clone()),
@@ -190,6 +207,7 @@ impl App {
 
     fn report_marks_off(&mut self) {
         let message = self
+            .diagnostics
             .marks_error
             .clone()
             .unwrap_or_else(|| MARKS_OFF_MESSAGE.to_owned());
@@ -200,7 +218,7 @@ impl App {
         let Some(store) = self.marks_store.as_mut() else {
             return;
         };
-        self.marks_error = store
+        self.diagnostics.marks_error = store
             .save(&self.sessions)
             .err()
             .map(|error| format!("pins and nicknames not saved: {error:#}"));

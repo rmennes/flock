@@ -1,11 +1,10 @@
 use std::env;
 use std::io::{Read, Write};
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use anyhow::{Context, bail};
 
-use crate::jump::CommandLine;
+use crate::command_line::CommandLine;
 
 pub(super) fn copy(text: &str) -> anyhow::Result<()> {
     let tool = find_tool(&candidate_tools(), is_on_path)?;
@@ -53,13 +52,12 @@ fn is_on_path(program: &str) -> bool {
 /// Not `Command::output`: `xclip` and `wl-copy` leave a background process holding their
 /// output pipes open to serve the selection, so waiting for the pipes to close would hang.
 fn copy_with(tool: &CommandLine, text: &str) -> anyhow::Result<()> {
-    let mut child = Command::new(&tool.program)
-        .args(&tool.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("running {}", tool.program))?;
+    let mut child = tool.spawn_with(|process| {
+        process
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+    })?;
     let mut stdin = child
         .stdin
         .take()
@@ -70,11 +68,7 @@ fn copy_with(tool: &CommandLine, text: &str) -> anyhow::Result<()> {
         .wait()
         .with_context(|| format!("waiting for {}", tool.program))?;
     if !status.success() {
-        bail!(
-            "{} failed ({status}): {}",
-            program_name(tool),
-            read_stderr(&mut child)
-        );
+        return Err(tool.status_error(status, &read_stderr(&mut child)));
     }
     write_result.with_context(|| format!("writing to {}", tool.program))
 }
@@ -90,15 +84,10 @@ fn read_stderr(child: &mut Child) -> String {
     }
 }
 
-fn program_name(tool: &CommandLine) -> &str {
-    Path::new(&tool.program)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(&tool.program)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     fn tool(program: &str) -> CommandLine {

@@ -21,14 +21,14 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    pub fn new(config: &NotifyConfig) -> anyhow::Result<Self> {
-        Ok(Self {
+    pub fn new(config: &NotifyConfig) -> Self {
+        Self {
             planner: NotificationPlanner::new(config.on.clone(), config.after),
-            delivery: Delivery::new(config.bell, &config.command)?,
+            delivery: Delivery::new(config.bell, config.command.clone()),
             is_focused: false,
             pending: None,
             delivery_error: None,
-        })
+        }
     }
 
     pub fn set_focused(&mut self, is_focused: bool) {
@@ -73,7 +73,7 @@ mod tests {
             after: Duration::from_secs(0),
             ..NotifyConfig::default()
         };
-        Notifier::new(&config).expect("valid config")
+        Notifier::new(&config)
     }
 
     fn waiting_session() -> Session {

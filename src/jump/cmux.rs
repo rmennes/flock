@@ -1,5 +1,6 @@
 use super::PromptKey;
-use super::command::{self, CommandLine, Platform};
+use super::command::{self, Platform};
+use crate::command_line::CommandLine;
 
 const CMUX_APP_BUNDLE_ID: &str = "com.cmuxterm.app";
 
@@ -8,8 +9,7 @@ pub(super) fn focus(workspace_id: &str) -> anyhow::Result<()> {
 }
 
 pub(super) fn send_key(workspace_id: &str, key: PromptKey) -> anyhow::Result<()> {
-    send_key_command(workspace_id, key).run()?;
-    Ok(())
+    send_key_command(workspace_id, key).run_and_wait()
 }
 
 fn send_key_command(workspace_id: &str, key: PromptKey) -> CommandLine {
@@ -25,7 +25,7 @@ fn focus_commands(workspace_id: &str, platform: Platform) -> Vec<CommandLine> {
             "cmux",
             ["workspace", "select", workspace_id],
         )),
-        CommandLine::activate_app_on(CMUX_APP_BUNDLE_ID, platform),
+        command::activate_app_on(CMUX_APP_BUNDLE_ID, platform),
     ]
     .into_iter()
     .flatten()

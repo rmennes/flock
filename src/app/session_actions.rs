@@ -3,6 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::App;
+use super::mode::Overlay;
 use crate::actions::{ActionRequest, ActionTask, CopyTarget, open_in_browser_command};
 use crate::approval::Decision;
 
@@ -13,7 +14,7 @@ impl App {
     /// view; returns whether it consumed the key.
     pub(super) fn handle_session_action_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Char('?') => self.is_help_open = true,
+            KeyCode::Char('?') => self.open_overlay(Overlay::Help),
             KeyCode::Char('x') => self.ask_to_kill_selected(),
             KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
             KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
@@ -67,18 +68,18 @@ impl App {
         if self.selected_live_session().is_none() {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         }
-        self.is_copy_menu_open = true;
+        self.open_overlay(Overlay::CopyMenu);
     }
 
     pub(super) fn handle_copy_menu_key(&mut self, key: KeyEvent) {
         let KeyCode::Char(typed) = key.code else {
             if key.code == KeyCode::Esc {
-                self.is_copy_menu_open = false;
+                self.close_overlay();
             }
             return;
         };
         if typed == 'q' || typed == 'y' {
-            self.is_copy_menu_open = false;
+            self.close_overlay();
         } else if let Some(target) = CopyTarget::from_key(typed) {
             self.copy_selected(target);
         }
@@ -91,7 +92,7 @@ impl App {
         else {
             return;
         };
-        self.is_copy_menu_open = false;
+        self.close_overlay();
         self.request_action(ActionRequest {
             task: ActionTask::Copy(text),
             success_message: format!("copied {}", target.noun()),
@@ -100,10 +101,6 @@ impl App {
 
     pub fn has_live_selection(&self) -> bool {
         self.selected_live_session().is_some()
-    }
-
-    pub fn is_copy_menu_open(&self) -> bool {
-        self.is_copy_menu_open
     }
 
     pub fn can_open_selected_pull_request(&self) -> bool {

@@ -10,12 +10,15 @@ impl App {
     /// used, the ledger stays off and the footer says why.
     pub fn track_cost(mut self, ledger_path: Option<PathBuf>) -> Self {
         let Some(ledger_path) = ledger_path else {
-            self.cost_error = Some("observed cost is off: set XDG_STATE_HOME or HOME".to_owned());
+            self.diagnostics.cost_error =
+                Some("observed cost is off: set XDG_STATE_HOME or HOME".to_owned());
             return self;
         };
         match CostLedger::load(ledger_path, Day::today()) {
             Ok(ledger) => self.cost_ledger = Some(ledger),
-            Err(error) => self.cost_error = Some(format!("observed cost is off: {error:#}")),
+            Err(error) => {
+                self.diagnostics.cost_error = Some(format!("observed cost is off: {error:#}"))
+            }
         }
         self
     }
@@ -41,7 +44,7 @@ impl App {
         if !ledger.has_unsaved_changes() {
             return;
         }
-        self.cost_error = ledger
+        self.diagnostics.cost_error = ledger
             .save(today)
             .err()
             .map(|error| format!("observed cost not saved: {error:#}"));

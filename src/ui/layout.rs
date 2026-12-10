@@ -75,6 +75,7 @@ pub(super) fn dashboard_heights(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::named_choice::NamedChoice;
 
     #[test]
     fn a_few_sessions_in_24_rows_get_every_panel() {
@@ -190,7 +191,7 @@ mod tests {
 
     #[test]
     fn hiding_every_panel_leaves_the_whole_body_to_the_table() {
-        let panels = PanelVisibility::with_hidden(&Panel::ALL);
+        let panels = PanelVisibility::with_hidden(Panel::ALL);
 
         let heights = dashboard_heights(40, 3, panels);
 

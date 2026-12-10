@@ -2,6 +2,7 @@ mod actions;
 mod app;
 mod approval;
 mod civil_date;
+mod command_line;
 mod config;
 mod cost_ledger;
 #[cfg(any(test, feature = "demo-support"))]
@@ -13,6 +14,7 @@ mod jump;
 mod kill;
 mod marks;
 mod model;
+mod named_choice;
 mod notify;
 mod pending_request;
 mod provider;

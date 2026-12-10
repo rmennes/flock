@@ -2,8 +2,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use super::mode::Mode;
 use super::{App, TableRow, is_ctrl};
-use crate::search::QueryInput;
 
 impl App {
     pub(super) fn handle_search_key(&mut self, key: KeyEvent) {
@@ -26,7 +26,7 @@ impl App {
     }
 
     fn edit_query(&mut self, key: KeyEvent) {
-        let Some(query) = self.search_query.as_mut() else {
+        let Mode::Search(query) = &mut self.mode else {
             return;
         };
         let previous_text = query.text().to_owned();
@@ -48,12 +48,15 @@ impl App {
 
     fn close_search(&mut self) {
         let selected = self.selected_row_identity();
-        self.search_query = None;
+        self.enter_mode(Mode::Browse);
         self.rebuild_rows_keeping_selection(selected);
     }
 
     pub(super) fn rebuild_session_matches(&mut self) {
-        let query = self.search_query.as_ref().map_or("", QueryInput::text);
+        let query = match &self.mode {
+            Mode::Search(query) => query.text(),
+            _ => "",
+        };
         self.session_matches = self.searcher.search(&self.sessions, query);
         if self.is_filtering() {
             return;
@@ -67,16 +70,6 @@ impl App {
             )
         });
         self.float_pinned_sessions_up();
-    }
-
-    pub fn search_query(&self) -> Option<&QueryInput> {
-        self.search_query.as_ref()
-    }
-
-    pub fn is_filtering(&self) -> bool {
-        self.search_query
-            .as_ref()
-            .is_some_and(|query| !query.is_empty())
     }
 }
 

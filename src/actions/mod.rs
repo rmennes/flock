@@ -7,7 +7,7 @@ mod launch;
 
 use anyhow::Context;
 
-use crate::jump::CommandLine;
+use crate::command_line::CommandLine;
 
 pub(crate) use copy_target::CopyTarget;
 pub(crate) use launch::{OpenCommandTemplate, open_in_browser_command};

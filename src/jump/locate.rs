@@ -5,7 +5,7 @@ use std::process::Command;
 use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use super::command::CommandLine;
+use crate::command_line::CommandLine;
 use crate::model::Location;
 
 const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
@@ -183,7 +183,7 @@ fn read_bundle_name(app_bundle: &Path) -> Option<String> {
                 &info_plist.to_string_lossy(),
             ],
         )
-        .run()
+        .run_for_stdout()
         .ok()?;
         let name = output.trim();
         (!name.is_empty()).then(|| name.to_owned())
@@ -255,7 +255,7 @@ impl ProcessTable for LiveProcessTable {
             return None;
         }
         let query = format!("kMDItemCFBundleIdentifier == '{bundle_id}'");
-        let found = CommandLine::new("mdfind", [query]).run().ok()?;
+        let found = CommandLine::new("mdfind", [query]).run_for_stdout().ok()?;
         read_bundle_name(first_app_bundle(&found)?)
     }
 }

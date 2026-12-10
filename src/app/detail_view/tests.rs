@@ -1,10 +1,11 @@
 use crossterm::event::KeyCode;
 
+use crate::app::detail_view::DetailView;
 use crate::app::tests::{
     app_in_view, app_with_refreshes, app_with_sessions, in_project, press, selected_session_id,
     session, status_message, waiting,
 };
-use crate::app::{App, DetailView, ViewMode, Viewport};
+use crate::app::{App, ViewMode, Viewport};
 
 fn app_in_detail_view(viewport: Viewport) -> App {
     let mut app = app_with_sessions(2);

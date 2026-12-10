@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::Deserialize;
 
-use super::command::{self, CommandLine, Platform};
+use super::command::{self, Platform};
 use super::{JumpOutcome, PromptKey};
+use crate::command_line::CommandLine;
 
 const REX_APP_BUNDLE_ID: &str = "com.superlogical.rex";
 const REMOTE_CONTROL_OFF_ERROR: &str = "is not accepting actions";
@@ -23,8 +24,8 @@ pub(super) fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
         &placement,
         Platform::current(),
     ))?;
-    match select_session_command(&rex, &placement).run() {
-        Ok(_) => Ok(JumpOutcome::Focused),
+    match select_session_command(&rex, &placement).run_and_wait() {
+        Ok(()) => Ok(JumpOutcome::Focused),
         Err(error) if is_remote_control_off(&error) => {
             Ok(JumpOutcome::FocusedWithHint(REMOTE_CONTROL_HINT))
         }
@@ -40,9 +41,8 @@ pub(super) fn send_key(block_id: &str, key: PromptKey) -> anyhow::Result<()> {
     let rex = rex_program();
     let placement = inspect_placement(&rex, block_id)?;
     send_key_command(&rex, block_id, &placement, key)
-        .run()
-        .context("sending the key through Rex")?;
-    Ok(())
+        .run_and_wait()
+        .context("sending the key through Rex")
 }
 
 fn send_key_command(
@@ -88,7 +88,7 @@ struct InspectedBlockDetails {
 
 fn inspect_placement(rex: &str, block_id: &str) -> anyhow::Result<BlockPlacement> {
     let inspect_output = inspect_command(rex, block_id)
-        .run()
+        .run_for_stdout()
         .context("finding the Rex block")?;
     parse_placement(&inspect_output)
 }
@@ -145,7 +145,7 @@ fn focus_commands(
     focus_window
         .into_iter()
         .chain([focus_block])
-        .chain(CommandLine::activate_app_on(REX_APP_BUNDLE_ID, platform))
+        .chain(command::activate_app_on(REX_APP_BUNDLE_ID, platform))
         .collect()
 }
 

@@ -1,11 +1,11 @@
 use anyhow::bail;
 
-use super::command::CommandLine;
+use crate::command_line::CommandLine;
 
 const FOUND: &str = "FOUND";
 
 pub(super) fn focus(tty: &str) -> anyhow::Result<()> {
-    let output = focus_command(tty).run()?;
+    let output = focus_command(tty).run_for_stdout()?;
     if output.trim() != FOUND {
         bail!("no iTerm2 session uses {tty}");
     }

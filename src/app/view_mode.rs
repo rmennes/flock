@@ -1,3 +1,5 @@
+use crate::named_choice::NamedChoice;
+
 /// How the session table arranges its rows, cycled at runtime like htop's tree mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ViewMode {
@@ -12,34 +14,33 @@ pub enum ViewMode {
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 4] = [
+    pub fn next(self) -> Self {
+        Self::ALL
+            .iter()
+            .copied()
+            .cycle()
+            .skip_while(|&mode| mode != self)
+            .nth(1)
+            .unwrap_or(self)
+    }
+}
+
+impl NamedChoice for ViewMode {
+    const ALL: &'static [Self] = &[
         ViewMode::Flat,
         ViewMode::Tree,
         ViewMode::Project,
         ViewMode::Host,
     ];
 
-    pub fn next(self) -> Self {
-        Self::ALL
-            .into_iter()
-            .cycle()
-            .skip_while(|&mode| mode != self)
-            .nth(1)
-            .unwrap_or(self)
-    }
-
     /// The name used in the header, the config file and `--view`.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             ViewMode::Flat => "flat",
             ViewMode::Tree => "tree",
             ViewMode::Project => "project",
             ViewMode::Host => "host",
         }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|view| view.name() == name)
     }
 }
 
@@ -49,7 +50,7 @@ mod tests {
 
     #[test]
     fn every_view_round_trips_through_its_name() {
-        for view in ViewMode::ALL {
+        for &view in ViewMode::ALL {
             assert_eq!(ViewMode::from_name(view.name()), Some(view));
         }
     }

@@ -2,7 +2,7 @@ use crossterm::event::KeyCode;
 
 use crate::actions::{ActionTask, CopyTarget};
 use crate::app::tests::{app_with, live_at, press, session, status_message, with_open_command};
-use crate::jump::CommandLine;
+use crate::command_line::CommandLine;
 use crate::model::{Attention, Session};
 
 #[test]

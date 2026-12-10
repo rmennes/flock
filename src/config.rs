@@ -15,8 +15,10 @@ use serde::Deserialize;
 
 use crate::actions::OpenCommandTemplate;
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
+use crate::command_line::split_command;
 use crate::history::HistoryWindow;
-use crate::notify::{NotifyConfig, NotifyState, split_command};
+use crate::named_choice::NamedChoice;
+use crate::notify::{NotifyConfig, NotifyState};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -115,14 +117,17 @@ pub(crate) fn load_from(path: &Path) -> anyhow::Result<Config> {
 }
 
 pub fn parse_view(name: &str) -> anyhow::Result<ViewMode> {
-    ViewMode::from_name(name)
-        .with_context(|| invalid_value_message("view", name, &ViewMode::ALL.map(ViewMode::name)))
+    parse_choice("view", name)
 }
 
 fn parse(text: &str) -> anyhow::Result<Config> {
     let file: ConfigFile = toml::from_str(text)?;
     let view = file.view.as_deref().map(parse_view).transpose()?;
-    let sort = file.sort.as_deref().map(parse_sort).transpose()?;
+    let sort = file
+        .sort
+        .as_deref()
+        .map(|name| parse_choice("sort", name))
+        .transpose()?;
     Ok(Config {
         view: view.unwrap_or_default(),
         sort: sort.unwrap_or_default(),
@@ -164,8 +169,8 @@ fn parse_history_window(file: &ConfigFile) -> anyhow::Result<HistoryWindow> {
 }
 
 fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
-    let shown = parse_column_names("columns.show", &table.show)?;
-    let hidden = parse_column_names("columns.hide", &table.hide)?;
+    let shown = parse_choices::<Column>("columns.show", &table.show)?;
+    let hidden = parse_choices::<Column>("columns.hide", &table.hide)?;
     if let Some(column) = hidden.iter().find(|column| column.is_always_shown()) {
         bail!(
             "column {:?} in `columns.hide` is always shown and cannot be hidden",
@@ -182,58 +187,40 @@ fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
 }
 
 fn parse_panels(table: &PanelsTable) -> anyhow::Result<PanelVisibility> {
-    let hidden: Vec<Panel> = table
-        .hide
-        .iter()
-        .map(|name| {
-            Panel::from_name(name).with_context(|| {
-                invalid_value_message("panels.hide", name, &Panel::ALL.map(Panel::name))
-            })
-        })
-        .collect::<anyhow::Result<_>>()?;
+    let hidden: Vec<Panel> = parse_choices("panels.hide", &table.hide)?;
     Ok(PanelVisibility::with_hidden(&hidden))
 }
 
 fn parse_notify(table: NotifyTable) -> anyhow::Result<NotifyConfig> {
     let defaults = NotifyConfig::default();
     let on = match &table.on {
-        Some(names) => parse_notify_states(names)?,
+        Some(names) => parse_choices::<NotifyState>("notify.on", names)?,
         None => defaults.on,
     };
-    split_command(&table.command).context("invalid `notify.command`")?;
+    let command = split_command(&table.command).context("invalid `notify.command`")?;
     Ok(NotifyConfig {
         enabled: table.enabled,
         on,
         after: table.after_secs.map_or(defaults.after, Duration::from_secs),
         bell: table.bell,
-        command: table.command,
+        command,
     })
 }
 
-fn parse_notify_states(names: &[String]) -> anyhow::Result<Vec<NotifyState>> {
-    names
-        .iter()
-        .map(|name| {
-            NotifyState::from_name(name).with_context(|| {
-                invalid_value_message("notify.on", name, &NotifyState::ALL.map(NotifyState::name))
-            })
-        })
-        .collect()
+fn parse_choices<T: NamedChoice>(key: &str, names: &[String]) -> anyhow::Result<Vec<T>> {
+    names.iter().map(|name| parse_choice(key, name)).collect()
 }
 
-fn parse_column_names(key: &str, names: &[String]) -> anyhow::Result<Vec<Column>> {
-    names
-        .iter()
-        .map(|name| {
-            Column::from_name(name)
-                .with_context(|| invalid_value_message(key, name, &Column::ALL.map(Column::name)))
-        })
-        .collect()
-}
-
-fn parse_sort(name: &str) -> anyhow::Result<SortColumn> {
-    SortColumn::from_name(name).with_context(|| {
-        invalid_value_message("sort", name, &SortColumn::ALL.map(SortColumn::name))
+fn parse_choice<T: NamedChoice>(key: &str, name: &str) -> anyhow::Result<T> {
+    T::from_name(name).with_context(|| {
+        invalid_value_message(
+            key,
+            name,
+            &T::ALL
+                .iter()
+                .map(|choice| choice.name())
+                .collect::<Vec<_>>(),
+        )
     })
 }
 
@@ -479,7 +466,7 @@ mod tests {
                 on: vec![NotifyState::Finished],
                 after: Duration::from_secs(3),
                 bell: true,
-                command: "say {name}".to_owned(),
+                command: vec!["say".to_owned(), "{name}".to_owned()],
             }
         );
     }
@@ -631,7 +618,7 @@ mod tests {
         let message = error_message("sort = \"speed\"");
 
         assert!(message.contains("expected one of:"), "{message}");
-        for choice in SortColumn::ALL.map(SortColumn::name) {
+        for choice in SortColumn::ALL.iter().map(|choice| choice.name()) {
             assert!(message.contains(choice), "{message}");
         }
     }
@@ -640,7 +627,7 @@ mod tests {
     fn an_unknown_view_lists_the_allowed_choices() {
         let message = error_message("view = \"forest\"");
 
-        for choice in ViewMode::ALL.map(ViewMode::name) {
+        for choice in ViewMode::ALL.iter().map(|choice| choice.name()) {
             assert!(message.contains(choice), "{message}");
         }
     }
@@ -649,7 +636,7 @@ mod tests {
     fn an_unknown_panel_lists_every_panel() {
         let message = error_message("[panels]\nhide = [\"sidebar\"]");
 
-        for choice in Panel::ALL.map(Panel::name) {
+        for choice in Panel::ALL.iter().map(|choice| choice.name()) {
             assert!(message.contains(choice), "{message}");
         }
     }

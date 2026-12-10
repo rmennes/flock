@@ -11,12 +11,15 @@ impl App {
     /// used, tracking stays off and the footer says why.
     pub fn track_unread(mut self, store_path: Option<PathBuf>) -> Self {
         let Some(store_path) = store_path else {
-            self.seen_error = Some("unread tracking is off: set XDG_STATE_HOME or HOME".to_owned());
+            self.diagnostics.seen_error =
+                Some("unread tracking is off: set XDG_STATE_HOME or HOME".to_owned());
             return self;
         };
         match SeenStore::load(store_path) {
             Ok(store) => self.seen_store = Some(store),
-            Err(error) => self.seen_error = Some(format!("unread tracking is off: {error:#}")),
+            Err(error) => {
+                self.diagnostics.seen_error = Some(format!("unread tracking is off: {error:#}"))
+            }
         }
         self
     }
@@ -34,7 +37,7 @@ impl App {
 
     /// Why unread tracking is off or its marks could not be saved.
     pub fn seen_error(&self) -> Option<&str> {
-        self.seen_error.as_deref()
+        self.diagnostics.seen_error.as_deref()
     }
 
     pub(super) fn dismiss_selected_if_unread(&mut self) {
@@ -122,7 +125,7 @@ impl App {
         let Some(store) = self.seen_store.as_mut() else {
             return;
         };
-        self.seen_error = store
+        self.diagnostics.seen_error = store
             .save(&self.sessions)
             .err()
             .map(|error| format!("unread marks not saved: {error:#}"));

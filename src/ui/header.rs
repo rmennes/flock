@@ -10,6 +10,7 @@ use super::theme;
 use crate::app::App;
 use crate::cost_ledger::{CostSummary, WINDOW_DAYS};
 use crate::model::Session;
+use crate::named_choice::NamedChoice;
 
 const SEPARATOR: &str = " · ";
 /// A tiny V formation of birds, flock's mark.

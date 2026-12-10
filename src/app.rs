@@ -3,11 +3,14 @@ mod arrangement;
 mod background_work;
 mod columns;
 mod detail_view;
+mod diagnostics;
 mod folding;
 mod grouping;
 mod history;
+mod in_flight;
 mod kill;
 mod marking;
+mod mode;
 mod observed_cost;
 mod panel_visibility;
 mod prompt_answers;
@@ -24,7 +27,7 @@ mod view_mode;
 pub(crate) use action_status::{ActionStatus, ActionStatusKind, ErrorSeverity, FooterMessage};
 pub(crate) use background_work::JumpRequest;
 pub(crate) use columns::{Column, EnabledColumns};
-pub(crate) use detail_view::{DetailView, Viewport};
+pub(crate) use detail_view::Viewport;
 pub(crate) use grouping::Repository;
 pub(crate) use kill::KillRequest;
 pub(crate) use panel_visibility::{Panel, PanelVisibility};
@@ -48,10 +51,12 @@ use crate::provider;
 use crate::provider::Provider;
 use crate::search::{QueryInput, Searcher, SessionMatch};
 use crate::seen::SeenStore;
+use diagnostics::Diagnostics;
 use folding::FoldState;
 use grouping::RepositoryResolver;
 use history::HistoryState;
-use marking::RenameInput;
+use in_flight::InFlightWork;
+use mode::{Mode, Overlay};
 use selection::RowIdentity;
 
 pub struct App {
@@ -59,8 +64,9 @@ pub struct App {
     sessions: Vec<Session>,
     home: Option<PathBuf>,
     searcher: Searcher,
-    /// `Some` while the search bar is open.
-    search_query: Option<QueryInput>,
+    mode: Mode,
+    /// The popup over the mode, which takes every key until it closes.
+    overlay: Option<Overlay>,
     /// The sessions the query matched, in display order; without a query, every session.
     session_matches: Vec<SessionMatch>,
     /// The table as drawn: sessions arranged by the view, with group and subagent rows.
@@ -74,38 +80,23 @@ pub struct App {
     fold_state: FoldState,
     repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
-    /// `Some` while the full-screen view of the selected session is open.
-    detail_view: Option<DetailView>,
     viewport: Viewport,
-    is_help_open: bool,
-    is_copy_menu_open: bool,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
-    is_running_action: bool,
+    in_flight: InFlightWork,
     history: HistoryState,
-    refresh_error: Option<String>,
-    watch_error: Option<String>,
+    diagnostics: Diagnostics,
     /// `Some` while unread tracking is on and its file loaded.
     seen_store: Option<SeenStore>,
-    seen_error: Option<String>,
-    /// `None` when the marks file could not be used; see `marks_error`.
+    /// `None` when the marks file could not be used; see `Diagnostics::marks_error`.
     marks_store: Option<MarksStore>,
-    marks_error: Option<String>,
-    /// `Some` while the nickname input is open.
-    rename: Option<RenameInput>,
     cost_ledger: Option<CostLedger>,
-    cost_error: Option<String>,
     notifier: Option<Notifier>,
     requested_jump: Option<JumpRequest>,
-    running_jump_target: Option<String>,
-    /// `Some` while the footer asks the user to confirm killing a session.
-    kill_confirmation: Option<KillRequest>,
     requested_kill: Option<KillRequest>,
-    is_killing: bool,
     action_status: Option<ActionStatus>,
     can_answer_prompts: bool,
     requested_decision: Option<DecisionRequest>,
-    is_sending_decision: bool,
     should_exit_on_jump: bool,
     should_quit: bool,
 }
@@ -118,7 +109,8 @@ impl App {
             sessions: Vec::new(),
             searcher: Searcher::new(home.clone()),
             home,
-            search_query: None,
+            mode: Mode::default(),
+            overlay: None,
             session_matches: Vec::new(),
             rows: Vec::new(),
             selected_position: 0,
@@ -129,33 +121,21 @@ impl App {
             fold_state: FoldState::default(),
             repositories: RepositoryResolver::default(),
             token_rates: TokenRateHistory::default(),
-            detail_view: None,
-            is_help_open: false,
-            is_copy_menu_open: false,
             open_command: None,
             requested_action: None,
-            is_running_action: false,
+            in_flight: InFlightWork::default(),
             history: HistoryState::default(),
             viewport: Viewport::default(),
-            refresh_error: None,
-            watch_error: None,
+            diagnostics: Diagnostics::default(),
             seen_store: None,
-            seen_error: None,
             marks_store: Some(MarksStore::default()),
-            marks_error: None,
-            rename: None,
             cost_ledger: None,
-            cost_error: None,
             notifier: None,
             requested_jump: None,
-            running_jump_target: None,
-            kill_confirmation: None,
             requested_kill: None,
-            is_killing: false,
             action_status: None,
             can_answer_prompts: false,
             requested_decision: None,
-            is_sending_decision: false,
             should_exit_on_jump: false,
             should_quit: false,
         }
@@ -217,14 +197,14 @@ impl App {
                 self.mark_unread_sessions();
                 self.record_observed_cost();
                 self.resolve_repositories();
-                self.refresh_error = None;
+                self.diagnostics.refresh_error = None;
                 let now = Instant::now();
                 self.token_rates.record(&self.sessions, now);
                 if let Some(notifier) = self.notifier.as_mut() {
                     notifier.observe(&self.sessions, now);
                 }
             }
-            Err(error) => self.refresh_error = Some(format!("{error:#}")),
+            Err(error) => self.diagnostics.refresh_error = Some(format!("{error:#}")),
         }
         self.rebuild_rows_keeping_selection(selected);
         self.close_detail_view_if_its_session_ended();
@@ -241,7 +221,7 @@ impl App {
 
     /// Records that live updates may be missed; the dashboard still refreshes every tick.
     pub fn report_watch_error(&mut self, error: &anyhow::Error) {
-        self.watch_error = Some(format!("file watcher: {error:#}"));
+        self.diagnostics.watch_error = Some(format!("file watcher: {error:#}"));
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
@@ -253,22 +233,21 @@ impl App {
             self.should_quit = true;
             return;
         }
-        if self.kill_confirmation.is_some() {
-            self.answer_kill_confirmation(key);
-        } else if self.is_copy_menu_open {
-            self.handle_copy_menu_key(key);
-        } else if self.is_help_open {
-            self.handle_help_key(key);
-        } else if self.history.screen.is_some() {
-            self.handle_history_key(key);
-        } else if self.detail_view.is_some() {
-            self.handle_detail_view_key(key);
-        } else if self.rename.is_some() {
-            self.handle_rename_key(key);
-        } else if self.search_query.is_some() {
-            self.handle_search_key(key);
-        } else {
-            self.handle_browse_key(key);
+        match self.overlay {
+            Some(Overlay::KillConfirmation(_)) => self.answer_kill_confirmation(key),
+            Some(Overlay::CopyMenu) => self.handle_copy_menu_key(key),
+            Some(Overlay::Help) => self.handle_help_key(key),
+            None => self.handle_mode_key(key),
+        }
+    }
+
+    fn handle_mode_key(&mut self, key: KeyEvent) {
+        match self.mode {
+            Mode::Browse => self.handle_browse_key(key),
+            Mode::Search(_) => self.handle_search_key(key),
+            Mode::Rename(_) => self.handle_rename_key(key),
+            Mode::Detail(_) => self.handle_detail_view_key(key),
+            Mode::History(_) => self.handle_history_key(key),
         }
     }
 
@@ -321,11 +300,7 @@ impl App {
     }
 
     pub fn refresh_error(&self) -> Option<&str> {
-        self.refresh_error.as_deref()
-    }
-
-    pub fn is_help_open(&self) -> bool {
-        self.is_help_open
+        self.diagnostics.refresh_error.as_deref()
     }
 
     pub fn should_quit(&self) -> bool {
@@ -347,7 +322,7 @@ impl App {
             KeyCode::Char('d') => self.dismiss_selected_if_unread(),
             KeyCode::Char('p') => self.handle_pin_key(),
             KeyCode::Char('r') => self.start_rename(),
-            KeyCode::Char('/') => self.search_query = Some(QueryInput::default()),
+            KeyCode::Char('/') => self.enter_mode(Mode::Search(QueryInput::default())),
             KeyCode::Char('s') => self.change_sort_order(self.sort_order.with_next_column()),
             KeyCode::Char('S') => self.change_sort_order(self.sort_order.reversed()),
             KeyCode::Char('v') => self.change_view(self.view.next()),
@@ -373,7 +348,7 @@ impl App {
             key.code,
             KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Esc
         ) {
-            self.is_help_open = false;
+            self.close_overlay();
         }
     }
 

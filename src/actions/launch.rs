@@ -1,10 +1,10 @@
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 
-use crate::jump::CommandLine;
+use crate::command_line::CommandLine;
 
 const DIRECTORY_PLACEHOLDER: &str = "{dir}";
 
@@ -55,13 +55,12 @@ pub(crate) fn open_in_browser_command(url: &str) -> anyhow::Result<CommandLine> 
 /// Starts the command without a shell and without waiting for it, with no access to the
 /// terminal flock draws on.
 pub(super) fn launch_detached(command: &CommandLine) -> anyhow::Result<()> {
-    let mut child = Command::new(&command.program)
-        .args(&command.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("running {}", command.program))?;
+    let mut child = command.spawn_with(|process| {
+        process
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    })?;
     // Reaps the child so it does not stay a zombie; its exit status does not matter.
     thread::spawn(move || drop(child.wait()));
     Ok(())

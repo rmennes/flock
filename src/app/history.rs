@@ -6,6 +6,7 @@ use anyhow::Context;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::App;
+use super::mode::{Mode, Overlay};
 use crate::actions::{ActionRequest, ActionTask};
 use crate::history::{
     HistoryLoad, HistoryRow, HistoryScreen, HistoryWindow, ResolvedTranscript, TranscriptFile,
@@ -15,7 +16,6 @@ use crate::provider::claude::config_roots::discover_config_roots;
 
 #[derive(Default)]
 pub(super) struct HistoryState {
-    pub(super) screen: Option<HistoryScreen>,
     requested_load: Option<HistoryLoad>,
     window: HistoryWindow,
     fixed_rows: Option<Vec<HistoryRow>>,
@@ -34,10 +34,6 @@ impl App {
         self
     }
 
-    pub fn history(&self) -> Option<&HistoryScreen> {
-        self.history.screen.as_ref()
-    }
-
     /// Hands the event loop the transcripts to read in the background, if the history
     /// screen was just opened.
     pub fn take_history_load(&mut self) -> Option<HistoryLoad> {
@@ -45,7 +41,7 @@ impl App {
     }
 
     pub fn apply_history_chunk(&mut self, chunk: Vec<ResolvedTranscript>) {
-        if let Some(screen) = self.history.screen.as_mut() {
+        if let Mode::History(screen) = &mut self.mode {
             screen.apply(chunk);
         }
     }
@@ -57,13 +53,13 @@ impl App {
 
     fn open_history_with(&mut self, config_dir_override: Option<&Path>) {
         if let Some(rows) = self.history.fixed_rows.clone() {
-            self.history.screen = Some(HistoryScreen::resolved(rows));
+            self.enter_mode(Mode::History(Box::new(HistoryScreen::resolved(rows))));
             return;
         }
         match self.list_history_transcripts(config_dir_override) {
             Ok(files) => {
                 let (screen, load) = HistoryScreen::lazy(files);
-                self.history.screen = Some(screen);
+                self.enter_mode(Mode::History(Box::new(screen)));
                 self.history.requested_load = Some(load);
             }
             Err(error) => {
@@ -74,7 +70,7 @@ impl App {
 
     pub(super) fn handle_history_key(&mut self, key: KeyEvent) {
         let page_height = self.page_height();
-        let Some(screen) = self.history.screen.as_mut() else {
+        let Mode::History(screen) = &mut self.mode else {
             return;
         };
         if screen.is_editing_query() {
@@ -84,7 +80,7 @@ impl App {
         match key.code {
             KeyCode::Esc if screen.is_filtered() => screen.clear_query(),
             KeyCode::Esc | KeyCode::Char('q' | 'H') => self.close_history(),
-            KeyCode::Char('?') => self.is_help_open = true,
+            KeyCode::Char('?') => self.open_overlay(Overlay::Help),
             KeyCode::Char('/') => screen.start_editing_query(),
             KeyCode::Char('j') | KeyCode::Down => screen.select_next(),
             KeyCode::Char('k') | KeyCode::Up => screen.select_previous(),
@@ -98,7 +94,7 @@ impl App {
     }
 
     fn close_history(&mut self) {
-        self.history.screen = None;
+        self.enter_mode(Mode::Browse);
         self.history.requested_load = None;
     }
 
@@ -123,9 +119,7 @@ impl App {
 
     fn copy_resume_command(&mut self) {
         let command = self
-            .history
-            .screen
-            .as_ref()
+            .history()
             .and_then(HistoryScreen::selected_resume_command);
         let Some(command) = command else {
             self.fail("couldn't copy: the session's directory is not known yet");

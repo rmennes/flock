@@ -1,8 +1,8 @@
 //! Stopping an agent session by signalling its process.
 
-use std::process::Command;
+use anyhow::bail;
 
-use anyhow::{Context, bail};
+use crate::command_line::CommandLine;
 
 use crate::provider::claude::liveness::ProcessStartTimes;
 
@@ -29,22 +29,13 @@ fn ensure_same_process(
 }
 
 fn send_sigterm(pid: u32) -> anyhow::Result<()> {
-    let output = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .output()
-        .context("running kill")?;
-    if !output.status.success() {
-        bail!(
-            "kill failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(())
+    CommandLine::new("kill", ["-TERM", &pid.to_string()]).run_and_wait()
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::process::ExitStatusExt;
+    use std::process::Command;
 
     use super::*;
 
@@ -134,6 +125,6 @@ mod tests {
 
         let error = send_sigterm(pid).expect_err("no such process");
 
-        assert!(error.to_string().starts_with("kill failed: "), "{error:#}");
+        assert!(error.to_string().starts_with("kill failed ("), "{error:#}");
     }
 }
