@@ -6,6 +6,7 @@ pub mod cost_ledger;
 pub mod demo;
 pub mod jump;
 pub mod kill;
+pub mod marks;
 pub mod model;
 pub mod notify;
 pub mod pending_request;

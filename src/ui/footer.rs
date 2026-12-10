@@ -14,6 +14,8 @@ const PANEL_STRIP_GAP: u16 = 2;
 const SEARCH_KEY_HINTS: &str =
     "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";
 
+const RENAME_KEY_HINTS: &str = "esc cancel  enter save  an empty nickname clears it";
+
 /// A kill waiting for confirmation wins over everything. A fresh jump or kill outcome wins
 /// over the standing errors, which return once it expires.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
@@ -24,6 +26,8 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     } else if let Some(error) = app.refresh_error() {
         Line::from(error.to_owned().red())
     } else if let Some(error) = app.seen_error() {
+        Line::from(error.to_owned().red())
+    } else if let Some(error) = app.marks_error() {
         Line::from(error.to_owned().red())
     } else if let Some(error) = app.cost_error() {
         Line::from(error.to_owned().red())
@@ -55,7 +59,7 @@ fn render_key_hints(frame: &mut Frame, area: Rect, app: &App) {
     let hints = key_hints(app);
     let hints_width = u16::try_from(hints.chars().count()).unwrap_or(u16::MAX);
     frame.render_widget(Line::from(hints.dim()), area);
-    if app.detail_view().is_some() || app.search_query().is_some() {
+    if app.detail_view().is_some() || app.search_query().is_some() || app.rename_input().is_some() {
         return;
     }
     let strip = panel_strip(app.panel_visibility());
@@ -91,6 +95,9 @@ fn panel_strip(visibility: PanelVisibility) -> Line<'static> {
 
 /// Ordered so the hints that clip first on an 80-column terminal are the least needed.
 fn key_hints(app: &App) -> String {
+    if app.rename_input().is_some() {
+        return RENAME_KEY_HINTS.to_owned();
+    }
     let mut hints: Vec<&str> = if app.detail_view().is_some() {
         vec!["? help", "esc back", "j/k scroll", "enter jump"]
     } else if app.search_query().is_some() {

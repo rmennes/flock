@@ -140,6 +140,14 @@ Sorting applies within each group, and groups are ordered by their most urgent m
 
 Top-level sessions record no parent session, so there is no tree across sessions. Grouping is the closest substitute.
 
+### Pins and nicknames
+
+Attention order answers "what needs me", but some rows matter regardless: the long-running session you keep an eye on, the project you are in today. A **pin** lifts a top-level row above everything else, inbox included. Pins are per view because "top-level" differs by view: a session is top-level in the flat and tree views, a group in the project and host views. Carrying a pin across views would mean guessing, for example whether pinning a session should lift its whole project.
+
+Session pins and nicknames are pruned to live sessions, since their IDs never return. Group pins persist, because a project or host reappears and the user's intent to keep it on top still holds.
+
+A **nickname** is a name the user chose, so it outranks the one Claude Code generated and the directory name. It is a separate field rather than a replacement for the real name, so exports still say what the session is called by the agent. Both live in their own small state file, written only on a key press.
+
 ## Pending request
 
 A session waiting on you is more urgent when you know what it asks for, so the detail pane leads with the request, and the footer summarises it when the pane is hidden.
@@ -181,7 +189,7 @@ Every outcome, including a refusal or an adapter failure, shows in the footer.
 - **Claude Code only in v1.** Provider logic sits behind a provider abstraction, so Codex and OpenCode can follow. Claude is the only agent with an authoritative waiting signal today.
 - **Alerts live in the TUI, with opt-in notifications.** The inbox count and highlighting are the alert. Desktop notifications are off by default and only run inside the open dashboard: no daemon, so flock stays passive unless asked. They wait out a grace period, stay silent while the terminal has focus, and coalesce sessions that come due together. Commands run without a shell so session names are never interpreted as syntax.
 - **No hooks in v1.** The session file already reports why an agent is waiting, so flock needs no changes to the user's Claude settings.
-- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
+- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Pins and nicknames are flock's own state and are written only when set. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
 - **Estimated cost, labelled as such.** A live per-message estimate beats an exact number that only appears after the session ends.
 
 ## Out of scope for v1

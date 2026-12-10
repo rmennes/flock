@@ -142,7 +142,7 @@ fn member_line(session: &Session) -> Line<'static> {
 
 pub fn title(session: &Session) -> Line<'static> {
     let shown_name = display_name(session);
-    if session.title.is_none() {
+    if shown_name == session.name {
         return Line::from(format!(" {shown_name} "));
     }
     Line::from(vec![

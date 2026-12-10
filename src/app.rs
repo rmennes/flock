@@ -1,6 +1,7 @@
 mod columns;
 mod folding;
 mod grouping;
+mod marking;
 mod panel_visibility;
 mod prompt_answers;
 mod rows;
@@ -26,6 +27,7 @@ pub use view_mode::ViewMode;
 use crate::approval::Decision;
 use crate::cost_ledger::{CostLedger, CostSummary, Day};
 use crate::jump::JumpOutcome;
+use crate::marks::MarksStore;
 use crate::model::{Attention, Location, Session, Subagent};
 use crate::notify::{Notifier, PendingNotification};
 use crate::provider::{self, Provider};
@@ -33,6 +35,7 @@ use crate::search::{QueryInput, Searcher, SessionMatch};
 use crate::seen::SeenStore;
 use folding::{FoldKey, FoldState};
 use grouping::RepositoryResolver;
+use marking::RenameInput;
 use rows::RowSource;
 
 const ACTION_STATUS_LIFETIME: Duration = Duration::from_secs(5);
@@ -66,6 +69,11 @@ pub struct App {
     /// `Some` while unread tracking is on and its file loaded.
     seen_store: Option<SeenStore>,
     seen_error: Option<String>,
+    /// `None` when the marks file could not be used; see `marks_error`.
+    marks_store: Option<MarksStore>,
+    marks_error: Option<String>,
+    /// `Some` while the nickname input is open.
+    rename: Option<RenameInput>,
     cost_ledger: Option<CostLedger>,
     cost_error: Option<String>,
     notifier: Option<Notifier>,
@@ -161,6 +169,9 @@ impl App {
             watch_error: None,
             seen_store: None,
             seen_error: None,
+            marks_store: Some(MarksStore::default()),
+            marks_error: None,
+            rename: None,
             cost_ledger: None,
             cost_error: None,
             notifier: None,
@@ -256,6 +267,7 @@ impl App {
         match provider::collect_all(&mut self.providers) {
             Ok(sessions) => {
                 self.sessions = sessions;
+                self.apply_nicknames();
                 self.seed_seen_store_on_first_run();
                 self.mark_unread_sessions();
                 self.record_observed_cost();
@@ -301,6 +313,8 @@ impl App {
             self.handle_help_key(key);
         } else if self.detail_view.is_some() {
             self.handle_detail_view_key(key);
+        } else if self.rename.is_some() {
+            self.handle_rename_key(key);
         } else if self.search_query.is_some() {
             self.handle_search_key(key);
         } else {
@@ -576,6 +590,8 @@ impl App {
             KeyCode::Char('n') => self.select_next_needing_you(),
             KeyCode::Char('N') => self.select_previous_needing_you(),
             KeyCode::Char('d') => self.dismiss_selected_if_unread(),
+            KeyCode::Char('p') => self.handle_pin_key(),
+            KeyCode::Char('r') => self.start_rename(),
             KeyCode::Char('/') => self.search_query = Some(QueryInput::default()),
             KeyCode::Char('s') => self.change_sort_order(self.sort_order.with_next_column()),
             KeyCode::Char('S') => self.change_sort_order(self.sort_order.reversed()),
@@ -887,6 +903,7 @@ impl App {
         let source = RowSource {
             sessions: &self.sessions,
             matches: &self.session_matches,
+            marks: self.marks_store.as_ref(),
             fold_state: &self.fold_state,
             is_filtering: self.is_filtering(),
         };
@@ -917,6 +934,7 @@ impl App {
                 &sessions[right.session_index],
             )
         });
+        self.float_pinned_sessions_up();
     }
 
     fn selected_row_identity(&self) -> Option<RowIdentity> {

@@ -983,6 +983,43 @@ fn subagent_rows_show_tokens_cost_and_age_in_their_columns() {
 }
 
 #[test]
+fn a_pinned_session_shows_the_pin_marker_and_its_nickname() {
+    let mut app = app_with(vec![named("flock"), named("abtop")]);
+    press(&mut app, KeyCode::Char('p'));
+    press(&mut app, KeyCode::Char('r'));
+    for typed in "mine".chars() {
+        press(&mut app, KeyCode::Char(typed));
+    }
+    press(&mut app, KeyCode::Enter);
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    let pinned_lines = lines_containing(&screen, "★");
+    assert_eq!(pinned_lines.len(), 1, "{screen}");
+    assert!(pinned_lines[0].contains("mine"), "{screen}");
+}
+
+#[test]
+fn a_pinned_group_shows_the_pin_marker() {
+    let mut app = app_in_view(ViewMode::Host, realistic_sessions());
+    press(&mut app, KeyCode::Char('p'));
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_eq!(lines_containing(&screen, "▾ ★ ").len(), 1, "{screen}");
+}
+
+#[test]
+fn the_nickname_input_replaces_the_search_bar_with_its_own_hints() {
+    let mut app = app_with(vec![named("flock")]);
+    press(&mut app, KeyCode::Char('r'));
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["nickname: ", "enter save"]);
+}
+
+#[test]
 fn project_view_groups_sessions_under_their_repository() {
     for size in [SMALL, CAPTURE] {
         let mut app = app_in_view(ViewMode::Project, realistic_sessions());

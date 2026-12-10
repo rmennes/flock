@@ -10,6 +10,7 @@ use crate::model::{Session, Subagent};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Name,
+    Nickname,
     Title,
     /// Highlights index into [`display_cwd`], not the raw path.
     Cwd,
@@ -25,7 +26,7 @@ pub enum Field {
 impl Field {
     fn weight(self) -> u32 {
         match self {
-            Field::Name | Field::Title | Field::Cwd | Field::GitBranch => 2,
+            Field::Name | Field::Nickname | Field::Title | Field::Cwd | Field::GitBranch => 2,
             Field::CurrentTask
             | Field::WaitingReason
             | Field::FirstPrompt
@@ -320,6 +321,7 @@ fn session_haystacks<'a>(session: &'a Session, home: Option<&Path>) -> Vec<Hayst
     let mut haystacks = vec![plain_haystack(Field::Name, &session.name)];
     haystacks.extend(cwd_haystacks(&session.cwd, home));
     let optional_fields = [
+        (Field::Nickname, &session.nickname),
         (Field::Title, &session.title),
         (Field::GitBranch, &session.git_branch),
         (Field::CurrentTask, &session.current_task),

@@ -20,6 +20,8 @@ pub struct Session {
     /// The agent's own one-line summary of the session; a title the user set wins over a
     /// generated one.
     pub title: Option<String>,
+    /// The name the user gave the session in flock; wins over `title` and `name` on screen.
+    pub nickname: Option<String>,
     /// The model of the latest main-thread reply.
     pub model: Option<String>,
     pub tokens: TokenUsage,

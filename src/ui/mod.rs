@@ -40,7 +40,7 @@ pub fn detail_viewport(app: &App, frame_area: Rect) -> DetailViewport {
 }
 
 fn render_dashboard(frame: &mut Frame, app: &App) {
-    let search_bar_height = u16::from(app.search_query().is_some());
+    let search_bar_height = u16::from(app.search_query().is_some() || app.rename_input().is_some());
     let [header_area, body_area, search_bar_area, footer_area] = Layout::vertical([
         Constraint::Length(HEADER_ROWS),
         Constraint::Fill(1),
@@ -61,7 +61,9 @@ fn render_dashboard(frame: &mut Frame, app: &App) {
     header::render(frame, header_area, app);
     render_overview(frame, overview_area, app, drawn_panels);
     session_table::render(frame, table_area, app);
-    if let Some(query) = app.search_query() {
+    if let Some(nickname) = app.rename_input() {
+        search_bar::render_rename(frame, search_bar_area, nickname);
+    } else if let Some(query) = app.search_query() {
         search_bar::render(frame, search_bar_area, app, query);
     }
     detail::render(frame, detail_area, app);

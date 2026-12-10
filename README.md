@@ -20,7 +20,7 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 - **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, JetBrains IDEs and desktop apps.
 - **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
 - **Views.** A flat list, a subagent tree, or sessions grouped by project or by host.
-- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill, if you turn on `track_unread` the small file of what you have seen, and, only if you turn on `[actions] allow_from_dashboard`, answering a permission prompt.
+- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill, the small file of your pins and nicknames when you set one, if you turn on `track_unread` the small file of what you have seen, and, only if you turn on `[actions] allow_from_dashboard`, answering a permission prompt.
 
 The reasoning behind these choices is in the [design doc](docs/design.md).
 
@@ -84,6 +84,8 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
 | `a` / `D` | Allow once / deny the selected session's permission prompt (needs `allow_from_dashboard`) |
 | `x` | Kill the selected session, after confirmation |
+| `p` | Pin or unpin the selected top-level row (a session in the flat and tree views, a group in the project and host views) |
+| `r` | Set a nickname for the selected session; an empty one clears it |
 | `?` | Show every key |
 | `q` | Quit |
 
@@ -150,6 +152,14 @@ Claude Code reports a session as idle once a turn ends, so an agent that finishe
 Jumping to a session marks it seen, and so does `d`, which dismisses an unread session without jumping. It turns unread again the next time it finishes a turn. A trailing `?` in the state (`unread ?`) means the last answer ends in a question; those come first among the unread sessions. That check is a guess, so it only orders and marks.
 
 Only sessions whose state Claude Code reported itself can be unread, never ones flock inferred. The first time you turn the option on, every session that is already idle counts as seen. flock keeps what you have seen in `$XDG_STATE_HOME/flock/seen.json`, or `~/.local/state/flock/seen.json`: session IDs and timestamps, pruned to the live sessions whenever it is written. A file flock can't read is shown in the footer and unread tracking stays off until you fix or delete it. With the option off, flock never touches the file.
+
+#### Pins and nicknames
+
+A pinned row stays above everything else in its view, sessions that need you included, and shows a `★`. Pins belong to a view: a pinned session only counts in the flat and tree views, where it is a top-level row, and a pinned project or host only in its own view. Pinned rows keep the usual order among themselves, `n` / `N` still visit every session, and while a search ranks the rows by relevance the pins wait.
+
+A nickname replaces the name shown in the table, the detail pane and notifications, and search matches it. It wins over the title Claude Code generated and over the directory name. `--json` keeps the real `name` and adds the nickname as `nickname`.
+
+`p` and `r` are no longer typed into a new search; press `/` first. flock keeps both in `$XDG_STATE_HOME/flock/marks.json`, or `~/.local/state/flock/marks.json`, and writes it only when you pin or rename. Session pins and nicknames are pruned to the live sessions on every write; project and host pins stay until you unpin them. A file flock can't read is shown in the footer, pins and nicknames stay off, and the file is left alone.
 
 #### Observed cost
 

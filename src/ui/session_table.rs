@@ -27,6 +27,7 @@ const FOLDED_MARKER: &str = "▸ ";
 const EXPANDED_MARKER: &str = "▾ ";
 /// Keeps leaf names aligned with the names after a fold marker.
 const NO_MARKER: &str = "  ";
+const PINNED_MARKER: &str = "★ ";
 const RUNNING_ICON: &str = "● ";
 const DONE_ICON: &str = "✓ ";
 const SUMMARY_SEPARATOR: &str = " · ";
@@ -271,7 +272,11 @@ fn spanning_line(app: &App, row: &TableRow) -> Option<(Column, Line<'static>)> {
                 .iter()
                 .map(|&session_index| &app.sessions()[session_index])
                 .collect();
-            Some((Column::State, group_name_line(group_row, &members)))
+            let is_pinned = app.is_group_row_pinned(group_row);
+            Some((
+                Column::State,
+                group_name_line(group_row, &members, is_pinned),
+            ))
         }
         TableRow::Subagent(subagent_row) => {
             let subagent =
@@ -355,7 +360,7 @@ fn group_table_row(app: &App, group_row: &GroupRow, columns: &[Column]) -> Row<'
     Row::new(cells.collect::<Vec<_>>())
 }
 
-fn group_name_line(group_row: &GroupRow, members: &[&Session]) -> Line<'static> {
+fn group_name_line(group_row: &GroupRow, members: &[&Session], is_pinned: bool) -> Line<'static> {
     let marker = if group_row.is_expanded {
         EXPANDED_MARKER
     } else {
@@ -371,15 +376,18 @@ fn group_name_line(group_row: &GroupRow, members: &[&Session]) -> Line<'static> 
         .iter()
         .filter(|session| session.attention.is_inbox())
         .count();
-    let mut spans = vec![
-        marker.into(),
+    let mut spans = vec![marker.into()];
+    if is_pinned {
+        spans.push(Span::styled(PINNED_MARKER, Style::new().fg(Color::Yellow)));
+    }
+    spans.extend([
         group_row.group.label.clone().bold(),
         format!(
             "  {session_count} {session_noun}{SUMMARY_SEPARATOR}{}{SUMMARY_SEPARATOR}",
             header::total_cost(members)
         )
         .dim(),
-    ];
+    ]);
     let inbox = format!("{inbox_count} need you");
     spans.push(if inbox_count > 0 {
         inbox.red().bold()
@@ -612,11 +620,17 @@ impl CellContext<'_> {
 
     fn name_line(&self) -> Line<'static> {
         let session = self.session;
-        let name = match session.title.as_deref() {
-            Some(title) => highlighted(title, self.session_match.highlights(Field::Title)),
-            None => highlighted(&session.name, self.session_match.highlights(Field::Name)),
+        let name = match (session.nickname.as_deref(), session.title.as_deref()) {
+            (Some(nickname), _) => {
+                highlighted(nickname, self.session_match.highlights(Field::Nickname))
+            }
+            (None, Some(title)) => highlighted(title, self.session_match.highlights(Field::Title)),
+            (None, None) => highlighted(&session.name, self.session_match.highlights(Field::Name)),
         };
         let mut spans = vec![Span::raw(self.fold_marker())];
+        if self.app.is_session_row_pinned(self.session_row) {
+            spans.push(Span::styled(PINNED_MARKER, Style::new().fg(Color::Yellow)));
+        }
         if !session.collect_errors.is_empty() {
             spans.push(Span::styled("! ", Style::new().fg(Color::LightRed).bold()));
         }

@@ -62,6 +62,8 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
             prompt_answer_binding("a", "allow a permission prompt once"),
             prompt_answer_binding("D", "deny a permission prompt"),
             binding("x", "kill the selected session"),
+            binding("p", "pin or unpin a top-level row (this view only)"),
+            binding("r", "set a nickname for the session; empty clears it"),
         ],
     },
     KeyGroup {
