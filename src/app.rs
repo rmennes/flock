@@ -114,6 +114,8 @@ pub struct KillRequest {
     pub session_name: String,
     pub pid: u32,
     pub process_start_time: String,
+    /// Set when the kill was asked from a subagent row; the whole session still dies.
+    pub subagent_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,6 +323,7 @@ impl App {
         if key.kind != KeyEventKind::Press {
             return;
         }
+        self.clear_finished_action_status();
         if is_ctrl(key, 'c') {
             self.should_quit = true;
             return;
@@ -428,6 +431,16 @@ impl App {
             ),
         };
         self.show_action_status(kind, message);
+    }
+
+    fn clear_finished_action_status(&mut self) {
+        let is_running = self
+            .action_status
+            .as_ref()
+            .is_some_and(|status| status.kind == ActionStatusKind::Running);
+        if !is_running {
+            self.action_status = None;
+        }
     }
 
     /// The outcome of the latest jump or kill, until it is a few seconds old. A running
@@ -600,6 +613,10 @@ impl App {
             .is_some_and(|session| target.text_for(session).is_some())
     }
 
+    pub fn can_fold_selected_session(&self) -> bool {
+        matches!(self.selected_row(), Some(TableRow::Session(row)) if row.fold != Fold::Leaf)
+    }
+
     pub fn can_dismiss_selected(&self) -> bool {
         self.is_tracking_unread()
             && self
@@ -659,7 +676,7 @@ impl App {
         }
     }
 
-    /// A subagent runs inside its session's process, so it cannot be killed on its own.
+    /// A subagent runs inside its session's process, so killing one means killing its session.
     fn ask_to_kill_selected(&mut self) {
         let Some(session) = self.session_to_kill() else {
             let message = "select a single session to kill".to_owned();
@@ -678,6 +695,9 @@ impl App {
             session_name: session.name.clone(),
             pid: session.pid,
             process_start_time,
+            subagent_name: self
+                .selected_subagent()
+                .map(|subagent| subagent.agent_type.clone()),
         });
     }
 
@@ -698,7 +718,9 @@ impl App {
             return self.report_no_live_session();
         };
         let Some(template) = &self.open_command else {
-            let message = "set [actions] open_command in the config to open directories".to_owned();
+            let message =
+                "o needs [actions] open_command in config.toml, e.g. open_command = \"goland {dir}\""
+                    .to_owned();
             return self.show_action_status(ActionStatusKind::Failed, message);
         };
         let request = ActionRequest {
@@ -761,7 +783,7 @@ impl App {
         self.is_copy_menu_open = false;
         self.requested_action = Some(ActionRequest {
             task: ActionTask::Copy(text),
-            success_message: "copied".to_owned(),
+            success_message: format!("copied {}", target.noun()),
         });
     }
 
@@ -1165,13 +1187,24 @@ impl App {
 
     fn dismiss_selected_if_unread(&mut self) {
         if !self.can_dismiss_selected() {
-            return;
+            return self.explain_refused_dismiss();
         }
         let neighbour = self.identity_of_neighbouring_session_row();
         self.mark_selected_session_seen();
         if neighbour.is_some() {
             self.reselect(neighbour);
         }
+    }
+
+    fn explain_refused_dismiss(&mut self) {
+        let message = if !self.is_tracking_unread() {
+            "unread tracking is off (track_unread)".to_owned()
+        } else if let Some(session) = self.selected_session() {
+            format!("{} is not unread", session.name)
+        } else {
+            "select a session to dismiss it".to_owned()
+        };
+        self.show_action_status(ActionStatusKind::Failed, message);
     }
 
     /// The row after the selected session's rows, or the one before them when it is last.
@@ -2912,6 +2945,7 @@ mod tests {
             session_name: session_name.into(),
             pid,
             process_start_time: START_TIME.into(),
+            subagent_name: None,
         }
     }
 
@@ -2976,7 +3010,11 @@ mod tests {
 
         app.handle_key(press(KeyCode::Char('x')));
 
-        assert_eq!(app.kill_confirmation(), Some(&kill_request("busy", 33)));
+        let expected = KillRequest {
+            subagent_name: Some("Explore".into()),
+            ..kill_request("busy", 33)
+        };
+        assert_eq!(app.kill_confirmation(), Some(&expected));
     }
 
     #[test]
@@ -3146,6 +3184,7 @@ mod tests {
             session_name: "s1".into(),
             pid: 1,
             process_start_time: "t".into(),
+            subagent_name: None,
         });
 
         app.handle_key(press(KeyCode::Char('3')));
@@ -3303,6 +3342,117 @@ mod tests {
         app.finish_action(&request, Ok(()));
 
         assert_eq!(status_message(&app).as_deref(), Some("copied"));
+    }
+
+    #[test]
+    fn a_key_press_clears_a_succeeded_status() {
+        let mut app = app_with_sessions(1);
+        finished_jump_status(&mut app, Ok(JumpOutcome::Focused));
+
+        app.handle_key(press(KeyCode::Char('j')));
+
+        assert_eq!(app.action_status(Instant::now()), None);
+    }
+
+    #[test]
+    fn a_key_press_clears_a_failed_status() {
+        let mut app = app_with_sessions(1);
+        finished_jump_status(&mut app, Err(anyhow::anyhow!("no such pane")));
+
+        app.handle_key(press(KeyCode::Char('j')));
+
+        assert_eq!(app.action_status(Instant::now()), None);
+    }
+
+    #[test]
+    fn a_running_status_survives_a_key_press() {
+        let mut app = app_with_sessions(2);
+        app.handle_key(press(KeyCode::Enter));
+
+        app.handle_key(press(KeyCode::Char('j')));
+
+        let status = app.action_status(Instant::now()).expect("running status");
+        assert_eq!(status.kind, ActionStatusKind::Running);
+    }
+
+    #[test]
+    fn the_key_that_produces_a_status_keeps_it() {
+        let mut app = app_with_sessions(1);
+        finished_jump_status(&mut app, Ok(JumpOutcome::Focused));
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        let message = status_message(&app).expect("a refusal");
+        assert!(message.contains("open_command"), "{message}");
+    }
+
+    #[test]
+    fn a_key_release_leaves_the_status_alone() {
+        let mut app = app_with_sessions(1);
+        finished_jump_status(&mut app, Ok(JumpOutcome::Focused));
+        let release = KeyEvent::new_with_kind(
+            KeyCode::Char('j'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        );
+
+        app.handle_key(release);
+
+        assert!(app.action_status(Instant::now()).is_some());
+    }
+
+    #[test]
+    fn each_copy_target_names_what_was_copied() {
+        let mut app = app_with(vec![Session {
+            git_branch: Some("main".into()),
+            pr_url: Some("https://github.com/acme/app/pull/1".into()),
+            ..session("a")
+        }]);
+        let mut messages = Vec::new();
+
+        for target in CopyTarget::ALL {
+            app.handle_key(press(KeyCode::Char('y')));
+            app.handle_key(press(KeyCode::Char(target.key())));
+            let request = app.take_action_request().expect("a copy is requested");
+            messages.push(request.success_message);
+        }
+
+        assert_eq!(
+            messages,
+            [
+                "copied path",
+                "copied branch",
+                "copied PR URL",
+                "copied cd command"
+            ]
+        );
+    }
+
+    #[test]
+    fn dismissing_a_session_that_is_not_unread_says_so() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_existing_file(&directory);
+        let working = Session {
+            attention: Attention::Working,
+            ..finished("a", 100)
+        };
+        let mut app = tracking_app(&directory, vec![vec![working]]);
+
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_eq!(status_message(&app).as_deref(), Some("a is not unread"));
+    }
+
+    #[test]
+    fn dismissing_without_unread_tracking_names_the_option() {
+        let mut app = app_with(vec![finished("a", 100)]);
+
+        app.handle_key(press(KeyCode::Char('d')));
+
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("unread tracking is off (track_unread)")
+        );
     }
 
     #[test]

@@ -66,6 +66,14 @@ impl App {
         self.is_pinned(&row.group.key)
     }
 
+    pub fn can_pin_selected(&self) -> bool {
+        self.marks_store.is_some() && self.selected_pin_key().is_some()
+    }
+
+    pub fn can_rename_selected(&self) -> bool {
+        self.marks_store.is_some() && matches!(self.selected_row(), Some(TableRow::Session(_)))
+    }
+
     pub(super) fn handle_pin_key(&mut self) {
         let Some(pin_key) = self.selected_pin_key() else {
             self.show_action_status(ActionStatusKind::Failed, NOT_PINNABLE_MESSAGE.to_owned());
@@ -159,7 +167,9 @@ impl App {
         let selected = self.selected_row_identity();
         self.rebuild_rows();
         self.reselect(selected);
-        if let Some(session) = self
+        if rename.input.text().trim().is_empty() {
+            self.show_action_status(ActionStatusKind::Succeeded, "nickname cleared".to_owned());
+        } else if let Some(session) = self
             .sessions
             .iter()
             .find(|session| session.session_id == rename.session_id)
