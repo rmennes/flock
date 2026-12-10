@@ -2,6 +2,7 @@ mod columns;
 mod folding;
 mod grouping;
 mod panel_visibility;
+mod prompt_answers;
 mod rows;
 mod sorting;
 mod subagent_tree;
@@ -16,11 +17,13 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 pub use columns::{Column, EnabledColumns};
 pub use grouping::Repository;
 pub use panel_visibility::{Panel, PanelVisibility};
+pub use prompt_answers::DecisionRequest;
 pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
 pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_total_tokens};
 pub use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 
+use crate::approval::Decision;
 use crate::cost_ledger::{CostLedger, CostSummary, Day};
 use crate::jump::JumpOutcome;
 use crate::model::{Attention, Location, Session, Subagent};
@@ -72,6 +75,9 @@ pub struct App {
     kill_confirmation: Option<KillRequest>,
     requested_kill: Option<KillRequest>,
     action_status: Option<ActionStatus>,
+    can_answer_prompts: bool,
+    requested_decision: Option<DecisionRequest>,
+    is_sending_decision: bool,
     should_exit_on_jump: bool,
     should_quit: bool,
 }
@@ -163,6 +169,9 @@ impl App {
             kill_confirmation: None,
             requested_kill: None,
             action_status: None,
+            can_answer_prompts: false,
+            requested_decision: None,
+            is_sending_decision: false,
             should_exit_on_jump: false,
             should_quit: false,
         }
@@ -170,6 +179,12 @@ impl App {
 
     pub fn with_view(mut self, view: ViewMode) -> Self {
         self.view = view;
+        self
+    }
+
+    /// Binds `a` and `D` to allow or deny the selected session's permission prompt.
+    pub fn with_approval_from_dashboard(mut self, can_answer_prompts: bool) -> Self {
+        self.can_answer_prompts = can_answer_prompts;
         self
     }
 
@@ -573,6 +588,8 @@ impl App {
             KeyCode::Tab | KeyCode::Char('i') => self.open_detail_view(),
             KeyCode::Enter => self.activate_selected(),
             KeyCode::Char('x') => self.ask_to_kill_selected(),
+            KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
+            KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
             KeyCode::Char(typed) => {
                 if let Some(panel) = Panel::from_digit(typed) {
                     self.toggle_panel(panel);
@@ -743,6 +760,8 @@ impl App {
             KeyCode::Enter => self.request_jump_to_selected(),
             KeyCode::Char('?') => self.is_help_open = true,
             KeyCode::Char('x') => self.ask_to_kill_selected(),
+            KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
+            KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
             KeyCode::PageDown => self.scroll_detail_view_by(page_height),

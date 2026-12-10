@@ -1,9 +1,22 @@
+use super::PromptKey;
 use super::command::{self, CommandLine};
 
 const CMUX_APP_BUNDLE_ID: &str = "com.cmuxterm.app";
 
 pub fn focus(workspace_id: &str) -> anyhow::Result<()> {
     command::run_all(&focus_commands(workspace_id))
+}
+
+pub fn send_key(workspace_id: &str, key: PromptKey) -> anyhow::Result<()> {
+    send_key_command(workspace_id, key).run()?;
+    Ok(())
+}
+
+fn send_key_command(workspace_id: &str, key: PromptKey) -> CommandLine {
+    CommandLine::new(
+        "cmux",
+        ["send-key", "--workspace", workspace_id, key.name()],
+    )
 }
 
 fn focus_commands(workspace_id: &str) -> Vec<CommandLine> {
@@ -16,6 +29,14 @@ fn focus_commands(workspace_id: &str) -> Vec<CommandLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_key_command_targets_the_workspace() {
+        assert_eq!(
+            send_key_command("ws-1", PromptKey::Deny).to_string(),
+            "cmux send-key --workspace ws-1 escape"
+        );
+    }
 
     #[test]
     fn focus_commands_select_the_workspace_and_raise_the_app() {

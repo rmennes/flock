@@ -44,7 +44,11 @@ fn hidden_panel_request_summary(app: &App) -> Option<String> {
     if app.panel_visibility().is_visible(Panel::Detail) || app.detail_view().is_some() {
         return None;
     }
-    pending_request_view::summary(app.selected_session()?)
+    let summary = pending_request_view::summary(app.selected_session()?)?;
+    match app.approval_hints(Instant::now()) {
+        Some(hints) => Some(format!("{hints}  {summary}")),
+        None => Some(summary),
+    }
 }
 
 fn render_key_hints(frame: &mut Frame, area: Rect, app: &App) {
@@ -87,13 +91,15 @@ fn panel_strip(visibility: PanelVisibility) -> Line<'static> {
 
 /// Ordered so the hints that clip first on an 80-column terminal are the least needed.
 fn key_hints(app: &App) -> String {
-    let mut hints = if app.detail_view().is_some() {
+    let mut hints: Vec<&str> = if app.detail_view().is_some() {
         vec!["? help", "esc back", "j/k scroll", "enter jump"]
     } else if app.search_query().is_some() {
         return SEARCH_KEY_HINTS.to_owned();
     } else {
         browse_hints(app)
     };
+    let approval_hints = app.approval_hints(Instant::now());
+    hints.extend(approval_hints.as_deref());
     if app.can_kill_selected() {
         hints.push("x kill");
     }

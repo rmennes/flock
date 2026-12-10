@@ -14,7 +14,7 @@ abtop solves the *overview* part well, and flock takes it as its main inspiratio
 
 ## Mental model
 
-flock is a read-mostly observer. Each refresh, it combines several local signals into a single view of every session. It never writes to an agent's input; the only thing it ever does to an agent is an explicit, confirmed [action](#actions) such as killing it.
+flock is a read-mostly observer. Each refresh, it combines several local signals into a single view of every session. It does not write to an agent's input unless the user opts into [answering permission prompts](#answering-permission-prompts); the only other thing it does to an agent is an explicit, confirmed [action](#actions) such as killing it.
 
 ```mermaid
 flowchart LR
@@ -160,13 +160,28 @@ Besides jumping, flock can act on the selected session, the way abtop can. Actio
 
 Before signalling, flock checks that the process ID still belongs to the process it discovered. A process that exited in the meantime may have had its ID reused, and flock must never signal an unrelated process. The result appears on the status line, and the session drops out of the table on the next refresh.
 
+### Answering permission prompts
+
+Jumping to a window just to press "yes" is the most common reason to leave the dashboard, so an opt-in setting lets the user allow or deny the selected session's prompt in place. It is the only case where flock writes to an agent's input, which is why it is off by default and why it has no confirmation step but several guards instead.
+
+The answer is a single key sent to the terminal host the agent runs in, through the same adapter seam jumping uses. Allow presses the prompt's first option, so it can only ever allow one call; widening options such as "don't ask again" are never chosen. Deny presses Escape, which rejects the prompt and stops the turn, rather than trying to find a numbered "No".
+
+The guards exist because the transcript does not say which call a prompt belongs to, and the terminal moves on without warning:
+
+- Exactly one pending call must be identified; otherwise flock does not guess.
+- The user must be able to read the request, in the panel, the full detail view or the footer summary.
+- A request cut off at the size cap cannot be allowed until the full detail view is open. Denying is always safe, so it stays available.
+- Just before sending, the session is read again and must still wait on the same call the user saw.
+
+Every outcome, including a refusal or an adapter failure, shows in the footer.
+
 ## Key decisions
 
 - **New codebase, abtop as reference.** flock is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.
 - **Claude Code only in v1.** Provider logic sits behind a provider abstraction, so Codex and OpenCode can follow. Claude is the only agent with an authoritative waiting signal today.
 - **Alerts live in the TUI, with opt-in notifications.** The inbox count and highlighting are the alert. Desktop notifications are off by default and only run inside the open dashboard: no daemon, so flock stays passive unless asked. They wait out a grace period, stay silent while the terminal has focus, and coalesce sessions that come due together. Commands run without a shell so session names are never interpreted as syntax.
 - **No hooks in v1.** The session file already reports why an agent is waiting, so flock needs no changes to the user's Claude settings.
-- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit, confirmed key press. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
+- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
 - **Estimated cost, labelled as such.** A live per-message estimate beats an exact number that only appears after the session ends.
 
 ## Out of scope for v1

@@ -1,0 +1,469 @@
+//! Answering the selected session's permission prompt from the dashboard.
+
+use std::time::Instant;
+
+use super::{ActionStatusKind, App, Panel, TableRow};
+use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestView};
+use crate::model::{Location, Session};
+
+/// An answer the event loop should send off the UI thread, then report with
+/// [`App::finish_decision`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionRequest {
+    pub session_name: String,
+    pub location: Location,
+    pub decision: Decision,
+}
+
+impl App {
+    pub fn can_answer_prompts(&self) -> bool {
+        self.can_answer_prompts
+    }
+
+    /// Hands the event loop the answer that passed every guard, if any.
+    pub fn take_decision_request(&mut self) -> Option<DecisionRequest> {
+        self.requested_decision.take()
+    }
+
+    pub fn finish_decision(&mut self, request: &DecisionRequest, result: anyhow::Result<()>) {
+        self.is_sending_decision = false;
+        let (kind, message) = match result {
+            Ok(()) => (
+                ActionStatusKind::Succeeded,
+                format!("{} {}", request.decision.past_tense(), request.session_name),
+            ),
+            Err(error) => (
+                ActionStatusKind::Failed,
+                format!(
+                    "{} {} failed: {error:#}",
+                    request.decision.verb(),
+                    request.session_name
+                ),
+            ),
+        };
+        self.show_action_status(kind, message);
+    }
+
+    /// The footer hints for answering the selected session's prompt; `None` when the option
+    /// is off or the selected row has no prompt.
+    pub fn approval_hints(&self, now: Instant) -> Option<String> {
+        if !self.can_answer_prompts {
+            return None;
+        }
+        approval::footer_hints(
+            self.check_selected_request(Decision::Allow, now),
+            self.check_selected_request(Decision::Deny, now),
+        )
+    }
+
+    pub(super) fn answer_selected(&mut self, decision: Decision) {
+        if self.is_sending_decision {
+            return;
+        }
+        let displayed = match self.check_selected_request(decision, Instant::now()) {
+            Ok(displayed) => displayed,
+            Err(refusal) => return self.refuse(refusal.to_string()),
+        };
+        match self.reread_session_for(&displayed) {
+            Ok(session) => self.send_decision(decision, session),
+            Err(message) => self.refuse(message),
+        }
+    }
+
+    fn check_selected_request(
+        &self,
+        decision: Decision,
+        now: Instant,
+    ) -> Result<DisplayedRequest, Refusal> {
+        let Some(TableRow::Session(_)) = self.selected_row() else {
+            return Err(Refusal::NoSessionRowSelected);
+        };
+        let session = self
+            .selected_session()
+            .ok_or(Refusal::NoSessionRowSelected)?;
+        let view = RequestView {
+            is_on_screen: self.is_request_on_screen(now),
+            is_full_detail_view: self.detail_view.is_some(),
+        };
+        approval::check_displayed(session, view, decision)
+    }
+
+    /// The panel or full view shows the request, and with the panel hidden the footer
+    /// summary does unless a message of higher rank takes the line.
+    fn is_request_on_screen(&self, now: Instant) -> bool {
+        self.detail_view.is_some()
+            || self.panel_visibility.is_visible(Panel::Detail)
+            || !self.is_footer_occupied(now)
+    }
+
+    fn is_footer_occupied(&self, now: Instant) -> bool {
+        self.kill_confirmation.is_some()
+            || self.action_status(now).is_some()
+            || self.refresh_error.is_some()
+            || self.seen_error.is_some()
+            || self.cost_error.is_some()
+            || self.watch_error.is_some()
+    }
+
+    /// Reads the sessions again, so a prompt replaced a moment before the key press is
+    /// caught, and returns the session as it is now.
+    fn reread_session_for(&mut self, displayed: &DisplayedRequest) -> Result<Session, String> {
+        self.refresh();
+        if let Some(error) = &self.refresh_error {
+            return Err(format!("can't re-read the session: {error}"));
+        }
+        let session = self
+            .sessions
+            .iter()
+            .find(|session| session.session_id == displayed.session_id);
+        approval::check_unchanged(session, displayed).map_err(|refusal| refusal.to_string())?;
+        session
+            .cloned()
+            .ok_or_else(|| Refusal::RequestChanged.to_string())
+    }
+
+    fn send_decision(&mut self, decision: Decision, session: Session) {
+        self.show_action_status(
+            ActionStatusKind::Running,
+            format!("sending {} to {}…", decision.verb(), session.name),
+        );
+        self.is_sending_decision = true;
+        self.requested_decision = Some(DecisionRequest {
+            session_name: session.name,
+            location: session.location,
+            decision,
+        });
+    }
+
+    fn refuse(&mut self, message: String) {
+        self.show_action_status(ActionStatusKind::Failed, message);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::*;
+    use crate::app::PanelVisibility;
+    use crate::model::Attention;
+    use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
+    use crate::provider::Provider;
+
+    struct ScriptedProvider(VecDeque<Vec<Session>>);
+
+    impl Provider for ScriptedProvider {
+        fn name(&self) -> &'static str {
+            "scripted"
+        }
+
+        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+            if self.0.len() > 1 {
+                return Ok(self.0.pop_front().unwrap_or_default());
+            }
+            Ok(self.0.front().cloned().unwrap_or_default())
+        }
+    }
+
+    fn press(letter: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE)
+    }
+
+    fn pending(tool_use_id: &str, is_truncated: bool) -> PendingRequests {
+        PendingRequests::One(PendingRequest {
+            tool_use_id: tool_use_id.into(),
+            tool_name: "Bash".into(),
+            origin: RequestOrigin::MainThread,
+            detail: RequestDetail::Raw("ls".into()),
+            is_truncated,
+        })
+    }
+
+    fn waiting_session(pending_requests: PendingRequests) -> Session {
+        Session {
+            session_id: "s1".into(),
+            name: "web".into(),
+            attention: Attention::NeedsPermission,
+            location: Location::Tmux { pane: "%1".into() },
+            pending_requests,
+            ..Session::default()
+        }
+    }
+
+    fn app_showing(batches: Vec<Vec<Session>>) -> App {
+        let mut app = App::new(vec![Box::new(ScriptedProvider(batches.into()))])
+            .with_approval_from_dashboard(true);
+        app.refresh();
+        app
+    }
+
+    fn app_with_session(session: Session) -> App {
+        app_showing(vec![vec![session]])
+    }
+
+    fn status_message(app: &App) -> String {
+        app.action_status(Instant::now())
+            .expect("a status is shown")
+            .message
+            .clone()
+    }
+
+    #[test]
+    fn allow_hands_the_event_loop_an_allow_for_the_selected_session() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+
+        app.handle_key(press('a'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(DecisionRequest {
+                session_name: "web".into(),
+                location: Location::Tmux { pane: "%1".into() },
+                decision: Decision::Allow,
+            })
+        );
+    }
+
+    #[test]
+    fn capital_d_hands_the_event_loop_a_deny() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+
+        app.handle_key(press('D'));
+
+        let request = app.take_decision_request().expect("deny is requested");
+        assert_eq!(request.decision, Decision::Deny);
+    }
+
+    #[test]
+    fn lowercase_d_does_not_deny() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+
+        app.handle_key(press('d'));
+
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn the_keys_do_nothing_unless_the_option_is_on() {
+        let mut app = App::new(vec![Box::new(ScriptedProvider(
+            vec![vec![waiting_session(pending("t1", false))]].into(),
+        ))]);
+        app.refresh();
+
+        app.handle_key(press('a'));
+        app.handle_key(press('D'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(app.action_status(Instant::now()), None);
+        assert_eq!(app.approval_hints(Instant::now()), None);
+    }
+
+    #[test]
+    fn a_request_replaced_since_it_was_displayed_is_not_answered() {
+        let mut app = app_showing(vec![
+            vec![waiting_session(pending("t1", false))],
+            vec![waiting_session(pending("t2", false))],
+        ]);
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "request changed — review it");
+    }
+
+    #[test]
+    fn a_session_that_stopped_waiting_since_it_was_displayed_is_not_answered() {
+        let moved_on = Session {
+            attention: Attention::Working,
+            ..waiting_session(PendingRequests::None)
+        };
+        let mut app = app_showing(vec![
+            vec![waiting_session(pending("t1", false))],
+            vec![moved_on],
+        ]);
+
+        app.handle_key(press('D'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "request changed — review it");
+    }
+
+    #[test]
+    fn several_pending_calls_are_not_answered() {
+        let mut app = app_with_session(waiting_session(PendingRequests::Several { count: 2 }));
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "can't read request · enter to jump");
+    }
+
+    #[test]
+    fn an_unreadable_request_is_not_answered() {
+        let mut app = app_with_session(waiting_session(PendingRequests::None));
+
+        app.handle_key(press('D'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "can't read request · enter to jump");
+    }
+
+    #[test]
+    fn a_terminal_without_key_support_is_not_answered() {
+        let session = Session {
+            location: Location::ITerm {
+                tty: "/dev/ttys001".into(),
+            },
+            ..waiting_session(pending("t1", false))
+        };
+        let mut app = app_with_session(session);
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            status_message(&app),
+            "can't answer prompts in this terminal · enter to jump"
+        );
+    }
+
+    #[test]
+    fn a_truncated_request_cannot_be_allowed_from_the_dashboard() {
+        let mut app = app_with_session(waiting_session(pending("t1", true)));
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            status_message(&app),
+            "request is cut off · tab to see it all before allowing"
+        );
+    }
+
+    #[test]
+    fn a_truncated_request_can_be_denied_from_the_dashboard() {
+        let mut app = app_with_session(waiting_session(pending("t1", true)));
+
+        app.handle_key(press('D'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_truncated_request_can_be_allowed_from_the_full_detail_view() {
+        let mut app = app_with_session(waiting_session(pending("t1", true)));
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_hidden_panel_still_allows_while_the_footer_summary_shows_the_request() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)))
+            .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_hidden_panel_refuses_while_a_footer_message_covers_the_summary() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)))
+            .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
+        app.report_watch_error(&anyhow::anyhow!("boom"));
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            status_message(&app),
+            "request not on screen · show the detail panel or press tab"
+        );
+    }
+
+    #[test]
+    fn a_second_answer_waits_until_the_first_one_finished() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+        app.handle_key(press('a'));
+        let first = app.take_decision_request().expect("first answer");
+
+        app.handle_key(press('D'));
+        assert_eq!(app.take_decision_request(), None);
+        app.finish_decision(&first, Ok(()));
+        app.handle_key(press('D'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_selected_subagent_row_is_not_answered() {
+        let mut session = waiting_session(pending("t1", false));
+        session.subagents = vec![crate::model::Subagent::default()];
+        let mut app = app_with_session(session);
+        app.handle_key(press('l'));
+        app.handle_key(press('j'));
+        assert!(app.selected_subagent().is_some());
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn a_sent_answer_is_reported_in_the_footer() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+        app.handle_key(press('a'));
+        let request = app.take_decision_request().expect("allow is requested");
+
+        app.finish_decision(&request, Ok(()));
+
+        assert_eq!(status_message(&app), "allowed web");
+    }
+
+    #[test]
+    fn an_adapter_failure_is_reported_in_the_footer() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+        app.handle_key(press('D'));
+        let request = app.take_decision_request().expect("deny is requested");
+
+        app.finish_decision(&request, Err(anyhow::anyhow!("tmux failed")));
+
+        assert_eq!(status_message(&app), "deny web failed: tmux failed");
+    }
+
+    #[test]
+    fn hints_offer_both_answers_when_the_guards_pass() {
+        let app = app_with_session(waiting_session(pending("t1", false)));
+
+        assert_eq!(
+            app.approval_hints(Instant::now()).as_deref(),
+            Some("a allow  D deny")
+        );
+    }
+
+    #[test]
+    fn hints_offer_only_deny_for_a_truncated_request() {
+        let app = app_with_session(waiting_session(pending("t1", true)));
+
+        let hints = app.approval_hints(Instant::now()).expect("hints");
+
+        assert!(hints.starts_with("D deny"), "{hints}");
+        assert!(!hints.contains("a allow"), "{hints}");
+    }
+
+    #[test]
+    fn hints_are_absent_for_a_session_that_is_not_waiting_for_permission() {
+        let working = Session {
+            attention: Attention::Working,
+            ..waiting_session(PendingRequests::None)
+        };
+        let app = app_with_session(working);
+
+        assert_eq!(app.approval_hints(Instant::now()), None);
+    }
+}

@@ -5,6 +5,7 @@ mod command;
 mod iterm;
 mod jetbrains;
 mod locate;
+mod prompt_key;
 mod rex;
 mod tmux;
 
@@ -13,6 +14,7 @@ use std::path::Path;
 use anyhow::bail;
 
 pub use locate::{Environment, LiveProcessTable, ProcessTable, locate_in};
+pub use prompt_key::{PromptKey, send_prompt_key, supports_prompt_keys};
 
 use crate::model::Location;
 use command::CommandLine;

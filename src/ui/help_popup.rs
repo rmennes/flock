@@ -15,6 +15,7 @@ struct KeyBinding {
     keys: &'static str,
     action: &'static str,
     needs_unread_tracking: bool,
+    needs_prompt_answers: bool,
 }
 
 struct KeyGroup {
@@ -27,6 +28,14 @@ const fn binding(keys: &'static str, action: &'static str) -> KeyBinding {
         keys,
         action,
         needs_unread_tracking: false,
+        needs_prompt_answers: false,
+    }
+}
+
+const fn prompt_answer_binding(keys: &'static str, action: &'static str) -> KeyBinding {
+    KeyBinding {
+        needs_prompt_answers: true,
+        ..binding(keys, action)
     }
 }
 
@@ -48,7 +57,10 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
                 keys: "d",
                 action: "dismiss an unread session without jumping",
                 needs_unread_tracking: true,
+                needs_prompt_answers: false,
             },
+            prompt_answer_binding("a", "allow a permission prompt once"),
+            prompt_answer_binding("D", "deny a permission prompt"),
             binding("x", "kill the selected session"),
         ],
     },
@@ -82,6 +94,8 @@ const DETAIL_KEY_GROUPS: &[KeyGroup] = &[
         title: "Sessions",
         bindings: &[
             binding("enter", "jump to the agent"),
+            prompt_answer_binding("a", "allow a permission prompt once"),
+            prompt_answer_binding("D", "deny a permission prompt"),
             binding("x", "kill the session"),
         ],
     },
@@ -133,6 +147,7 @@ fn help_lines(app: &App) -> Vec<Line<'static>> {
                 .bindings
                 .iter()
                 .filter(|binding| !binding.needs_unread_tracking || app.is_tracking_unread())
+                .filter(|binding| !binding.needs_prompt_answers || app.can_answer_prompts())
                 .map(|binding| binding_line(binding, key_column_width)),
         );
     }
