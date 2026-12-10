@@ -6,15 +6,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io, process};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::app::known_total_tokens;
 use crate::civil_date::{checked_days_from_civil, civil_from_days, days_from_civil};
-use crate::model::Session;
+use crate::model::{EpochMillis, Session};
 use crate::seen;
 
 const FORMAT_VERSION: u32 = 1;
@@ -31,11 +29,7 @@ pub struct Day(i64);
 
 impl Day {
     pub fn today() -> Self {
-        let millis_since_epoch = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock is after 1970")
-            .as_millis();
-        Self((millis_since_epoch / u128::from(MILLIS_PER_DAY)) as i64)
+        Self((EpochMillis::now().0 / MILLIS_PER_DAY) as i64)
     }
 
     pub fn from_ymd(year: i64, month: i64, day: i64) -> Self {
@@ -220,7 +214,7 @@ impl CostLedger {
     }
 
     fn record_unpriced(&mut self, session: &Session, today: Day) -> bool {
-        if known_total_tokens(session).is_none() {
+        if session.known_total_tokens().is_none() {
             return false;
         }
         let day = self.days.entry(today).or_default();

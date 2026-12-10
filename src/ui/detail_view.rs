@@ -60,13 +60,14 @@ fn split_screen(area: Rect) -> [Rect; 3] {
 }
 
 fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
-    let mut lines = pending_request_view::block_lines(session, format::now(), width, usize::MAX);
+    let mut lines =
+        pending_request_view::block_lines(session, EpochMillis::now(), width, usize::MAX);
     lines.extend(detail::stat_lines(
         session,
         app.repository_of(session),
         width,
     ));
-    lines.extend(state_lines(session, format::now()));
+    lines.extend(state_lines(session, EpochMillis::now()));
     lines.extend(chat_section(session, width));
     lines
 }

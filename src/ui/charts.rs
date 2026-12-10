@@ -87,11 +87,8 @@ impl StackedColumn {
         self.layer_tops.last().copied().unwrap_or(0)
     }
 
-    fn layer_at(&self, dot: usize) -> usize {
-        self.layer_tops
-            .iter()
-            .position(|&top| top > dot)
-            .expect("dot is below the column height")
+    fn layer_at(&self, dot: usize) -> Option<usize> {
+        self.layer_tops.iter().position(|&top| top > dot)
     }
 }
 
@@ -111,8 +108,10 @@ fn graph_cell(
         return Span::raw(glyph);
     }
     let highest_dot = taller.height().min(lowest_dot + DOTS_PER_CELL_ROW) - 1;
-    let colour = layers[taller.layer_at(highest_dot)].colour;
-    Span::styled(glyph, Style::new().fg(colour))
+    let Some(layer_index) = taller.layer_at(highest_dot) else {
+        return Span::raw(glyph);
+    };
+    Span::styled(glyph, Style::new().fg(layers[layer_index].colour))
 }
 
 fn braille_cell(left_height: usize, right_height: usize, lowest_dot: usize) -> char {
@@ -125,7 +124,7 @@ fn braille_cell(left_height: usize, right_height: usize, lowest_dot: usize) -> c
             pattern |= right_bit;
         }
     }
-    char::from_u32(pattern).expect("braille patterns are valid chars")
+    char::from_u32(pattern).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 pub fn meter(percent: f64, width: usize, colour: Color) -> Vec<Span<'static>> {

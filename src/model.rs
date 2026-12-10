@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Serialize, Serializer};
 
@@ -74,6 +75,16 @@ pub struct Session {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct EpochMillis(pub u64);
+
+impl EpochMillis {
+    pub fn now() -> Self {
+        // A clock set before 1970 reads as the epoch rather than crashing the dashboard.
+        let since_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        Self(since_epoch.as_millis() as u64)
+    }
+}
 
 /// Cumulative tokens across every reply in the session, subagents included.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -235,6 +246,18 @@ impl Attention {
 }
 
 impl Session {
+    pub fn display_name(&self) -> &str {
+        self.nickname
+            .as_deref()
+            .or(self.title.as_deref())
+            .unwrap_or(&self.name)
+    }
+
+    /// A session that has not recorded any tokens yet has no usage to show, rather than zero.
+    pub fn known_total_tokens(&self) -> Option<u64> {
+        Some(self.tokens.total()).filter(|&total| total > 0)
+    }
+
     /// A guess: the agent's last words end in a question to the user.
     pub fn ends_with_question(&self) -> bool {
         self.last_answer.as_deref().is_some_and(ends_with_question)

@@ -128,8 +128,8 @@ impl SortOrder {
                 f64::total_cmp,
             ),
             SortColumn::Tokens => self.compare_known(
-                known_total_tokens(left),
-                known_total_tokens(right),
+                left.known_total_tokens(),
+                right.known_total_tokens(),
                 Ord::cmp,
             ),
             SortColumn::Cost => self.compare_known(
@@ -185,19 +185,6 @@ impl SortOrder {
     }
 }
 
-pub fn display_name(session: &Session) -> &str {
-    session
-        .nickname
-        .as_deref()
-        .or(session.title.as_deref())
-        .unwrap_or(&session.name)
-}
-
-/// A session that has not recorded any tokens yet has no usage to show, rather than zero.
-pub fn known_total_tokens(session: &Session) -> Option<u64> {
-    Some(session.tokens.total()).filter(|&total| total > 0)
-}
-
 fn context_percent(session: &Session) -> Option<f64> {
     session.context.map(|context| context.percent())
 }
@@ -209,7 +196,7 @@ fn auto_compact_percent(session: &Session) -> Option<f64> {
 }
 
 fn name_key(session: &Session) -> String {
-    display_name(session).to_lowercase()
+    session.display_name().to_lowercase()
 }
 
 #[cfg(test)]

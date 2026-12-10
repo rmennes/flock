@@ -45,11 +45,13 @@ pub fn run(app: &mut App) -> anyhow::Result<()> {
         disable_focus_reporting_on_panic();
     }
     let result = run_event_loop(&mut terminal, app);
-    if is_reporting_focus {
-        disable_focus_reporting().ok();
-    }
+    let focus_restored = if is_reporting_focus {
+        disable_focus_reporting().context("disabling focus reporting")
+    } else {
+        Ok(())
+    };
     ratatui::restore();
-    result
+    result.and(focus_restored)
 }
 
 fn enable_focus_reporting() -> std::io::Result<()> {
@@ -63,6 +65,10 @@ fn disable_focus_reporting() -> std::io::Result<()> {
 fn disable_focus_reporting_on_panic() {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        #[expect(
+            clippy::unused_result_ok,
+            reason = "a panic hook has no caller to report to, and the panic message follows"
+        )]
         disable_focus_reporting().ok();
         previous_hook(info);
     }));
@@ -121,7 +127,7 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
 fn run_jump_in_background(request: JumpRequest, sender: Sender<LoopEvent>) {
     thread::spawn(move || {
         let outcome = jump::jump(&request.location, &request.cwd);
-        sender.send(LoopEvent::JumpFinished(outcome)).ok();
+        send_to_loop(&sender, LoopEvent::JumpFinished(outcome));
     });
 }
 
@@ -129,14 +135,14 @@ fn run_jump_in_background(request: JumpRequest, sender: Sender<LoopEvent>) {
 fn deliver_in_background(pending: PendingNotification, sender: Sender<LoopEvent>) {
     thread::spawn(move || {
         let result = pending.delivery.deliver(&pending.notification);
-        sender.send(LoopEvent::NotificationFinished(result)).ok();
+        send_to_loop(&sender, LoopEvent::NotificationFinished(result));
     });
 }
 
 fn send_decision_in_background(request: DecisionRequest, sender: Sender<LoopEvent>) {
     thread::spawn(move || {
         let result = jump::send_prompt_key(&request.location, request.decision.prompt_key());
-        sender.send(LoopEvent::DecisionSent(request, result)).ok();
+        send_to_loop(&sender, LoopEvent::DecisionSent(request, result));
     });
 }
 
@@ -168,17 +174,21 @@ fn handle_next_event(
 }
 
 /// Sending only fails once the event loop has returned, so the senders then just stop.
+fn send_to_loop(sender: &Sender<LoopEvent>, event: LoopEvent) -> bool {
+    sender.send(event).is_ok()
+}
+
 fn forward_terminal_events(sender: Sender<LoopEvent>) {
     thread::spawn(move || {
         loop {
             match event::read() {
                 Ok(terminal_event) => {
-                    if sender.send(LoopEvent::Terminal(terminal_event)).is_err() {
+                    if !send_to_loop(&sender, LoopEvent::Terminal(terminal_event)) {
                         return;
                     }
                 }
                 Err(error) => {
-                    sender.send(LoopEvent::TerminalFailed(error)).ok();
+                    send_to_loop(&sender, LoopEvent::TerminalFailed(error));
                     return;
                 }
             }
@@ -192,7 +202,7 @@ fn watch_sessions(app: &App, sender: Sender<LoopEvent>) -> anyhow::Result<Recomm
             Ok(_) => LoopEvent::SessionsChanged,
             Err(error) => LoopEvent::WatchFailed(error),
         };
-        sender.send(loop_event).ok();
+        send_to_loop(&sender, loop_event);
     })
     .context("starting file watcher")?;
     for path in app.watch_paths()? {

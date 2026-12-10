@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::rows::{GroupRow, SessionRow, TableRow};
-use super::{ActionStatusKind, App, ViewMode, display_name};
+use super::{ActionStatusKind, App, ViewMode};
 use crate::marks::{self, MarksStore};
 use crate::search::QueryInput;
 
@@ -174,7 +174,7 @@ impl App {
             .iter()
             .find(|session| session.session_id == rename.session_id)
         {
-            let message = format!("renamed to {}", display_name(session));
+            let message = format!("renamed to {}", session.display_name());
             self.show_action_status(ActionStatusKind::Succeeded, message);
         }
     }
