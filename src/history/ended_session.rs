@@ -1,0 +1,395 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+
+use super::transcript_ends::TranscriptEnds;
+use crate::model::EpochMillis;
+use crate::provider::claude::capped_text::CappedText;
+use crate::provider::claude::timestamp::parse_utc_timestamp;
+use crate::provider::claude::transcript::{single_line_excerpt, typed_text};
+use crate::provider::claude::transcript_line::{TranscriptLine, UserContent};
+
+const FIRST_PROMPT_MAX_CHARS: usize = 600;
+const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
+const REPLY_TEXT_SEPARATOR: &str = "\n\n";
+
+/// How a session's transcript ends. Guessed from the last entries, never known: the
+/// transcript does not say why a session stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    Finished,
+    Errored,
+    Interrupted,
+}
+
+impl Ending {
+    pub fn label(self) -> &'static str {
+        match self {
+            Ending::Finished => "finished",
+            Ending::Errored => "errored",
+            Ending::Interrupted => "interrupted",
+        }
+    }
+}
+
+/// What the history screen shows of one ended session, read from the two ends of its
+/// transcript.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EndedSession {
+    pub title: Option<String>,
+    pub first_prompt: Option<String>,
+    pub last_answer: Option<String>,
+    pub directory: Option<PathBuf>,
+    pub branch: Option<String>,
+    pub pr_url: Option<String>,
+    pub started_at: Option<EpochMillis>,
+    pub ended_at: Option<EpochMillis>,
+    pub ending: Option<Ending>,
+}
+
+impl EndedSession {
+    pub fn duration_millis(&self) -> Option<u64> {
+        self.ended_at?.0.checked_sub(self.started_at?.0)
+    }
+}
+
+pub fn read_ended_session(path: &Path) -> anyhow::Result<EndedSession> {
+    let ends = TranscriptEnds::read(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(summarize(&ends))
+}
+
+fn summarize(ends: &TranscriptEnds) -> EndedSession {
+    let mut session = EndedSession::default();
+    let head_lines = parse_lines(ends.head_lines());
+    let tail_lines = parse_lines(ends.tail_lines());
+    for line in &head_lines {
+        session.observe_head(line);
+    }
+    for line in &tail_lines {
+        session.observe_tail(line);
+    }
+    session.title = latest_title(&head_lines, &tail_lines);
+    session.ending = infer_ending(&tail_lines);
+    session
+}
+
+/// A title the user set beats one Claude generated; among equals the latest wins.
+fn latest_title(head_lines: &[TranscriptLine], tail_lines: &[TranscriptLine]) -> Option<String> {
+    let mut custom_title = None;
+    let mut ai_title = None;
+    for line in head_lines.iter().chain(tail_lines) {
+        custom_title = non_empty(line.custom_title.as_ref()).or(custom_title);
+        ai_title = non_empty(line.ai_title.as_ref()).or(ai_title);
+    }
+    custom_title.or(ai_title).cloned()
+}
+
+fn non_empty(title: Option<&String>) -> Option<&String> {
+    title.filter(|title| !title.is_empty())
+}
+
+fn parse_lines(lines: Vec<&[u8]>) -> Vec<TranscriptLine<'_>> {
+    lines
+        .into_iter()
+        .filter_map(TranscriptLine::parse)
+        .filter(|line| !line.is_sidechain)
+        .collect()
+}
+
+impl EndedSession {
+    fn observe_head(&mut self, line: &TranscriptLine) {
+        self.observe_metadata(line);
+        if self.started_at.is_none() {
+            self.started_at = timestamp_of(line);
+        }
+        if self.first_prompt.is_none() {
+            self.first_prompt = typed_prompt(line);
+        }
+    }
+
+    fn observe_tail(&mut self, line: &TranscriptLine) {
+        self.observe_metadata(line);
+        if let Some(timestamp) = timestamp_of(line) {
+            self.ended_at = Some(timestamp);
+        }
+        if let Some(answer) = answer_text(line) {
+            self.last_answer = Some(answer);
+        }
+        if let Some(pr_url) = &line.pr_url {
+            self.pr_url = Some(pr_url.clone());
+        }
+    }
+
+    fn observe_metadata(&mut self, line: &TranscriptLine) {
+        if let Some(directory) = line.cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
+            self.directory = Some(PathBuf::from(directory));
+        }
+        if let Some(branch) = line
+            .git_branch
+            .as_deref()
+            .filter(|branch| !branch.is_empty())
+        {
+            self.branch = Some(branch.to_owned());
+        }
+    }
+}
+
+fn timestamp_of(line: &TranscriptLine) -> Option<EpochMillis> {
+    parse_utc_timestamp(line.timestamp.as_deref()?)
+}
+
+fn typed_prompt(line: &TranscriptLine) -> Option<String> {
+    if line.kind != "user" || line.is_meta {
+        return None;
+    }
+    let content = line.user_message()?.content()?;
+    let typed = typed_text(&content)?;
+    Some(single_line_excerpt(&typed, FIRST_PROMPT_MAX_CHARS))
+}
+
+fn answer_text(line: &TranscriptLine) -> Option<String> {
+    if line.kind != "assistant" || line.is_api_error_message {
+        return None;
+    }
+    let message = line.assistant_message()?;
+    let blocks = message.blocks();
+    let texts: Vec<&str> = blocks
+        .iter()
+        .filter(|block| block.kind == "text")
+        .filter_map(|block| block.text.as_deref())
+        .collect();
+    if texts.is_empty() {
+        return None;
+    }
+    let mut answer = CappedText::new(LAST_ANSWER_MAX_BYTES);
+    answer.push_str(&texts.join(REPLY_TEXT_SEPARATOR));
+    Some(answer.as_str().to_owned())
+}
+
+/// Judges by the last user or assistant entry; everything else in a transcript is
+/// bookkeeping that follows a turn.
+fn infer_ending(tail_lines: &[TranscriptLine]) -> Option<Ending> {
+    let last_entry = tail_lines
+        .iter()
+        .rev()
+        .find(|line| line.kind == "user" || line.kind == "assistant")?;
+    if last_entry.kind == "assistant" {
+        return Some(ending_of_assistant_entry(last_entry));
+    }
+    if has_failed_tool_result(last_entry) {
+        return Some(Ending::Errored);
+    }
+    Some(Ending::Interrupted)
+}
+
+fn ending_of_assistant_entry(line: &TranscriptLine) -> Ending {
+    if line.is_api_error_message {
+        return Ending::Errored;
+    }
+    let stop_reason = line
+        .assistant_message()
+        .and_then(|message| message.stop_reason.map(|reason| reason.into_owned()));
+    match stop_reason.as_deref() {
+        Some("end_turn" | "stop_sequence") => Ending::Finished,
+        _ => Ending::Interrupted,
+    }
+}
+
+fn has_failed_tool_result(line: &TranscriptLine) -> bool {
+    let Some(UserContent::Blocks(blocks)) =
+        line.user_message().and_then(|message| message.content())
+    else {
+        return false;
+    };
+    blocks
+        .iter()
+        .any(|block| block.kind == "tool_result" && block.is_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use serde_json::json;
+
+    use super::*;
+
+    fn summarize_lines(lines: &[serde_json::Value]) -> EndedSession {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("session.jsonl");
+        let mut file = std::fs::File::create(&path).expect("transcript");
+        for line in lines {
+            writeln!(file, "{line}").expect("write line");
+        }
+        read_ended_session(&path).expect("reads")
+    }
+
+    fn user_prompt(text: &str, timestamp: &str) -> serde_json::Value {
+        json!({
+            "type": "user", "cwd": "/work/webapp", "gitBranch": "main", "timestamp": timestamp,
+            "message": {"role": "user", "content": text},
+        })
+    }
+
+    fn assistant_reply(text: &str, stop_reason: &str, timestamp: &str) -> serde_json::Value {
+        json!({
+            "type": "assistant", "timestamp": timestamp, "gitBranch": "feat/login",
+            "message": {
+                "role": "assistant", "model": "claude-test", "stop_reason": stop_reason,
+                "content": [{"type": "text", "text": text}],
+            },
+        })
+    }
+
+    #[test]
+    fn a_normally_ended_reply_means_finished() {
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            assistant_reply("Done.", "end_turn", "2026-12-07T10:05:00.000Z"),
+            json!({"type": "system", "subtype": "turn_duration", "timestamp": "2026-12-07T10:05:01.000Z"}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Finished));
+    }
+
+    #[test]
+    fn a_trailing_tool_call_means_interrupted() {
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
+
+    #[test]
+    fn a_trailing_prompt_means_interrupted() {
+        let session = summarize_lines(&[user_prompt("Add a form", "2026-12-07T10:00:00.000Z")]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
+
+    #[test]
+    fn an_api_error_reply_means_errored() {
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "assistant", "isApiErrorMessage": true, "message": {
+                "role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence",
+                "content": [{"type": "text", "text": "API Error: 529 overloaded"}]}}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Errored));
+        assert_eq!(session.last_answer, None);
+    }
+
+    #[test]
+    fn a_trailing_failed_tool_result_means_errored() {
+        let session = summarize_lines(&[
+            user_prompt("Run it", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "boom", "is_error": true}]}}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Errored));
+    }
+
+    #[test]
+    fn a_truncated_last_line_is_ignored_in_favour_of_the_entry_before_it() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("session.jsonl");
+        let complete = assistant_reply("Done.", "end_turn", "2026-12-07T10:05:00.000Z");
+        std::fs::write(
+            &path,
+            format!("{complete}\n{{\"type\":\"user\",\"message\":{{\"ro"),
+        )
+        .expect("write");
+
+        let session = read_ended_session(&path).expect("reads");
+
+        assert_eq!(session.ending, Some(Ending::Finished));
+    }
+
+    #[test]
+    fn head_and_tail_supply_the_details() {
+        let session = summarize_lines(&[
+            user_prompt("Add a login form\nto settings", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "ai-title", "aiTitle": "Login form"}),
+            assistant_reply("Done.", "end_turn", "2026-12-07T10:30:00.000Z"),
+            json!({"type": "pr-link", "prUrl": "https://github.com/acme/webapp/pull/7"}),
+        ]);
+
+        assert_eq!(
+            session.first_prompt.as_deref(),
+            Some("Add a login form to settings")
+        );
+        assert_eq!(session.title.as_deref(), Some("Login form"));
+        assert_eq!(session.last_answer.as_deref(), Some("Done."));
+        assert_eq!(session.directory, Some(PathBuf::from("/work/webapp")));
+        assert_eq!(session.branch.as_deref(), Some("feat/login"));
+        assert_eq!(
+            session.pr_url.as_deref(),
+            Some("https://github.com/acme/webapp/pull/7")
+        );
+        assert_eq!(session.duration_millis(), Some(30 * 60_000));
+    }
+
+    #[test]
+    fn a_custom_title_wins_over_an_ai_title() {
+        let session = summarize_lines(&[
+            json!({"type": "custom-title", "customTitle": "Mine"}),
+            json!({"type": "ai-title", "aiTitle": "Generated"}),
+        ]);
+
+        assert_eq!(session.title.as_deref(), Some("Mine"));
+    }
+
+    #[test]
+    fn harness_text_is_not_the_first_prompt() {
+        let session = summarize_lines(&[
+            user_prompt(
+                "<local-command-stdout>ok</local-command-stdout>",
+                "2026-12-07T10:00:00.000Z",
+            ),
+            user_prompt("The real prompt", "2026-12-07T10:00:01.000Z"),
+        ]);
+
+        assert_eq!(session.first_prompt.as_deref(), Some("The real prompt"));
+    }
+
+    #[test]
+    fn a_huge_transcript_is_summarised_from_its_two_ends() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("session.jsonl");
+        let mut file = std::fs::File::create(&path).expect("transcript");
+        writeln!(
+            file,
+            "{}",
+            user_prompt("First prompt", "2026-12-07T10:00:00.000Z")
+        )
+        .expect("write");
+        let filler = json!({"type": "attachment", "padding": "z".repeat(100_000)});
+        for _ in 0..60 {
+            writeln!(file, "{filler}").expect("write");
+        }
+        writeln!(
+            file,
+            "{}",
+            assistant_reply("The end.", "end_turn", "2026-12-07T12:00:00.000Z")
+        )
+        .expect("write");
+
+        let session = read_ended_session(&path).expect("reads");
+
+        assert_eq!(session.first_prompt.as_deref(), Some("First prompt"));
+        assert_eq!(session.last_answer.as_deref(), Some("The end."));
+        assert_eq!(session.ending, Some(Ending::Finished));
+    }
+
+    #[test]
+    fn an_empty_transcript_has_no_details_and_no_ending() {
+        let session = summarize_lines(&[]);
+
+        assert_eq!(session, EndedSession::default());
+    }
+}
