@@ -386,6 +386,14 @@ mod tests {
     }
 
     #[test]
+    fn an_open_command_with_an_unterminated_quote_names_the_key() {
+        let message = error_message("[actions]\nopen_command = \"code 'oops {dir}\"");
+
+        assert!(message.contains("open_command"), "{message}");
+        assert!(message.contains("unterminated quote"), "{message}");
+    }
+
+    #[test]
     fn an_open_command_without_the_placeholder_names_the_key() {
         let message = error_message("[actions]\nopen_command = \"goland\"");
 

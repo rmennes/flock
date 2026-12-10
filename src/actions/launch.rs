@@ -4,7 +4,7 @@ use std::thread;
 
 use anyhow::bail;
 
-use crate::command_line::CommandLine;
+use crate::command_line::{CommandLine, split_command};
 
 const DIRECTORY_PLACEHOLDER: &str = "{dir}";
 
@@ -16,14 +16,17 @@ pub struct OpenCommandTemplate {
 }
 
 impl OpenCommandTemplate {
-    /// Splits `template` on whitespace; it must contain `{dir}`.
+    /// Splits `template` like `[notify] command` does; some argument must contain `{dir}`.
     pub fn parse(template: &str) -> anyhow::Result<Self> {
-        if !template.contains(DIRECTORY_PLACEHOLDER) {
+        let arguments = split_command(template)?;
+        if !arguments
+            .iter()
+            .any(|argument| argument.contains(DIRECTORY_PLACEHOLDER))
+        {
             bail!(
                 "expected a command containing {DIRECTORY_PLACEHOLDER}, such as `goland {DIRECTORY_PLACEHOLDER}`"
             );
         }
-        let arguments = template.split_whitespace().map(str::to_owned).collect();
         Ok(Self { arguments })
     }
 
@@ -93,6 +96,51 @@ mod tests {
             command,
             CommandLine::new("goland", ["/tmp/$(rm -rf ~); echo"])
         );
+    }
+
+    #[test]
+    fn quotes_group_words_into_one_argument() {
+        let template = OpenCommandTemplate::parse("code '--user-data-dir=/a b' {dir}")
+            .expect("valid template");
+
+        let command = template.command_for(Path::new("/work/app"));
+
+        assert_eq!(
+            command,
+            CommandLine::new("code", ["--user-data-dir=/a b", "/work/app"])
+        );
+    }
+
+    #[test]
+    fn the_placeholder_is_substituted_inside_a_quoted_argument() {
+        let template =
+            OpenCommandTemplate::parse("code \"--folder={dir}\" --reuse-window").expect("valid");
+
+        let command = template.command_for(Path::new("/work/my project"));
+
+        assert_eq!(
+            command,
+            CommandLine::new("code", ["--folder=/work/my project", "--reuse-window"])
+        );
+    }
+
+    #[test]
+    fn an_unquoted_template_splits_on_whitespace_as_before() {
+        let template = OpenCommandTemplate::parse("  open  -a   Editor {dir} ").expect("valid");
+
+        let command = template.command_for(Path::new("/work/app"));
+
+        assert_eq!(
+            command,
+            CommandLine::new("open", ["-a", "Editor", "/work/app"])
+        );
+    }
+
+    #[test]
+    fn an_unterminated_quote_is_rejected() {
+        let error = OpenCommandTemplate::parse("code 'oops {dir}").expect_err("unterminated");
+
+        assert!(error.to_string().contains("unterminated quote"), "{error}");
     }
 
     #[test]
