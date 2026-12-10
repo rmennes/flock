@@ -7,6 +7,7 @@ mod help;
 mod keymap;
 mod panels;
 mod screen;
+mod spanning_rows;
 pub(in crate::ui) mod support;
 mod table;
 mod views;
