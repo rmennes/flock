@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::Deserialize;
 
-use super::JumpOutcome;
 use super::command::{self, CommandLine};
+use super::{JumpOutcome, PromptKey};
 
 const REX_APP_BUNDLE_ID: &str = "com.superlogical.rex";
 const REMOTE_CONTROL_OFF_ERROR: &str = "is not accepting actions";
@@ -31,6 +31,39 @@ pub fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
                 .context("focused the Rex pane, but the Rex app did not switch to its session"))
         }
     }
+}
+
+/// The session scope comes from inspecting the block first, as focusing does.
+pub fn send_key(block_id: &str, key: PromptKey) -> anyhow::Result<()> {
+    let rex = rex_program();
+    let inspect_output = inspect_command(&rex, block_id)
+        .run()
+        .context("finding the Rex block")?;
+    let placement = parse_placement(&inspect_output)?;
+    send_key_command(&rex, block_id, &placement, key)
+        .run()
+        .context("sending the key through Rex")?;
+    Ok(())
+}
+
+fn send_key_command(
+    rex: &str,
+    block_id: &str,
+    placement: &BlockPlacement,
+    key: PromptKey,
+) -> CommandLine {
+    rex_command(
+        rex,
+        &[
+            "block",
+            "send-key",
+            "-b",
+            block_id,
+            "-s",
+            placement.session_id.as_str(),
+            key.name(),
+        ],
+    )
 }
 
 fn is_remote_control_off(select_error: &anyhow::Error) -> bool {
@@ -201,6 +234,15 @@ mod tests {
                 "rex --autostart=false block focus block:01a2 -s session:01a1",
                 "open -b com.superlogical.rex",
             ]
+        );
+    }
+
+    #[test]
+    fn send_key_command_targets_the_block_in_its_session() {
+        assert_eq!(
+            send_key_command("rex", "block:01a2", &placed_block(), PromptKey::AllowOnce)
+                .to_string(),
+            "rex --autostart=false block send-key -b block:01a2 -s session:01a1 1"
         );
     }
 

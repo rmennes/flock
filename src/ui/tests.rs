@@ -5,7 +5,7 @@ use ratatui::layout::{Position, Size};
 use ratatui::style::Modifier;
 
 use super::*;
-use crate::app::{Column, EnabledColumns, TableRow, ViewMode};
+use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, TableRow, ViewMode};
 use crate::cost_ledger::{CostLedger, Day};
 use crate::demo::{chat, realistic_sessions as demo_sessions};
 use crate::jump::JumpOutcome;
@@ -431,6 +431,61 @@ fn footer_shows_next_waiting_only_when_a_session_needs_you() {
 
     assert!(!render_to_text(&mut quiet, LARGE).contains("n/N waiting"));
     assert!(render_to_text(&mut waiting, LARGE).contains("n/N waiting"));
+}
+
+fn permission_session() -> Session {
+    demo_sessions()
+        .into_iter()
+        .find(|session| session.attention == Attention::NeedsPermission)
+        .expect("the demo has a session waiting for permission")
+}
+
+fn demo_location_in_tmux(session: Session) -> Session {
+    Session {
+        location: Location::Tmux { pane: "%1".into() },
+        ..session
+    }
+}
+
+#[test]
+fn footer_offers_allow_and_deny_only_when_prompt_answers_are_on() {
+    let session = demo_location_in_tmux(permission_session());
+    let mut enabled = app_with(vec![session.clone()]).with_approval_from_dashboard(true);
+    let mut disabled = app_with(vec![session]);
+
+    assert!(render_to_text(&mut enabled, LARGE).contains("a allow  D deny"));
+    assert!(!render_to_text(&mut disabled, LARGE).contains("a allow"));
+}
+
+#[test]
+fn footer_keeps_the_answer_hints_beside_the_request_summary_when_the_panel_is_hidden() {
+    let session = demo_location_in_tmux(permission_session());
+    let mut app = app_with(vec![session])
+        .with_approval_from_dashboard(true)
+        .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert!(screen.contains("a allow  D deny  waiting:"), "{screen}");
+}
+
+#[test]
+fn footer_explains_an_unsupported_terminal_instead_of_offering_the_keys() {
+    let session = Session {
+        location: Location::ITerm {
+            tty: "/dev/ttys001".into(),
+        },
+        ..permission_session()
+    };
+    let mut app = app_with(vec![session]).with_approval_from_dashboard(true);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert!(
+        screen.contains("can't answer prompts in this terminal"),
+        "{screen}"
+    );
+    assert!(!screen.contains("a allow"));
 }
 
 #[test]

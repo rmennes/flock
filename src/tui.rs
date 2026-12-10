@@ -8,7 +8,7 @@ use crossterm::execute;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
-use crate::app::{App, JumpRequest};
+use crate::app::{App, DecisionRequest, JumpRequest};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
 use crate::notify::PendingNotification;
@@ -25,6 +25,7 @@ enum LoopEvent {
     WatchFailed(notify::Error),
     JumpFinished(anyhow::Result<JumpOutcome>),
     NotificationFinished(anyhow::Result<()>),
+    DecisionSent(DecisionRequest, anyhow::Result<()>),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -93,6 +94,9 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
         if let Some(pending) = app.take_pending_notification() {
             deliver_in_background(pending, sender.clone());
         }
+        if let Some(request) = app.take_decision_request() {
+            send_decision_in_background(request, sender.clone());
+        }
         if let Some(request) = app.take_kill_request() {
             let result = kill::terminate(request.pid, &request.process_start_time);
             app.finish_kill(&request, result);
@@ -117,6 +121,13 @@ fn deliver_in_background(pending: PendingNotification, sender: Sender<LoopEvent>
     });
 }
 
+fn send_decision_in_background(request: DecisionRequest, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        let result = jump::send_prompt_key(&request.location, request.decision.prompt_key());
+        sender.send(LoopEvent::DecisionSent(request, result)).ok();
+    });
+}
+
 /// Waits for one event or the refresh deadline, and returns the possibly earlier deadline.
 fn handle_next_event(
     app: &mut App,
@@ -137,6 +148,7 @@ fn handle_next_event(
         Ok(LoopEvent::WatchFailed(error)) => app.report_watch_error(&error.into()),
         Ok(LoopEvent::JumpFinished(outcome)) => app.finish_jump(outcome),
         Ok(LoopEvent::NotificationFinished(result)) => app.finish_notification(result),
+        Ok(LoopEvent::DecisionSent(request, result)) => app.finish_decision(&request, result),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)

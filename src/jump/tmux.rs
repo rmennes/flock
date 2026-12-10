@@ -1,3 +1,4 @@
+use super::PromptKey;
 use super::command::{self, CommandLine};
 
 /// Selects the pane's window and the pane itself. When flock runs inside tmux, its own
@@ -8,6 +9,19 @@ pub fn focus(pane: &str) -> anyhow::Result<()> {
         switch_client_command(pane).run()?;
     }
     command::run_all(&select_commands(pane))
+}
+
+pub fn send_key(pane: &str, key: PromptKey) -> anyhow::Result<()> {
+    send_key_command(pane, key).run()?;
+    Ok(())
+}
+
+fn send_key_command(pane: &str, key: PromptKey) -> CommandLine {
+    let key_name = match key {
+        PromptKey::AllowOnce => key.name(),
+        PromptKey::Deny => "Escape",
+    };
+    CommandLine::new("tmux", ["send-keys", "-t", pane, key_name])
 }
 
 fn switch_client_command(pane: &str) -> CommandLine {
@@ -24,6 +38,22 @@ fn select_commands(pane: &str) -> Vec<CommandLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_key_command_types_the_allow_key_into_the_pane() {
+        assert_eq!(
+            send_key_command("%3", PromptKey::AllowOnce).to_string(),
+            "tmux send-keys -t %3 1"
+        );
+    }
+
+    #[test]
+    fn send_key_command_presses_escape_to_deny() {
+        assert_eq!(
+            send_key_command("%3", PromptKey::Deny).to_string(),
+            "tmux send-keys -t %3 Escape"
+        );
+    }
 
     #[test]
     fn switch_client_targets_the_pane() {

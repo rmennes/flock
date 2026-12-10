@@ -1,8 +1,8 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
 //! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
 //! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
-//! whether to `track_unread` and `track_cost`, and under `[panels]` which dashboard panels to `hide`. flock
-//! only reads it.
+//! whether to `track_unread` and `track_cost`, under `[panels]` which dashboard panels to `hide`, and
+//! under `[actions]` whether to `allow_from_dashboard`. flock only reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ pub struct Config {
     pub notify: NotifyConfig,
     pub track_unread: bool,
     pub track_cost: bool,
+    pub allow_from_dashboard: bool,
 }
 
 impl Config {
@@ -47,6 +48,15 @@ struct ConfigFile {
     track_unread: bool,
     #[serde(default)]
     track_cost: bool,
+    #[serde(default)]
+    actions: ActionsTable,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActionsTable {
+    #[serde(default)]
+    allow_from_dashboard: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -113,6 +123,7 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         notify: parse_notify(file.notify)?,
         track_unread: file.track_unread,
         track_cost: file.track_cost,
+        allow_from_dashboard: file.actions.allow_from_dashboard,
     })
 }
 
@@ -441,6 +452,32 @@ mod tests {
         let message = error_message("track_cost = \"yes\"");
 
         assert!(message.contains("track_cost"), "{message}");
+    }
+
+    #[test]
+    fn answering_prompts_from_the_dashboard_is_off_by_default() {
+        assert!(!parse("").expect("empty config parses").allow_from_dashboard);
+    }
+
+    #[test]
+    fn allow_from_dashboard_turns_prompt_answers_on() {
+        let config = parse("[actions]\nallow_from_dashboard = true").expect("config parses");
+
+        assert!(config.allow_from_dashboard);
+    }
+
+    #[test]
+    fn allow_from_dashboard_must_be_a_boolean() {
+        let message = error_message("[actions]\nallow_from_dashboard = \"yes\"");
+
+        assert!(message.contains("allow_from_dashboard"), "{message}");
+    }
+
+    #[test]
+    fn an_unknown_key_under_actions_is_named() {
+        let message = error_message("[actions]\nconfirm = true");
+
+        assert!(message.contains("confirm"), "{message}");
     }
 
     #[test]
