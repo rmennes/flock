@@ -132,7 +132,7 @@ The layout borrows abtop's shape: a dense, btop-style dashboard rather than a pl
 Like htop's tree mode, the table can be arranged in several **views**, cycled with a key. The default view comes from a small config file.
 
 - **Flat**: one row per session.
-- **Subagent tree**: each session can fold out the subagents it spawned, nested by who spawned whom. A folded session shows a summary (how many subagents, how many running). An unfolded one shows the running subagents and the most recent finished ones, with older finished ones behind a "+N earlier" row.
+- **Subagent tree**: each session can fold out the subagents it spawned, nested by who spawned whom. A folded session shows a summary (how many subagents, how many running). An unfolded one shows the running subagents and the most recent finished ones, newest first, with older finished ones behind a "+N earlier" row at the bottom.
 - **By project**: sessions grouped under their repository (worktrees under their main repository), each group foldable, with its own count, cost and number of sessions needing you.
 - **By host**: sessions grouped by where they run (an IDE, a Rex session, a tmux session, and so on).
 

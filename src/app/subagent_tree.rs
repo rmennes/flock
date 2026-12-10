@@ -59,58 +59,59 @@ pub fn with_ancestors(subagents: &[Subagent], mut is_shown: Vec<bool>) -> Vec<bo
     is_shown
 }
 
-/// The shown subagents nested under their parents in spawn order, after a `+N earlier` line
-/// when `hidden_count` subagents are left out.
+/// The shown subagents nested under their parents, newest first, followed by a `+N earlier`
+/// line when `hidden_count` subagents are left out.
 pub fn tree_lines(subagents: &[Subagent], is_shown: &[bool], hidden_count: usize) -> Vec<TreeLine> {
-    let children = children_by_parent(subagents, is_shown);
-    let root_count = children.get(&None).map_or(0, Vec::len);
-    let mut lines = Vec::new();
+    let mut builder = TreeBuilder {
+        children: children_by_parent(subagents, is_shown),
+        lines: Vec::new(),
+        has_earlier_line: hidden_count > 0,
+    };
+    builder.push_children(None, "");
     if hidden_count > 0 {
-        lines.push(TreeLine {
+        builder.lines.push(TreeLine {
             kind: TreeLineKind::EarlierSubagents { hidden_count },
-            tree_prefix: branch(root_count == 0).to_owned(),
+            tree_prefix: LAST_BRANCH.to_owned(),
             parent_line: None,
         });
     }
-    push_children(&mut lines, &children, None, "");
-    lines
+    builder.lines
 }
 
-fn push_children(
-    lines: &mut Vec<TreeLine>,
-    children: &HashMap<Option<usize>, Vec<usize>>,
-    parent: Option<usize>,
-    indent: &str,
-) {
-    let Some(siblings) = children.get(&parent) else {
-        return;
-    };
-    let parent_line = parent.and_then(|parent| {
-        lines.iter().position(|line| {
-            line.kind
-                == TreeLineKind::Subagent {
-                    subagent_index: parent,
-                }
-        })
-    });
-    for (position, &subagent_index) in siblings.iter().enumerate() {
-        let is_last = position + 1 == siblings.len();
-        lines.push(TreeLine {
-            kind: TreeLineKind::Subagent { subagent_index },
-            tree_prefix: format!("{indent}{}", branch(is_last)),
-            parent_line,
-        });
-        let child_indent = if is_last {
-            FINISHED_INDENT
-        } else {
-            CONTINUING_INDENT
+struct TreeBuilder {
+    children: HashMap<Option<usize>, Vec<usize>>,
+    lines: Vec<TreeLine>,
+    has_earlier_line: bool,
+}
+
+impl TreeBuilder {
+    fn push_children(&mut self, parent: Option<usize>, indent: &str) {
+        let Some(siblings) = self.children.get(&parent).cloned() else {
+            return;
         };
-        push_children(
-            lines,
-            children,
-            Some(subagent_index),
-            &format!("{indent}{child_indent}"),
-        );
+        let parent_line = parent.and_then(|parent| {
+            self.lines.iter().position(|line| {
+                line.kind
+                    == TreeLineKind::Subagent {
+                        subagent_index: parent,
+                    }
+            })
+        });
+        let is_followed_by_earlier_line = parent.is_none() && self.has_earlier_line;
+        for (position, &subagent_index) in siblings.iter().rev().enumerate() {
+            let is_last = position + 1 == siblings.len() && !is_followed_by_earlier_line;
+            self.lines.push(TreeLine {
+                kind: TreeLineKind::Subagent { subagent_index },
+                tree_prefix: format!("{indent}{}", branch(is_last)),
+                parent_line,
+            });
+            let child_indent = if is_last {
+                FINISHED_INDENT
+            } else {
+                CONTINUING_INDENT
+            };
+            self.push_children(Some(subagent_index), &format!("{indent}{child_indent}"));
+        }
     }
 }
 
@@ -224,11 +225,11 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "├─ +2",
+                "├─ reviewer",
                 "├─ planner",
-                "│  ├─ reader",
-                "│  └─ writer",
-                "└─ reviewer",
+                "│  ├─ writer",
+                "│  └─ reader",
+                "└─ +2",
             ]
         );
     }
@@ -253,5 +254,47 @@ mod tests {
         let lines = rendered(&subagents, &[true], 0);
 
         assert_eq!(lines, ["└─ loop"]);
+    }
+
+    #[test]
+    fn flat_siblings_are_drawn_newest_first() {
+        let subagents = vec![
+            subagent("first", false, 1),
+            subagent("second", false, 2),
+            subagent("third", false, 3),
+        ];
+
+        let lines = rendered(&subagents, &[true; 3], 0);
+
+        assert_eq!(lines, ["├─ third", "├─ second", "└─ first"]);
+    }
+
+    #[test]
+    fn children_of_a_subagent_are_drawn_newest_first_under_it() {
+        let subagents = vec![
+            subagent("planner", true, 1),
+            spawned_by("planner", subagent("reader", true, 2)),
+            spawned_by("planner", subagent("writer", true, 3)),
+        ];
+
+        let lines = rendered(&subagents, &[true; 3], 0);
+
+        assert_eq!(lines, ["└─ planner", "   ├─ writer", "   └─ reader"]);
+    }
+
+    #[test]
+    fn the_earlier_line_closes_the_group_at_the_bottom() {
+        let subagents = vec![subagent("only", true, 1)];
+
+        let lines = rendered(&subagents, &[true], 4);
+
+        assert_eq!(lines, ["├─ only", "└─ +4"]);
+    }
+
+    #[test]
+    fn the_earlier_line_is_alone_when_nothing_is_shown() {
+        let lines = rendered(&[subagent("old", false, 1)], &[false], 1);
+
+        assert_eq!(lines, ["└─ +1"]);
     }
 }
