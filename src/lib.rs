@@ -6,6 +6,7 @@ pub mod demo;
 pub mod jump;
 pub mod kill;
 pub mod model;
+pub mod notify;
 pub mod provider;
 pub mod search;
 pub mod seen;

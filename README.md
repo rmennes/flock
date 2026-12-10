@@ -100,11 +100,28 @@ hide = ["dir", "host"]   # never show these, at any width
 
 [panels]
 hide = ["usage"]         # start with these panels hidden: usage, context or detail
+
+[notify]
+enabled = false          # notify when a session needs you while flock is not in focus
+on = ["permission", "answer", "error"]   # also: "finished" (needs track_unread)
+after_secs = 10          # a session must stay in the state this long
+bell = false             # also ring the terminal bell
+command = ""             # custom command; empty uses the platform default
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
 
 The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
+
+#### Notifications
+
+With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, waiting for an answer, or errored. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
+
+Notifications only come from a running flock; there is no background mode. Answering a session within the grace period means no notification, and a session notifies once per time it enters the state. Sessions that come due together share one notification, such as "3 sessions need you". Sessions already waiting when flock starts are not notified about.
+
+flock stays silent while its terminal window has focus, whichever row is selected. It learns about focus from the terminal's focus reporting, which iTerm2, Rex, kitty, WezTerm, Alacritty and tmux (with `focus-events on`) send. If your terminal never reports focus, flock counts as unfocused and always notifies.
+
+By default flock uses `osascript` on macOS and `notify-send` on Linux. With `command` set, flock runs it without a shell: the line is split into arguments, quotes group words, and `{name}`, `{state}` and `{count}` are replaced inside each argument, so a session name can't inject anything. A failed notification is shown in the footer.
 
 #### Unread sessions
 
