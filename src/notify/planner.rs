@@ -195,6 +195,22 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_starts_erroring_notifies_once_with_the_error_text() {
+        let start = Instant::now();
+        let mut planner = planner();
+        planner.plan(&[session("a", Attention::Working)], start, false);
+        let errored = [session("a", Attention::Errored)];
+        planner.plan(&errored, after(start, 1), false);
+
+        let notification = planner
+            .plan(&errored, after(start, 11), false)
+            .expect("due");
+
+        assert_eq!(notification.body, "a errored");
+        assert_eq!(planner.plan(&errored, after(start, 60), false), None);
+    }
+
+    #[test]
     fn re_entering_a_state_notifies_again() {
         let start = Instant::now();
         let mut planner = planner();

@@ -83,3 +83,14 @@ pub(crate) fn assistant_reply(
         },
     }))
 }
+
+pub(crate) fn api_error_reply(text: &str) -> String {
+    jsonl(json!({
+        "type": "assistant",
+        "isApiErrorMessage": true,
+        "message": {
+            "role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence",
+            "content": [{"type": "text", "text": text}],
+        },
+    }))
+}

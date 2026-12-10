@@ -5,7 +5,10 @@ use crate::model::{Attention, AttentionSource, Session};
 pub(super) fn state_label(session: &Session) -> String {
     let mut label = attention_label(session.attention).to_owned();
     if session.attention_source == AttentionSource::Inferred
-        && session.attention != Attention::Background
+        && !matches!(
+            session.attention,
+            Attention::Background | Attention::Errored
+        )
     {
         label.push('?');
     }
@@ -24,7 +27,6 @@ fn attention_label(attention: Attention) -> &'static str {
         Attention::Background => "background",
         Attention::Idle => "idle",
         Attention::Errored => "error",
-        Attention::Ended => "ended",
     }
 }
 
@@ -37,6 +39,5 @@ pub(super) fn attention_colour(attention: Attention) -> Color {
         Attention::Idle => Color::Blue,
         Attention::Working => Color::Green,
         Attention::Errored => Color::LightRed,
-        Attention::Ended => Color::DarkGray,
     }
 }

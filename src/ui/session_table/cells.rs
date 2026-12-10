@@ -267,6 +267,17 @@ mod tests {
     }
 
     #[test]
+    fn errored_state_is_not_marked_as_a_guess() {
+        let session = Session {
+            attention: Attention::Errored,
+            attention_source: AttentionSource::Inferred,
+            ..Session::default()
+        };
+
+        assert_eq!(state_label(&session), "error");
+    }
+
+    #[test]
     fn inferred_state_is_marked_with_a_question_mark() {
         let session = Session {
             attention: Attention::Idle,

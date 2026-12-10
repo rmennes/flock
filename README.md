@@ -138,7 +138,7 @@ The number keys only change the current session; `[panels]` sets which panels st
 
 #### Notifications
 
-With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, waiting for an answer, or errored. Claude Code sessions are never reported as errored today, so `error` is accepted in `on` but does not fire yet. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
+With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, waiting for an answer, or errored. A session counts as errored when its last turn ended on an API error, such as an overloaded or rate-limited reply, until you send a new prompt. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
 
 Notifications only come from a running flock; there is no background mode. Answering a session within the grace period means no notification, and a session notifies once per time it enters the state. Sessions that come due together share one notification, such as "3 sessions need you". Sessions already waiting when flock starts are not notified about.
 

@@ -46,16 +46,13 @@ stateDiagram-v2
   NeedsPermission --> Working: approved or denied
   NeedsAnswer --> Working: answered
   Idle --> Working: new prompt
-  Working --> Errored: API or tool failure
+  Working --> Errored: turn ended on an API error
   Errored --> Working: new prompt
-  Working --> Ended
-  Idle --> Ended
-  Ended --> [*]
 ```
 
-`Errored` and `Ended` are reserved. The Claude provider never produces them: a reported status maps only to working, idle, needs-permission or needs-answer, and a session whose process is gone drops out of the table rather than turning `Ended`. They exist in the model, the sort order and the notification setting so a future provider can report them, and the demo uses `Errored` to show how it renders. Until then, notifying on `error` has nothing to fire on. Finished sessions that did end badly are visible only in [history](#history-of-finished-sessions).
+`Errored` is inferred from the transcript: the last main-thread entry is an API error reply, the same signal history uses for an ending in failure. It shows when Claude Code reports `idle` (or reports nothing), because the session file has no field for failures. A new prompt or any later reply clears it, a reported `busy` overrides it, and a pending permission or question outranks it. A failed tool call does not count: tools fail routinely and the agent reacts to it, while a trailing failed tool result only means failure once the session has ended, which is what history looks at. There is no `Ended` state for live sessions: a session whose process is gone drops out of the table, and finished sessions live in [history](#history-of-finished-sessions).
 
-`NeedsPermission` and `NeedsAnswer` make up the inbox. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
+`NeedsPermission` and `NeedsAnswer` make up the inbox, and the count in the header: those are the sessions holding a request you can answer. An errored session has nothing to answer, so it is not counted there, but it ranks right below the inbox, can be notified about, and is a stop for the next-waiting keys. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
 
 Claude Code reports `idle` the moment a turn ends, even while a background command or async agent is still running. flock reads the transcript for those: a background start result opens a task, and its queued task notification with a terminal status closes it. An open task turns a reported `idle` into `Background`, ranked just below working. The state is shown without the guess mark because the transcript states it outright, and it is never unread. When the task finishes, Claude Code starts a turn to handle the notification and reports `busy` again.
 

@@ -8,6 +8,8 @@ pub(crate) enum TranscriptActivity {
     AwaitingReply,
     /// The turn is over, but a background command or async agent has not reported back.
     BackgroundWork,
+    /// The last main-thread entry is an API error reply, so the turn died without an answer.
+    TurnFailed,
     Quiet,
 }
 
@@ -23,17 +25,19 @@ const PERMISSION_REASONS: [&str; 3] = ["permission prompt", "sandbox request", "
 
 /// Combines the status Claude Code reports in its session file with the transcript activity.
 /// A recognised reported status wins, except that `idle` is overridden while background work
-/// is still running: Claude Code reports `idle` as soon as the turn ends and has no field for
-/// the tasks it is still waiting on. The transcript is otherwise only a fallback.
+/// is still running or the last turn died on an API error. The transcript is otherwise only
+/// a fallback.
 pub(super) fn assess_attention(
     status: Option<&str>,
     waiting_for: Option<&str>,
     activity: TranscriptActivity,
 ) -> Assessment {
     let reported = status.and_then(|status| reported_attention(status, waiting_for));
-    if reported == Some(Attention::Idle) && activity == TranscriptActivity::BackgroundWork {
+    if reported == Some(Attention::Idle)
+        && let Some(attention) = attention_overriding_idle(activity)
+    {
         return Assessment {
-            attention: Attention::Background,
+            attention,
             source: AttentionSource::Inferred,
             waiting_reason: None,
         };
@@ -54,6 +58,16 @@ pub(super) fn assess_attention(
     }
 }
 
+/// Claude Code reports `idle` as soon as a turn ends, whether it succeeded or not, and has
+/// no field for the background tasks it still waits on.
+fn attention_overriding_idle(activity: TranscriptActivity) -> Option<Attention> {
+    match activity {
+        TranscriptActivity::TurnFailed => Some(Attention::Errored),
+        TranscriptActivity::BackgroundWork => Some(Attention::Background),
+        _ => None,
+    }
+}
+
 fn reported_attention(status: &str, waiting_for: Option<&str>) -> Option<Attention> {
     match status {
         "busy" => Some(Attention::Working),
@@ -70,6 +84,7 @@ fn inferred_attention(activity: TranscriptActivity) -> Attention {
     match activity {
         TranscriptActivity::ToolPending | TranscriptActivity::AwaitingReply => Attention::Working,
         TranscriptActivity::BackgroundWork => Attention::Background,
+        TranscriptActivity::TurnFailed => Attention::Errored,
         TranscriptActivity::Quiet => Attention::Idle,
     }
 }
@@ -77,7 +92,7 @@ fn inferred_attention(activity: TranscriptActivity) -> Attention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use TranscriptActivity::{AwaitingReply, BackgroundWork, Quiet, ToolPending};
+    use TranscriptActivity::{AwaitingReply, BackgroundWork, Quiet, ToolPending, TurnFailed};
 
     #[test]
     fn maps_every_known_status_and_reason() {
@@ -169,6 +184,54 @@ mod tests {
             (assessment.attention, assessment.source),
             (Attention::Background, AttentionSource::Inferred)
         );
+    }
+
+    #[test]
+    fn reported_idle_is_errored_after_a_failed_turn() {
+        let assessment = assess_attention(Some("idle"), None, TurnFailed);
+
+        assert_eq!(
+            (assessment.attention, assessment.source),
+            (Attention::Errored, AttentionSource::Inferred)
+        );
+    }
+
+    #[test]
+    fn a_failed_turn_without_a_reported_status_is_errored() {
+        let assessment = assess_attention(None, None, TurnFailed);
+
+        assert_eq!(assessment.attention, Attention::Errored);
+    }
+
+    #[test]
+    fn a_session_that_is_busy_again_is_working_despite_an_earlier_failure() {
+        let assessment = assess_attention(Some("busy"), None, TurnFailed);
+
+        assert_eq!(assessment.attention, Attention::Working);
+    }
+
+    #[test]
+    fn a_pending_request_outranks_a_failed_turn() {
+        let cases = [
+            (Some("permission prompt"), Attention::NeedsPermission),
+            (Some("input needed"), Attention::NeedsAnswer),
+        ];
+
+        for (waiting_for, expected) in cases {
+            let assessment = assess_attention(Some("waiting"), waiting_for, TurnFailed);
+
+            assert_eq!(
+                assessment.attention, expected,
+                "waiting for {waiting_for:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_turn_outranks_background_work() {
+        let assessment = assess_attention(Some("idle"), None, TurnFailed);
+
+        assert_eq!(assessment.attention, Attention::Errored);
     }
 
     #[test]

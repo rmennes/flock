@@ -1,7 +1,7 @@
 //! Which row is selected, how it moves, and how it survives a rebuild of the rows.
 
 use super::{App, TableRow};
-use crate::model::{Attention, Session, Subagent};
+use crate::model::{Session, Subagent};
 
 /// What a selected row is, independent of where the rebuilt table puts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,11 +61,6 @@ impl App {
         self.sessions[row.session_index]
             .subagents
             .get(row.subagent_index)
-    }
-
-    pub(super) fn selected_live_session(&self) -> Option<&Session> {
-        self.selected_session()
-            .filter(|session| session.attention != Attention::Ended)
     }
 
     pub(super) fn selected_session_id(&self) -> Option<String> {
