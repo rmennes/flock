@@ -7,8 +7,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use super::format::{self, MISSING};
-use super::{FOOTER_ROWS, HEADER_ROWS, detail, footer, panel};
-use crate::app::App;
+use super::{FOOTER_ROWS, HEADER_ROWS, detail, footer, panel, search_bar};
+use crate::app::{App, Viewport};
 use crate::history::{EndedSession, Ending, HistoryRow, HistoryScreen, RowState};
 use crate::model::EpochMillis;
 
@@ -24,35 +24,67 @@ const DURATION_WIDTH: u16 = 8;
 const ENDING_WIDTH: u16 = 16;
 const AGE_WIDTH: u16 = 5;
 const WIDTH_FOR_PROJECT_AND_BRANCH: u16 = 80;
+const TABLE_HEADER_ROWS: u16 = 1;
+const TABLE_TITLE: &str = " ended sessions ";
 const LOADING: &str = "loading…";
 const INFERRED_NOTE: &str = "inferred from the transcript's last entry";
+
+pub fn viewport(frame_area: Rect) -> Viewport {
+    let [_, table_area, ..] = split_screen(frame_area, 0);
+    let inner = panel(TABLE_TITLE, BORDER_COLOUR).inner(table_area);
+    Viewport {
+        page_height: inner.height.saturating_sub(TABLE_HEADER_ROWS),
+        max_scroll_offset: 0,
+    }
+}
+
+fn split_screen(area: Rect, query_bar_height: u16) -> [Rect; 5] {
+    Layout::vertical([
+        Constraint::Length(HEADER_ROWS),
+        Constraint::Fill(1),
+        Constraint::Length(DETAIL_ROWS),
+        Constraint::Length(query_bar_height),
+        Constraint::Length(FOOTER_ROWS),
+    ])
+    .areas(area)
+}
 
 pub fn render(frame: &mut Frame, app: &App) {
     let Some(screen) = app.history() else {
         return;
     };
-    let [title_area, table_area, detail_area, footer_area] = Layout::vertical([
-        Constraint::Length(HEADER_ROWS),
-        Constraint::Fill(1),
-        Constraint::Length(DETAIL_ROWS),
-        Constraint::Length(FOOTER_ROWS),
-    ])
-    .areas(frame.area());
+    let query_bar_height = u16::from(screen.is_query_bar_shown());
+    let [
+        title_area,
+        table_area,
+        detail_area,
+        query_bar_area,
+        footer_area,
+    ] = split_screen(frame.area(), query_bar_height);
     frame.render_widget(title_line(screen), title_area);
     render_table(frame, table_area, screen);
     render_detail(frame, detail_area, screen);
+    if screen.is_query_bar_shown() {
+        let match_count = (screen.visible_count(), screen.rows().len());
+        search_bar::render(frame, query_bar_area, screen.query(), match_count);
+    }
     footer::render(frame, footer_area, app);
 }
 
 fn title_line(screen: &HistoryScreen) -> Line<'static> {
+    let count = if screen.is_filtered() {
+        format!("{}/{}", screen.visible_count(), screen.rows().len())
+    } else {
+        screen.rows().len().to_string()
+    };
     Line::from(vec![
         " history ".bold(),
-        format!("· {} ended sessions", screen.rows().len()).dim(),
+        format!("· {count} ended sessions").dim(),
     ])
 }
 
 fn render_table(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
-    let block = panel(" ended sessions ", BORDER_COLOUR);
+    let block = panel(TABLE_TITLE, BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if screen.rows().is_empty() {
@@ -62,11 +94,17 @@ fn render_table(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
         );
         return;
     }
+    if screen.visible_count() == 0 {
+        frame.render_widget(
+            Paragraph::new("No ended sessions match the search").dim(),
+            inner,
+        );
+        return;
+    }
     let has_project_and_branch = inner.width >= WIDTH_FOR_PROJECT_AND_BRANCH;
     let now = format::now();
     let rows = screen
-        .rows()
-        .iter()
+        .visible_rows()
         .map(|row| table_row(row, has_project_and_branch, now));
     let table = Table::new(rows, column_widths(has_project_and_branch))
         .header(header_row(has_project_and_branch).bold())

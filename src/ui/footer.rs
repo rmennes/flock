@@ -7,13 +7,19 @@ use ratatui::text::{Line, Span};
 
 use super::pending_request_view;
 use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest, Panel, TableRow};
+use crate::history::HistoryScreen;
 
 /// `s` is typed into the query, so the sort order cannot change while searching.
 const SEARCH_KEY_HINTS: &str =
     "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";
 
 const RENAME_KEY_HINTS: &str = "esc cancel  enter save  an empty nickname clears it";
-const HISTORY_KEY_HINTS: &str = "? help  esc back  j/k move  y copy resume command";
+const HISTORY_KEY_HINTS: &str =
+    "? help  esc back  j/k move  pgup/pgdn page  / search  y copy resume command";
+const HISTORY_FILTERED_KEY_HINTS: &str =
+    "? help  esc clear filter  j/k move  pgup/pgdn page  / edit search  y copy resume command";
+const HISTORY_SEARCH_KEY_HINTS: &str =
+    "esc clear  enter keep filter  ↑/↓ move  pgup/pgdn page  matches title, project, branch, id";
 
 /// A kill waiting for confirmation wins over everything. A fresh jump or kill outcome wins
 /// over the standing errors, which return once it expires.
@@ -63,8 +69,8 @@ fn key_hints(app: &App) -> String {
     if app.rename_input().is_some() {
         return RENAME_KEY_HINTS.to_owned();
     }
-    if app.history().is_some() {
-        return HISTORY_KEY_HINTS.to_owned();
+    if let Some(screen) = app.history() {
+        return history_key_hints(screen).to_owned();
     }
     if app.detail_view().is_none() && app.search_query().is_some() {
         return SEARCH_KEY_HINTS.to_owned();
@@ -77,6 +83,16 @@ fn key_hints(app: &App) -> String {
         hints.extend(browse_hints(app));
     }
     hints.join("  ")
+}
+
+fn history_key_hints(screen: &HistoryScreen) -> &'static str {
+    if screen.is_editing_query() {
+        HISTORY_SEARCH_KEY_HINTS
+    } else if screen.is_filtered() {
+        HISTORY_FILTERED_KEY_HINTS
+    } else {
+        HISTORY_KEY_HINTS
+    }
 }
 
 fn detail_view_hints(app: &App) -> Vec<&'static str> {

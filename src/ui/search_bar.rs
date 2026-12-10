@@ -3,18 +3,13 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
-use crate::app::App;
 use crate::search::QueryInput;
 
 const PROMPT: &str = "/";
 const RENAME_PROMPT: &str = "nickname: ";
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App, query: &QueryInput) {
-    let match_count = format!(
-        " {}/{} ",
-        app.visible_sessions().count(),
-        app.sessions().len()
-    );
+pub fn render(frame: &mut Frame, area: Rect, query: &QueryInput, (shown, total): (usize, usize)) {
+    let match_count = format!(" {shown}/{total} ");
     let [query_area, count_area] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(match_count.len() as u16),

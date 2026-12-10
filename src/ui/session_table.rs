@@ -8,7 +8,7 @@ use super::format::{self, MISSING};
 use super::{charts, header, panel};
 use crate::app::{
     App, Column, EnabledColumns, Fold, GroupRow, SessionRow, SortColumn, SubagentRow, TableRow,
-    ViewMode, known_total_tokens,
+    ViewMode, Viewport, known_total_tokens,
 };
 use crate::model::{Attention, AttentionSource, EpochMillis, Session, Subagent};
 use crate::search::{self, Field, SessionMatch, SubagentMatch};
@@ -135,6 +135,14 @@ impl Column {
                 | Column::Branch
                 | Column::Host
         )
+    }
+}
+
+pub fn viewport(area: Rect) -> Viewport {
+    let inner = panel(PANEL_TITLE, BORDER_COLOUR).inner(area);
+    Viewport {
+        page_height: inner.height.saturating_sub(TABLE_HEADER_ROWS),
+        max_scroll_offset: 0,
     }
 }
 
