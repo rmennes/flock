@@ -328,4 +328,13 @@ mod tests {
         assert!(format!("{error:#}").contains("writing"));
         assert_eq!(store.nickname("a"), Some("login fix"));
     }
+
+    #[test]
+    fn the_marks_file_sits_next_to_the_seen_file() {
+        let seen_path = seen::state_path().expect("a home directory exists");
+
+        let marks_path = state_path().expect("a home directory exists");
+
+        assert_eq!(marks_path, seen_path.with_file_name("marks.json"));
+    }
 }

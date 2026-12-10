@@ -132,4 +132,84 @@ mod tests {
 
         assert_eq!(ends.tail_lines(), [&b"complete"[..], b"partial"]);
     }
+
+    #[test]
+    fn an_empty_file_has_no_lines_at_either_end() {
+        let ends = ends_of(b"");
+
+        assert!(ends.head_lines().is_empty());
+        assert!(ends.tail_lines().is_empty());
+    }
+
+    #[test]
+    fn a_single_unterminated_line_is_read_whole_from_both_ends() {
+        let ends = ends_of(b"only");
+
+        assert_eq!(ends.head_lines(), [&b"only"[..]]);
+        assert_eq!(ends.tail_lines(), [&b"only"[..]]);
+    }
+
+    #[test]
+    fn blank_lines_are_not_returned() {
+        let ends = ends_of(b"one\n\n  \ntwo\n");
+
+        assert_eq!(ends.head_lines(), [&b"one"[..], b"two"]);
+    }
+
+    #[test]
+    fn a_file_exactly_as_long_as_the_head_read_keeps_its_last_head_line() {
+        let contents = format!(
+            "first\n{}",
+            "x".repeat(HEAD_BYTES as usize - "first\n".len())
+        );
+
+        let ends = ends_of(contents.as_bytes());
+
+        assert_eq!(ends.head_lines().len(), 2);
+    }
+
+    #[test]
+    fn a_file_one_byte_longer_than_the_head_read_drops_its_last_head_line() {
+        let contents = format!(
+            "first\n{}",
+            "x".repeat(HEAD_BYTES as usize - "first\n".len() + 1)
+        );
+
+        let ends = ends_of(contents.as_bytes());
+
+        assert_eq!(ends.head_lines(), [&b"first"[..]]);
+    }
+
+    #[test]
+    fn lines_cut_inside_a_multi_byte_character_are_dropped_at_both_ends() {
+        let line = format!("{}\n", "\u{20ac}".repeat(1001));
+        let contents = line.repeat(200);
+
+        let ends = ends_of(contents.as_bytes());
+
+        let kept: Vec<&[u8]> = ends
+            .head_lines()
+            .into_iter()
+            .chain(ends.tail_lines())
+            .collect();
+        assert!(!kept.is_empty());
+        for kept_line in kept {
+            assert_eq!(
+                std::str::from_utf8(kept_line)
+                    .expect("whole characters")
+                    .chars()
+                    .count(),
+                1001
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_line_beyond_the_tail_limit_is_not_read_in_full() {
+        let contents = "z".repeat(MAX_TAIL_BYTES as usize + 1024 * 1024);
+
+        let ends = ends_of(contents.as_bytes());
+
+        assert!(ends.tail_lines().is_empty());
+    }
 }

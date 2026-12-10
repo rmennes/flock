@@ -618,4 +618,83 @@ mod tests {
             Some(PathBuf::from("/home/dev/.config/flock/config.toml"))
         );
     }
+
+    #[test]
+    fn an_unknown_column_in_show_names_that_key() {
+        let message = error_message("[columns]\nshow = [\"speed\"]");
+
+        assert!(message.contains("`columns.show`"), "{message}");
+    }
+
+    #[test]
+    fn an_unknown_sort_column_lists_the_allowed_choices() {
+        let message = error_message("sort = \"speed\"");
+
+        assert!(message.contains("expected one of:"), "{message}");
+        for choice in SortColumn::ALL.map(SortColumn::name) {
+            assert!(message.contains(choice), "{message}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_view_lists_the_allowed_choices() {
+        let message = error_message("view = \"forest\"");
+
+        for choice in ViewMode::ALL.map(ViewMode::name) {
+            assert!(message.contains(choice), "{message}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_panel_lists_every_panel() {
+        let message = error_message("[panels]\nhide = [\"sidebar\"]");
+
+        for choice in Panel::ALL.map(Panel::name) {
+            assert!(message.contains(choice), "{message}");
+        }
+    }
+
+    #[test]
+    fn notify_after_secs_sets_the_delay() {
+        let config = parse("[notify]\nafter_secs = 90").expect("config parses");
+
+        assert_eq!(config.notify.after, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn an_empty_notify_on_list_notifies_for_no_state() {
+        let config = parse("[notify]\non = []").expect("config parses");
+
+        assert!(config.notify.on.is_empty());
+    }
+
+    #[test]
+    fn only_the_history_days_can_be_set_while_the_limit_keeps_its_default() {
+        let config = parse("history_days = 30").expect("config parses");
+
+        assert_eq!(config.history.days, 30);
+        assert_eq!(config.history.limit, HistoryWindow::default().limit);
+    }
+
+    #[test]
+    fn a_negative_history_limit_is_rejected() {
+        let message = error_message("history_limit = -1");
+
+        assert!(message.contains("history_limit"), "{message}");
+    }
+
+    #[test]
+    fn without_xdg_config_home_or_home_there_is_no_path() {
+        assert_eq!(config_path(None, None), None);
+    }
+
+    #[test]
+    fn without_xdg_config_home_the_path_is_under_dot_config() {
+        let path = config_path(None, Some(PathBuf::from("/home/dev")));
+
+        assert_eq!(
+            path,
+            Some(PathBuf::from("/home/dev/.config/flock/config.toml"))
+        );
+    }
 }
