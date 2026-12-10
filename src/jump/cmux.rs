@@ -3,11 +3,11 @@ use super::command::{self, CommandLine};
 
 const CMUX_APP_BUNDLE_ID: &str = "com.cmuxterm.app";
 
-pub fn focus(workspace_id: &str) -> anyhow::Result<()> {
+pub(super) fn focus(workspace_id: &str) -> anyhow::Result<()> {
     command::run_all(&focus_commands(workspace_id))
 }
 
-pub fn send_key(workspace_id: &str, key: PromptKey) -> anyhow::Result<()> {
+pub(super) fn send_key(workspace_id: &str, key: PromptKey) -> anyhow::Result<()> {
     send_key_command(workspace_id, key).run()?;
     Ok(())
 }

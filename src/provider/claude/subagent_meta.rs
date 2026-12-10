@@ -12,7 +12,7 @@ const INHERITED_MODEL: &str = "inherit";
 /// when the subagent finishes.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SubagentMeta {
+pub(super) struct SubagentMeta {
     pub agent_type: Option<String>,
     pub description: Option<String>,
     model: Option<String>,
@@ -31,7 +31,7 @@ pub struct SubagentMeta {
 
 impl SubagentMeta {
     /// The model the subagent was asked to run, which may be an alias such as `sonnet`.
-    pub fn requested_model(&self) -> Option<&str> {
+    pub(super) fn requested_model(&self) -> Option<&str> {
         self.model
             .as_deref()
             .filter(|model| *model != INHERITED_MODEL)
@@ -40,7 +40,7 @@ impl SubagentMeta {
 
 /// A meta file that is read again only when it changed on disk.
 #[derive(Debug)]
-pub struct SubagentMetaFile {
+pub(super) struct SubagentMetaFile {
     path: PathBuf,
     read_version: Option<FileVersion>,
     meta: SubagentMeta,
@@ -53,7 +53,7 @@ struct FileVersion {
 }
 
 impl SubagentMetaFile {
-    pub fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf) -> Self {
         Self {
             path,
             read_version: None,
@@ -61,11 +61,11 @@ impl SubagentMetaFile {
         }
     }
 
-    pub fn meta(&self) -> &SubagentMeta {
+    pub(super) fn meta(&self) -> &SubagentMeta {
         &self.meta
     }
 
-    pub fn reload_if_changed(&mut self) -> anyhow::Result<()> {
+    pub(super) fn reload_if_changed(&mut self) -> anyhow::Result<()> {
         let reading_context = || format!("reading {}", self.path.display());
         let metadata = match std::fs::metadata(&self.path) {
             Ok(metadata) => metadata,

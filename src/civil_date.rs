@@ -2,7 +2,7 @@
 
 /// Howard Hinnant's `days_from_civil`: counts days in 400-year eras of years that start in
 /// March, so the leap day falls at the end of a year.
-pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
     let year_of_era = year - era * 400;
@@ -13,7 +13,7 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Like [`days_from_civil`], but `None` for a date that does not exist, such as 2026-02-29.
-pub fn checked_days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+pub(crate) fn checked_days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=days_in_month(year, month)).contains(&day) {
         return None;
     }
@@ -34,7 +34,7 @@ fn is_leap_year(year: i64) -> bool {
 }
 
 /// The inverse of [`days_from_civil`], returning `(year, month, day)`.
-pub fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
     let days_since_march_epoch = days_since_epoch + 719_468;
     let era = days_since_march_epoch.div_euclid(146_097);
     let day_of_era = days_since_march_epoch - era * 146_097;

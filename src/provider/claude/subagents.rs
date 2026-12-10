@@ -27,7 +27,7 @@ const SPAWN_TOOL_NAMES: [&str; 2] = ["Agent", "Task"];
 /// `<session transcript without .jsonl>/subagents/agent-<id>.jsonl`, with its
 /// `agent-<id>.meta.json` next to it.
 #[derive(Debug)]
-pub struct SessionSubagents {
+pub(super) struct SessionSubagents {
     subagents_dir: PathBuf,
     tracked_by_agent_id: HashMap<String, TrackedSubagent>,
 }
@@ -50,12 +50,12 @@ struct SubagentActivity {
     pending_calls: Vec<PendingRequest>,
 }
 
-pub fn is_spawn_tool(tool_name: &str) -> bool {
+pub(super) fn is_spawn_tool(tool_name: &str) -> bool {
     SPAWN_TOOL_NAMES.contains(&tool_name)
 }
 
 impl SessionSubagents {
-    pub fn of_session_transcript(session_transcript: &Path) -> Self {
+    pub(super) fn of_session_transcript(session_transcript: &Path) -> Self {
         Self {
             subagents_dir: session_transcript.with_extension("").join("subagents"),
             tracked_by_agent_id: HashMap::new(),
@@ -64,7 +64,7 @@ impl SessionSubagents {
 
     /// Picks up new subagents, reads what every transcript appended and rereads meta files
     /// that changed.
-    pub fn read_appended(&mut self) -> anyhow::Result<()> {
+    pub(super) fn read_appended(&mut self) -> anyhow::Result<()> {
         let transcripts = self.list_transcripts()?;
         for (agent_id, path) in &transcripts {
             let tracked = self
@@ -87,7 +87,7 @@ impl SessionSubagents {
         Ok(())
     }
 
-    pub fn totals(&self) -> UsageTotals {
+    pub(super) fn totals(&self) -> UsageTotals {
         let mut totals = UsageTotals::default();
         for tracked in self.tracked_by_agent_id.values() {
             totals.add(tracked.activity.usage.totals());
@@ -97,7 +97,7 @@ impl SessionSubagents {
 
     /// Tool calls without a result in subagents that are still running, spawning calls
     /// excluded, each labelled with the subagent that made it.
-    pub fn pending_requests(&self, process_started_at: EpochMillis) -> Vec<PendingRequest> {
+    pub(super) fn pending_requests(&self, process_started_at: EpochMillis) -> Vec<PendingRequest> {
         let mut requests = Vec::new();
         for (agent_id, tracked) in &self.tracked_by_agent_id {
             if !tracked.is_running(process_started_at) {
@@ -128,7 +128,7 @@ impl SessionSubagents {
     /// Every subagent in spawn order, each followed by the ones it spawned. Subagents run
     /// inside the session's process, so none still runs whose last activity predates the
     /// process start.
-    pub fn subagents(&self, process_started_at: EpochMillis) -> Vec<Subagent> {
+    pub(super) fn subagents(&self, process_started_at: EpochMillis) -> Vec<Subagent> {
         let subagents = self
             .tracked_by_agent_id
             .iter()

@@ -12,14 +12,14 @@ const ELLIPSIS_WIDTH: usize = 1;
 const TAB_AS_SPACES: &str = "    ";
 const CLAUDE_MODEL_PREFIX: &str = "claude-";
 /// Shown where a value is unknown or not recorded yet.
-pub const MISSING: &str = "-";
+pub(super) const MISSING: &str = "-";
 /// Costs are estimates at API list prices, never a bill.
-pub const COST_PREFIX: &str = "≈$";
+pub(super) const COST_PREFIX: &str = "≈$";
 /// Marks a value flock assumed because it cannot see the real one.
-pub const ESTIMATE_MARKER: &str = "~";
+pub(super) const ESTIMATE_MARKER: &str = "~";
 
 /// Token counts the way abtop prints them: `950`, `4.2k`, `340k`, `1.2M`.
-pub fn compact_count(count: u64) -> String {
+pub(super) fn compact_count(count: u64) -> String {
     match count {
         0..1_000 => count.to_string(),
         1_000..10_000 => format!("{:.1}k", count as f64 / 1e3),
@@ -31,7 +31,7 @@ pub fn compact_count(count: u64) -> String {
 }
 
 /// Dollars with three significant digits at most, so the column stays narrow.
-pub fn cost_amount(usd: f64) -> String {
+pub(super) fn cost_amount(usd: f64) -> String {
     if usd < 10.0 {
         return format!("{usd:.2}");
     }
@@ -41,11 +41,11 @@ pub fn cost_amount(usd: f64) -> String {
     format!("{usd:.0}")
 }
 
-pub fn percent(value: f64) -> String {
+pub(super) fn percent(value: f64) -> String {
     format!("{value:.0}%")
 }
 
-pub fn sort_arrow(direction: SortDirection) -> char {
+pub(super) fn sort_arrow(direction: SortDirection) -> char {
     match direction {
         SortDirection::Ascending => '▲',
         SortDirection::Descending => '▼',
@@ -54,7 +54,7 @@ pub fn sort_arrow(direction: SortDirection) -> char {
 
 /// Word-wraps `text` to `width` columns, keeping its line breaks and each line's
 /// indentation. Words wider than a line are split.
-pub fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     for paragraph in text.replace('\t', TAB_AS_SPACES).lines() {
@@ -64,7 +64,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// Cuts `text` to `width` columns, ending in `…` when anything was left out.
-pub fn truncate_to_width(text: &str, width: usize) -> String {
+pub(super) fn truncate_to_width(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_owned();
     }
@@ -120,7 +120,7 @@ fn split_long_word(word: &str, width: usize, lines: &mut Vec<String>) -> String 
 }
 
 /// Compact elapsed time such as `42s`, `5m`, `3h` or `2d`.
-pub fn age(since: EpochMillis, now: EpochMillis) -> String {
+pub(super) fn age(since: EpochMillis, now: EpochMillis) -> String {
     let seconds = now.0.saturating_sub(since.0) / 1000;
     match seconds {
         0..60 => format!("{seconds}s"),
@@ -130,13 +130,13 @@ pub fn age(since: EpochMillis, now: EpochMillis) -> String {
     }
 }
 
-pub fn home_relative(path: &Path) -> String {
+pub(super) fn home_relative(path: &Path) -> String {
     search::display_cwd(path, dirs::home_dir().as_deref())
 }
 
 /// Home-relative path with every parent directory cut to its first character, the way fish
 /// prompts do: `~/g/c/data-access-agent`. Keeps the project name visible in narrow columns.
-pub fn abbreviated_directory(path: &Path) -> String {
+pub(super) fn abbreviated_directory(path: &Path) -> String {
     abbreviate_parents(&home_relative(path))
 }
 
@@ -156,7 +156,11 @@ fn abbreviate_parents(path: &str) -> String {
 
 /// Keeps the end of `text` within `max_chars`, marking the cut with a leading `…`, and
 /// shifts the highlighted char positions to match.
-pub fn tail_truncate(text: &str, char_indices: &[u32], max_chars: usize) -> (String, Vec<u32>) {
+pub(super) fn tail_truncate(
+    text: &str,
+    char_indices: &[u32],
+    max_chars: usize,
+) -> (String, Vec<u32>) {
     let char_count = text.chars().count();
     if char_count <= max_chars {
         return (text.to_owned(), char_indices.to_vec());
@@ -176,7 +180,7 @@ pub fn tail_truncate(text: &str, char_indices: &[u32], max_chars: usize) -> (Str
 }
 
 /// A table-cell tag for where the agent runs.
-pub fn location_tag(location: &Location, width: usize) -> String {
+pub(super) fn location_tag(location: &Location, width: usize) -> String {
     match location {
         Location::Rex { .. } => "rex".to_owned(),
         Location::Cmux { .. } => "cmux".to_owned(),
@@ -193,7 +197,7 @@ pub fn location_tag(location: &Location, width: usize) -> String {
 
 /// `claude-opus-4-5-20251101` reads `opus 4.5`; an id of another shape only loses its
 /// `claude-` prefix and snapshot date.
-pub fn model_label(model: &str) -> String {
+pub(super) fn model_label(model: &str) -> String {
     let base_id = base_model_id(model);
     let short_id = base_id.strip_prefix(CLAUDE_MODEL_PREFIX).unwrap_or(base_id);
     match short_id.split_once('-') {
@@ -210,7 +214,7 @@ fn is_dashed_version(version: &str) -> bool {
         .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-pub fn location_description(location: &Location) -> String {
+pub(super) fn location_description(location: &Location) -> String {
     match location {
         Location::Rex { block_id } => format!("Rex block {block_id}"),
         Location::Cmux { workspace_id } => format!("cmux workspace {workspace_id}"),

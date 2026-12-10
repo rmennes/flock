@@ -1,8 +1,6 @@
 //! Fictional sessions, for tests and for running flock without live agents.
 
-use crate::cost_ledger::{CostLedger, Day};
 use crate::history::{EndedSession, Ending, HistoryRow, RowState, TranscriptFile};
-use crate::marks::{self, MarksStore};
 use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
     ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
@@ -23,7 +21,7 @@ const HAIKU: &str = "claude-haiku-4-5";
 /// subagents with 2 running, the flock session a nested tree, and the pipeline session only
 /// finished ones. The last session has none of the new fields, like a session whose
 /// transcript has no replies yet.
-pub fn realistic_sessions() -> Vec<Session> {
+pub(crate) fn realistic_sessions() -> Vec<Session> {
     let now = EpochMillis::now().0;
     vec![
         webapp_session(now),
@@ -281,30 +279,8 @@ fn fresh_session() -> Session {
     }
 }
 
-/// Twelve days of observed cost, so the header shows the figure and when tracking began.
-pub fn observed_cost_ledger() -> CostLedger {
-    let today = Day::today();
-    let daily_costs: Vec<(Day, f64)> = (0..12)
-        .map(|days_ago| {
-            (
-                today.days_before(days_ago),
-                28.0 + 11.5 * (days_ago % 4) as f64,
-            )
-        })
-        .collect();
-    CostLedger::in_memory(today.days_before(11), &daily_costs)
-}
-
-/// The connector session pinned, and the infra session nicknamed.
-pub fn marks_store() -> MarksStore {
-    MarksStore::in_memory(
-        &[marks::session_key("7f2e-connector")],
-        &[("e5f6-infra", "terraform cleanup")],
-    )
-}
-
 /// Five ended sessions covering each way a transcript can end, plus one still loading.
-pub fn history_rows() -> Vec<HistoryRow> {
+pub(crate) fn history_rows() -> Vec<HistoryRow> {
     let now = EpochMillis::now().0;
     vec![
         history_row(
@@ -500,7 +476,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
     ]
 }
 
-pub fn chat(entries: &[(ChatRole, &str)]) -> Vec<ChatEntry> {
+pub(crate) fn chat(entries: &[(ChatRole, &str)]) -> Vec<ChatEntry> {
     entries
         .iter()
         .map(|&(role, text)| ChatEntry {

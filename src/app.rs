@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-pub use columns::{Column, EnabledColumns};
-pub use grouping::Repository;
-pub use panel_visibility::{Panel, PanelVisibility};
-pub use prompt_answers::DecisionRequest;
-pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
-pub use sorting::{SortColumn, SortDirection, SortOrder};
-pub use token_rate::{GRAPH_WINDOW, TokenRateHistory};
+pub(crate) use columns::{Column, EnabledColumns};
+pub(crate) use grouping::Repository;
+pub(crate) use panel_visibility::{Panel, PanelVisibility};
+pub(crate) use prompt_answers::DecisionRequest;
+pub(crate) use rows::{Fold, GroupRow, SessionRow, SubagentRow, TableRow};
+pub(crate) use sorting::{SortColumn, SortDirection, SortOrder};
+pub(crate) use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 
 use crate::actions::{
@@ -285,7 +285,8 @@ impl App {
         self
     }
 
-    pub fn with_cost_ledger(mut self, ledger: CostLedger) -> Self {
+    #[cfg(any(test, feature = "demo-support"))]
+    pub(crate) fn with_cost_ledger(mut self, ledger: CostLedger) -> Self {
         self.cost_ledger = Some(ledger);
         self
     }

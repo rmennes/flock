@@ -45,7 +45,7 @@ impl Delivery {
 
 /// Splits on whitespace, honouring single and double quotes. No shell is involved, so a
 /// session name substituted later can never be interpreted as syntax.
-pub fn split_command(command: &str) -> anyhow::Result<Vec<String>> {
+pub(crate) fn split_command(command: &str) -> anyhow::Result<Vec<String>> {
     let mut arguments = Vec::new();
     let mut current = String::new();
     let mut has_argument = false;

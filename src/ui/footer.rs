@@ -23,7 +23,7 @@ const HISTORY_FILTERED_KEY_HINTS: &str =
 const HISTORY_SEARCH_KEY_HINTS: &str =
     "esc clear  enter keep filter  ↑/↓ move  pgup/pgdn page  matches title, project, branch, id";
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let footer = if let Some(message) = app.footer_message(Instant::now()) {
         footer_message_line(message)
     } else if let Some(request_summary) = hidden_panel_request_summary(app) {

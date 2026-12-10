@@ -77,7 +77,7 @@ impl fmt::Display for CommandLine {
     }
 }
 
-pub fn run_all(commands: &[CommandLine]) -> anyhow::Result<()> {
+pub(super) fn run_all(commands: &[CommandLine]) -> anyhow::Result<()> {
     for command in commands {
         command.run()?;
     }

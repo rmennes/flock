@@ -23,7 +23,7 @@ struct SeenFile {
 
 /// For each session, the status time of the latest turn the user has seen.
 #[derive(Debug)]
-pub struct SeenStore {
+pub(crate) struct SeenStore {
     path: PathBuf,
     seen: BTreeMap<String, u64>,
     needs_seeding: bool,
@@ -32,7 +32,7 @@ pub struct SeenStore {
 impl SeenStore {
     /// A missing file is a first run with nothing seen; an unreadable or invalid one is an
     /// error, so a damaged file is never overwritten unnoticed.
-    pub fn load(path: PathBuf) -> anyhow::Result<Self> {
+    pub(crate) fn load(path: PathBuf) -> anyhow::Result<Self> {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -54,14 +54,14 @@ impl SeenStore {
 
     /// True when the file did not exist and [`mark_idle_sessions_seen`](Self::mark_idle_sessions_seen)
     /// has not run yet.
-    pub fn needs_seeding(&self) -> bool {
+    pub(crate) fn needs_seeding(&self) -> bool {
         self.needs_seeding
     }
 
     /// Only a session whose agent reported it idle at a known time, after at least one reply,
     /// can be unread; a state flock merely inferred is too uncertain to call unread, and a
     /// session with no reply yet (such as a fresh `/clear`) has no finished turn to read.
-    pub fn is_unread(&self, session: &Session) -> bool {
+    pub(crate) fn is_unread(&self, session: &Session) -> bool {
         if session.attention != Attention::Idle
             || session.attention_source != AttentionSource::Reported
             || session.model.is_none()
@@ -77,7 +77,7 @@ impl SeenStore {
     }
 
     /// Marks the session's current status as seen; does nothing without a status time.
-    pub fn mark_seen(&mut self, session: &Session) {
+    pub(crate) fn mark_seen(&mut self, session: &Session) {
         let Some(EpochMillis(status_time)) = session.status_updated_at else {
             return;
         };
@@ -87,7 +87,7 @@ impl SeenStore {
 
     /// Marks every idle session seen, so turning the feature on does not flood the user
     /// with sessions that finished long ago.
-    pub fn mark_idle_sessions_seen(&mut self, sessions: &[Session]) {
+    pub(crate) fn mark_idle_sessions_seen(&mut self, sessions: &[Session]) {
         self.needs_seeding = false;
         for session in sessions
             .iter()
@@ -98,7 +98,7 @@ impl SeenStore {
     }
 
     /// Drops the marks of sessions that are gone, then writes the file atomically.
-    pub fn save(&mut self, live_sessions: &[Session]) -> anyhow::Result<()> {
+    pub(crate) fn save(&mut self, live_sessions: &[Session]) -> anyhow::Result<()> {
         let live_ids: HashSet<&str> = live_sessions
             .iter()
             .map(|session| session.session_id.as_str())

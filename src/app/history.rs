@@ -28,7 +28,8 @@ impl App {
     }
 
     /// Makes `H` show these rows instead of reading transcripts, for the demo.
-    pub fn with_fixed_history(mut self, rows: Vec<HistoryRow>) -> Self {
+    #[cfg(any(test, feature = "demo-support"))]
+    pub(crate) fn with_fixed_history(mut self, rows: Vec<HistoryRow>) -> Self {
         self.history.fixed_rows = Some(rows);
         self
     }

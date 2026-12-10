@@ -2,7 +2,7 @@ use std::path::Path;
 
 /// The shell command that reopens a session. Flock only offers it for copying; it never
 /// runs it.
-pub fn resume_command(directory: &Path, session_id: &str) -> String {
+pub(super) fn resume_command(directory: &Path, session_id: &str) -> String {
     format!(
         "cd {} && claude --resume {}",
         shell_quote(&directory.to_string_lossy()),

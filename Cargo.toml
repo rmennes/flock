@@ -21,7 +21,6 @@ ratatui = "0.30.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sysinfo = "0.40.5"
-thiserror = "2.0.21"
 toml = "1.2.3"
 unicode-width = "0.2.3"
 
@@ -32,6 +31,18 @@ tempfile = "3.27.0"
 lto = true
 codegen-units = 1
 strip = true
+
+[features]
+demo-support = []
+
+[[example]]
+name = "demo"
+required-features = ["demo-support"]
+
+[lints.rust]
+dead_code = "deny"
+unused_imports = "deny"
+unreachable_pub = "deny"
 
 [lints.clippy]
 let_underscore_must_use = "warn"

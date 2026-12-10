@@ -6,7 +6,7 @@ use super::command::CommandLine;
 /// Opening a project that is already open brings its window forward. Opening a
 /// subdirectory would start a new project window instead, so the jump targets the
 /// directory holding `.idea`, and only activates the IDE when there is none.
-pub fn focus(bundle_id: &str, cwd: &Path) -> anyhow::Result<JumpOutcome> {
+pub(super) fn focus(bundle_id: &str, cwd: &Path) -> anyhow::Result<JumpOutcome> {
     let project_root = find_project_root(cwd);
     focus_command(bundle_id, project_root.as_deref()).run()?;
     Ok(match project_root {

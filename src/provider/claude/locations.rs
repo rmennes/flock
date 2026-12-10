@@ -8,11 +8,11 @@ use super::liveness::ProcessIdentity;
 /// Where each live agent process's window is. A process never moves to another window,
 /// so each one is located once instead of walking its ancestors on every refresh.
 #[derive(Debug, Default)]
-pub struct LocationCache(HashMap<ProcessIdentity, Location>);
+pub(super) struct LocationCache(HashMap<ProcessIdentity, Location>);
 
 impl LocationCache {
     /// Failed lookups are not cached, so the next refresh retries them.
-    pub fn locate(
+    pub(super) fn locate(
         &mut self,
         process: &ProcessIdentity,
         processes: &mut impl ProcessTable,
@@ -25,7 +25,7 @@ impl LocationCache {
         Ok(location)
     }
 
-    pub fn retain_only(&mut self, live_processes: &[&ProcessIdentity]) {
+    pub(super) fn retain_only(&mut self, live_processes: &[&ProcessIdentity]) {
         self.0
             .retain(|process, _| live_processes.contains(&process));
     }

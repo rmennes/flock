@@ -21,7 +21,7 @@ const OUTPUT_COLOUR: Color = Color::Green;
 const CACHE_READ_COLOUR: Color = Color::Blue;
 const CACHE_WRITE_COLOUR: Color = Color::Magenta;
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let block = numbered_panel(Panel::Usage, " usage ", BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);

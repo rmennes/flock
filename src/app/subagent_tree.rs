@@ -10,7 +10,7 @@ const FINISHED_INDENT: &str = "   ";
 
 /// One line of a session's unfolded subagent tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeLine {
+pub(super) struct TreeLine {
     pub kind: TreeLineKind,
     /// The `│  ├─ ` connectors drawn before the line.
     pub tree_prefix: String,
@@ -19,14 +19,14 @@ pub struct TreeLine {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TreeLineKind {
+pub(super) enum TreeLineKind {
     Subagent { subagent_index: usize },
     EarlierSubagents { hidden_count: usize },
 }
 
 /// Marks the running subagents and the most recently active finished ones, plus whatever
 /// spawned them so the nesting stays intact.
-pub fn running_and_recent(subagents: &[Subagent]) -> Vec<bool> {
+pub(super) fn running_and_recent(subagents: &[Subagent]) -> Vec<bool> {
     let mut finished: Vec<usize> = (0..subagents.len())
         .filter(|&index| !subagents[index].is_running)
         .collect();
@@ -42,7 +42,7 @@ pub fn running_and_recent(subagents: &[Subagent]) -> Vec<bool> {
 }
 
 /// Adds every ancestor of a shown subagent, so a match deep in the tree keeps its parents.
-pub fn with_ancestors(subagents: &[Subagent], mut is_shown: Vec<bool>) -> Vec<bool> {
+pub(super) fn with_ancestors(subagents: &[Subagent], mut is_shown: Vec<bool>) -> Vec<bool> {
     for index in 0..subagents.len() {
         if !is_shown[index] {
             continue;
@@ -61,7 +61,11 @@ pub fn with_ancestors(subagents: &[Subagent], mut is_shown: Vec<bool>) -> Vec<bo
 
 /// The shown subagents nested under their parents, newest first, followed by a `+N earlier`
 /// line when `hidden_count` subagents are left out.
-pub fn tree_lines(subagents: &[Subagent], is_shown: &[bool], hidden_count: usize) -> Vec<TreeLine> {
+pub(super) fn tree_lines(
+    subagents: &[Subagent],
+    is_shown: &[bool],
+    hidden_count: usize,
+) -> Vec<TreeLine> {
     let mut builder = TreeBuilder {
         children: children_by_parent(subagents, is_shown),
         lines: Vec::new(),

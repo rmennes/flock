@@ -4,7 +4,7 @@ use super::pricing;
 
 /// The tokens one reply consumed, as its transcript line records them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ReplyTokens {
+pub(crate) struct ReplyTokens {
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
@@ -14,11 +14,11 @@ pub struct ReplyTokens {
 
 impl ReplyTokens {
     /// Everything the model read for this reply, which is how full its context was.
-    pub fn prompt(self) -> u64 {
+    pub(crate) fn prompt(self) -> u64 {
         self.input + self.cache_read + self.cache_write_5m + self.cache_write_1h
     }
 
-    pub fn total(self) -> u64 {
+    pub(crate) fn total(self) -> u64 {
         self.prompt() + self.output
     }
 
@@ -33,29 +33,29 @@ impl ReplyTokens {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct UsageTotals {
+pub(crate) struct UsageTotals {
     tokens: TokenUsage,
     priced_cost_usd: f64,
     unpriced_models: Vec<String>,
 }
 
 impl UsageTotals {
-    pub fn tokens(&self) -> TokenUsage {
+    pub(crate) fn tokens(&self) -> TokenUsage {
         self.tokens
     }
 
     /// `None` while any reply came from a model without a known price.
-    pub fn estimated_cost_usd(&self) -> Option<f64> {
+    pub(crate) fn estimated_cost_usd(&self) -> Option<f64> {
         self.unpriced_models
             .is_empty()
             .then_some(self.priced_cost_usd)
     }
 
-    pub fn unpriced_models(&self) -> &[String] {
+    pub(crate) fn unpriced_models(&self) -> &[String] {
         &self.unpriced_models
     }
 
-    pub fn add(&mut self, other: &UsageTotals) {
+    pub(crate) fn add(&mut self, other: &UsageTotals) {
         self.tokens = sum_tokens(self.tokens, other.tokens);
         self.priced_cost_usd += other.priced_cost_usd;
         for model in &other.unpriced_models {
@@ -87,7 +87,7 @@ impl UsageTotals {
 
 /// Running totals for one transcript, fed one transcript line at a time.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct UsageLedger {
+pub(super) struct UsageLedger {
     totals: UsageTotals,
     last_reply: Option<RecordedReply>,
 }
@@ -100,13 +100,13 @@ struct RecordedReply {
 }
 
 impl UsageLedger {
-    pub fn totals(&self) -> &UsageTotals {
+    pub(super) fn totals(&self) -> &UsageTotals {
         &self.totals
     }
 
     /// Claude Code writes a reply split over consecutive lines that share its id and repeat
     /// its usage, so a line with the previous line's id replaces that reply's count.
-    pub fn record(&mut self, reply_id: Option<&str>, model: &str, tokens: ReplyTokens) {
+    pub(super) fn record(&mut self, reply_id: Option<&str>, model: &str, tokens: ReplyTokens) {
         let repeated_reply = self
             .last_reply
             .take()

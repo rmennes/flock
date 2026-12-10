@@ -98,7 +98,7 @@ fn highlights_of(field_matches: &[FieldMatch], field: Field) -> &[u32] {
 
 /// Fuzzy-matches sessions against a query. Keep one per search bar and reuse it on every
 /// keystroke, since the underlying matcher allocates a large scratch buffer.
-pub struct Searcher {
+pub(crate) struct Searcher {
     pattern: Pattern,
     haystack_matcher: HaystackMatcher,
     home: Option<PathBuf>,
@@ -106,7 +106,7 @@ pub struct Searcher {
 
 impl Searcher {
     /// `home` lets a query such as `~/git/flock` match the working directory.
-    pub fn new(home: Option<PathBuf>) -> Self {
+    pub(crate) fn new(home: Option<PathBuf>) -> Self {
         Self {
             pattern: Pattern::default(),
             haystack_matcher: HaystackMatcher {
@@ -129,7 +129,7 @@ impl Searcher {
     /// A subagent matches on its type and description, with every word matching within that
     /// one subagent. A session none of whose own fields match is still returned when one of
     /// its subagents does, scored as its best subagent.
-    pub fn search(&mut self, sessions: &[Session], query: &str) -> Vec<SessionMatch> {
+    pub(crate) fn search(&mut self, sessions: &[Session], query: &str) -> Vec<SessionMatch> {
         self.pattern
             .reparse(query, CaseMatching::Smart, Normalization::Smart);
         if self.pattern.atoms.is_empty() {
@@ -379,7 +379,7 @@ fn plain_haystack_owned(field: Field, text: String) -> Haystack<'static> {
 }
 
 /// The working directory as the search highlights expect it: under `home`, shortened to `~`.
-pub fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
+pub(crate) fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
     let Some(relative) = home.and_then(|home| cwd.strip_prefix(home).ok()) else {
         return cwd.display().to_string();
     };
@@ -390,13 +390,13 @@ pub fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HighlightSpan<'a> {
+pub(crate) struct HighlightSpan<'a> {
     pub text: &'a str,
     pub is_match: bool,
 }
 
 /// Splits `text` into runs of matched and unmatched chars, ready to become styled spans.
-pub fn highlight_spans<'a>(text: &'a str, char_indices: &[u32]) -> Vec<HighlightSpan<'a>> {
+pub(crate) fn highlight_spans<'a>(text: &'a str, char_indices: &[u32]) -> Vec<HighlightSpan<'a>> {
     let mut spans: Vec<HighlightSpan> = Vec::new();
     let mut run_start = 0;
     let mut run_is_match = false;

@@ -22,7 +22,7 @@ struct WatchedSession {
 
 /// Decides which sessions to notify about. Pure: the caller supplies the clock and focus and
 /// delivers whatever it returns.
-pub struct NotificationPlanner {
+pub(crate) struct NotificationPlanner {
     states: Vec<NotifyState>,
     grace_period: Duration,
     watched: HashMap<String, WatchedSession>,
@@ -30,7 +30,7 @@ pub struct NotificationPlanner {
 }
 
 impl NotificationPlanner {
-    pub fn new(states: Vec<NotifyState>, grace_period: Duration) -> Self {
+    pub(crate) fn new(states: Vec<NotifyState>, grace_period: Duration) -> Self {
         Self {
             states,
             grace_period,
@@ -42,7 +42,7 @@ impl NotificationPlanner {
     /// Sessions already in a notifiable state on the first call are the baseline: the user
     /// has just opened flock and can see them. A session is settled once it was notified
     /// about, or came due while flock had focus, so each state entry notifies at most once.
-    pub fn plan(
+    pub(crate) fn plan(
         &mut self,
         sessions: &[Session],
         now: Instant,

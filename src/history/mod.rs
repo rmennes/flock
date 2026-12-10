@@ -4,13 +4,12 @@
 
 mod ended_session;
 mod listing;
-pub mod loader;
+pub(crate) mod loader;
 mod resume;
 mod screen;
 mod transcript_ends;
 
-pub use ended_session::{EndedSession, Ending};
-pub use listing::{HistoryWindow, TranscriptFile, list_recent_transcripts};
-pub use loader::{HistoryLoad, ResolvedTranscript};
-pub use resume::resume_command;
-pub use screen::{HistoryRow, HistoryScreen, RowState};
+pub(crate) use ended_session::{EndedSession, Ending};
+pub(crate) use listing::{HistoryWindow, TranscriptFile, list_recent_transcripts};
+pub(crate) use loader::{HistoryLoad, ResolvedTranscript};
+pub(crate) use screen::{HistoryRow, HistoryScreen, RowState};

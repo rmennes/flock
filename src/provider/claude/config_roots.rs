@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 /// Every Claude Code config directory that may hold session files: `~/.claude`, any
 /// `~/.claude-*` profile directory with a `sessions/` folder, and `$CLAUDE_CONFIG_DIR`.
-pub fn discover_config_roots(
+pub(crate) fn discover_config_roots(
     home: Option<&Path>,
     config_dir_override: Option<&Path>,
 ) -> io::Result<Vec<PathBuf>> {

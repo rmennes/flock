@@ -1,4 +1,4 @@
-pub mod claude;
+pub(crate) mod claude;
 
 use std::path::PathBuf;
 
@@ -39,8 +39,10 @@ pub fn collect_all(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<Vec<Se
 }
 
 /// Reports the same sessions on every tick.
-pub struct FixedProvider(pub Vec<Session>);
+#[cfg(any(test, feature = "demo-support"))]
+pub(crate) struct FixedProvider(pub Vec<Session>);
 
+#[cfg(any(test, feature = "demo-support"))]
 impl Provider for FixedProvider {
     fn name(&self) -> &'static str {
         "fixed"

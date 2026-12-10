@@ -20,7 +20,7 @@ impl PromptKey {
     }
 }
 
-pub fn supports_prompt_keys(location: &Location) -> bool {
+pub(crate) fn supports_prompt_keys(location: &Location) -> bool {
     matches!(
         location,
         Location::Rex { .. } | Location::Cmux { .. } | Location::Tmux { .. }
@@ -28,7 +28,7 @@ pub fn supports_prompt_keys(location: &Location) -> bool {
 }
 
 /// Presses `key` in the pane, tab or workspace the agent runs in.
-pub fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Result<()> {
+pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Result<()> {
     match location {
         Location::Rex { block_id } => rex::send_key(block_id, key),
         Location::Cmux { workspace_id } => cmux::send_key(workspace_id, key),

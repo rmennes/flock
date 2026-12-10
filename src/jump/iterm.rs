@@ -4,7 +4,7 @@ use super::command::CommandLine;
 
 const FOUND: &str = "FOUND";
 
-pub fn focus(tty: &str) -> anyhow::Result<()> {
+pub(super) fn focus(tty: &str) -> anyhow::Result<()> {
     let output = focus_command(tty).run()?;
     if output.trim() != FOUND {
         bail!("no iTerm2 session uses {tty}");

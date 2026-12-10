@@ -4,14 +4,14 @@ use crate::model::{ChatEntry, ChatRole};
 
 use super::capped_text::CappedText;
 
-pub const CHAT_ENTRIES_KEPT: usize = 20;
-pub const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
+pub(crate) const CHAT_ENTRIES_KEPT: usize = 20;
+pub(crate) const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
 pub(crate) const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 pub(crate) const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 
 /// The latest prompts, reply texts and tool calls of a conversation, in transcript order.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct ChatTail {
+pub(crate) struct ChatTail {
     entries: VecDeque<TailEntry>,
 }
 
@@ -23,7 +23,7 @@ struct TailEntry {
 }
 
 impl ChatTail {
-    pub fn entries(&self) -> Vec<ChatEntry> {
+    pub(crate) fn entries(&self) -> Vec<ChatEntry> {
         self.entries
             .iter()
             .map(|entry| ChatEntry {
@@ -33,17 +33,17 @@ impl ChatTail {
             .collect()
     }
 
-    pub fn add_prompt(&mut self, prompt: &str) {
+    pub(crate) fn add_prompt(&mut self, prompt: &str) {
         self.push(ChatRole::User, None, prompt);
     }
 
-    pub fn add_tool_call(&mut self, description: &str) {
+    pub(crate) fn add_tool_call(&mut self, description: &str) {
         self.push(ChatRole::Tool, None, description);
     }
 
     /// Text that directly follows text of the same reply joins its entry, even when Claude
     /// Code wrote the two on separate lines.
-    pub fn add_reply_text(&mut self, reply_id: Option<&str>, text: &str) {
+    pub(crate) fn add_reply_text(&mut self, reply_id: Option<&str>, text: &str) {
         let open_reply = self.entries.back_mut().filter(|entry| {
             entry.role == ChatRole::Assistant
                 && entry.reply_id.is_some()

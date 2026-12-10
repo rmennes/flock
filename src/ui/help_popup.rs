@@ -144,7 +144,7 @@ const HISTORY_KEY_GROUPS: &[KeyGroup] = &[
     },
 ];
 
-pub fn render(frame: &mut Frame, app: &App) {
+pub(super) fn render(frame: &mut Frame, app: &App) {
     let lines = help_lines(app);
     let content_width = lines.iter().map(Line::width).max().unwrap_or(0);
     let width = u16::try_from(content_width).unwrap_or(u16::MAX);

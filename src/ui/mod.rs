@@ -25,7 +25,7 @@ use crate::app::{App, Panel, PanelVisibility, Viewport};
 const HEADER_ROWS: u16 = 1;
 const FOOTER_ROWS: u16 = 1;
 
-pub fn render(frame: &mut Frame, app: &App) {
+pub(crate) fn render(frame: &mut Frame, app: &App) {
     if app.history().is_some() {
         history_view::render(frame, app);
     } else if app.detail_view().is_some() {
@@ -43,7 +43,7 @@ pub fn render(frame: &mut Frame, app: &App) {
 
 /// What the screen's scrollable content looks like at `frame_area`, so the app can page by
 /// the visible rows and clamp the detail view's scrolling.
-pub fn viewport(app: &App, frame_area: Rect) -> Viewport {
+pub(crate) fn viewport(app: &App, frame_area: Rect) -> Viewport {
     if app.history().is_some() {
         return history_view::viewport(frame_area);
     }

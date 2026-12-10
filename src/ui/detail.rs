@@ -10,12 +10,12 @@ use super::{numbered_panel, pending_request_view, session_table};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow};
 use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
-pub const LABEL_WIDTH: usize = 8;
+pub(super) const LABEL_WIDTH: usize = 8;
 /// From this inner width the chat log sits beside the stats instead of below them.
 const SIDE_BY_SIDE_MIN_WIDTH: u16 = 110;
 /// The chat title and the latest message.
 const CHAT_MIN_ROWS: u16 = 2;
-pub const CHAT_LABEL_WIDTH: usize = 2;
+pub(super) const CHAT_LABEL_WIDTH: usize = 2;
 const CHAT_HEADING_COLOUR: Color = Color::Cyan;
 const PANEL_REQUEST_BODY_LINES: usize = 8;
 const CONTEXT_METER_WIDTH: usize = 16;
@@ -23,7 +23,7 @@ const TURN_SPARKLINE_MAX_WIDTH: usize = 16;
 const BORDER_COLOUR: Color = Color::Gray;
 
 /// Details of the selected row: a session, a subagent, or the members of a group.
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     if area.is_empty() {
         return;
     }
@@ -140,7 +140,7 @@ fn member_line(session: &Session) -> Line<'static> {
     ])
 }
 
-pub fn title(session: &Session) -> Line<'static> {
+pub(super) fn title(session: &Session) -> Line<'static> {
     let shown_name = session.display_name();
     if shown_name == session.name {
         return Line::from(format!(" {shown_name} "));
@@ -186,7 +186,7 @@ fn panel_lines(
     lines
 }
 
-pub fn stat_lines(
+pub(super) fn stat_lines(
     session: &Session,
     repository: Option<&Repository>,
     width: u16,
@@ -210,7 +210,7 @@ pub fn stat_lines(
     lines
 }
 
-pub fn label(name: &str) -> Span<'static> {
+pub(super) fn label(name: &str) -> Span<'static> {
     format!("{name:<LABEL_WIDTH$}").dim()
 }
 
@@ -347,7 +347,7 @@ fn cost_line(session: &Session) -> Line<'static> {
     Line::from(spans)
 }
 
-pub fn chat_heading(session: &Session) -> Line<'static> {
+pub(super) fn chat_heading(session: &Session) -> Line<'static> {
     Line::from(
         format!("chat ({})", session.recent_chat.len())
             .bold()
@@ -388,7 +388,7 @@ fn chat_line(entry: &ChatEntry, text_width: usize) -> Line<'static> {
     ])
 }
 
-pub fn chat_label(role: ChatRole) -> Span<'static> {
+pub(super) fn chat_label(role: ChatRole) -> Span<'static> {
     match role {
         ChatRole::User => "U ".cyan().bold(),
         ChatRole::Assistant => "A ".green().bold(),

@@ -36,7 +36,7 @@ pub struct TranscriptFile {
 /// The newest transcripts under `<config root>/projects/*/` inside the window, newest first.
 /// Only directory entries and their metadata are read, never file contents. Subagent
 /// transcripts and the sessions in `live_session_ids` are left out.
-pub fn list_recent_transcripts(
+pub(crate) fn list_recent_transcripts(
     config_roots: &[PathBuf],
     window: HistoryWindow,
     now: SystemTime,

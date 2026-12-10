@@ -14,7 +14,7 @@ const REMOTE_CONTROL_HINT: &str = "enable Rex Remote Control to switch sessions"
 /// to show the block's session. That last step is a client action, which Rex refuses
 /// unless Remote Control is on in its settings, so it runs after the parts that
 /// always work.
-pub fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
+pub(super) fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
     let rex = rex_program();
     let inspect_output = inspect_command(&rex, block_id)
         .run()
@@ -34,7 +34,7 @@ pub fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
 }
 
 /// The session scope comes from inspecting the block first, as focusing does.
-pub fn send_key(block_id: &str, key: PromptKey) -> anyhow::Result<()> {
+pub(super) fn send_key(block_id: &str, key: PromptKey) -> anyhow::Result<()> {
     let rex = rex_program();
     let inspect_output = inspect_command(&rex, block_id)
         .run()

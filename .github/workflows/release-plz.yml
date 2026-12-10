@@ -57,7 +57,7 @@ jobs:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
       - name: Build the demo
         if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
-        run: cargo build --example demo
+        run: cargo build --features demo-support --example demo
       - name: Install zsh for the screenshot tape
         if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
         run: sudo apt-get install --yes zsh

@@ -4,14 +4,14 @@ use super::command::{self, CommandLine};
 /// Selects the pane's window and the pane itself. When flock runs inside tmux, its own
 /// client also switches to the pane's session; otherwise whichever client shows that
 /// session follows along.
-pub fn focus(pane: &str) -> anyhow::Result<()> {
+pub(super) fn focus(pane: &str) -> anyhow::Result<()> {
     if std::env::var_os("TMUX").is_some() {
         switch_client_command(pane).run()?;
     }
     command::run_all(&select_commands(pane))
 }
 
-pub fn send_key(pane: &str, key: PromptKey) -> anyhow::Result<()> {
+pub(super) fn send_key(pane: &str, key: PromptKey) -> anyhow::Result<()> {
     send_key_command(pane, key).run()?;
     Ok(())
 }
