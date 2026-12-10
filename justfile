@@ -31,6 +31,10 @@ fix:
 # Everything CI runs
 check: lint test
 
+# Fail when line coverage drops below the floor; needs cargo-llvm-cov
+coverage:
+    cargo llvm-cov --locked --all-features --summary-only --ignore-filename-regex 'demo|main\.rs' --fail-under-lines 93
+
 install:
     cargo install --path .
 

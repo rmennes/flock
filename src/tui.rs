@@ -239,11 +239,156 @@ fn watch_sessions(app: &App, sender: Sender<LoopEvent>) -> anyhow::Result<Recomm
 mod tests {
     use super::*;
     use crate::actions::ActionTask;
+    use crate::app::{ErrorSeverity, FooterMessage};
+    use crate::approval::Decision;
+    use crate::model::{Location, Session};
+    use crate::provider::FixedProvider;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     fn next_event_applied(app: &mut App, event: LoopEvent) {
         let (sender, events) = mpsc::channel();
         sender.send(event).expect("receiver is alive");
         handle_next_event(app, &events, Instant::now() + TICK).expect("event is handled");
+    }
+
+    fn handled(app: &mut App, event: LoopEvent, next_refresh: Instant) -> anyhow::Result<Instant> {
+        let (sender, events) = mpsc::channel();
+        sender.send(event).expect("receiver is alive");
+        handle_next_event(app, &events, next_refresh)
+    }
+
+    fn ctrl_c() -> LoopEvent {
+        LoopEvent::Terminal(Event::Key(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        )))
+    }
+
+    #[test]
+    fn a_terminal_key_event_is_handled_by_the_app() {
+        let mut app = App::new(Vec::new());
+
+        next_event_applied(&mut app, ctrl_c());
+
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn a_terminal_failure_stops_the_loop_with_context() {
+        let mut app = App::new(Vec::new());
+        let failure = LoopEvent::TerminalFailed(std::io::Error::other("tty gone"));
+
+        let error = handled(&mut app, failure, Instant::now() + TICK).expect_err("loop stops");
+
+        assert_eq!(format!("{error:#}"), "reading terminal event: tty gone");
+    }
+
+    #[test]
+    fn a_closed_event_channel_stops_the_loop() {
+        let mut app = App::new(Vec::new());
+        let (sender, events) = mpsc::channel();
+        drop(sender);
+
+        let error = handle_next_event(&mut app, &events, Instant::now() + TICK)
+            .expect_err("nothing can send anymore");
+
+        assert_eq!(error.to_string(), "terminal input stopped");
+    }
+
+    #[test]
+    fn a_quiet_wait_keeps_the_refresh_deadline() {
+        let mut app = App::new(Vec::new());
+        let (_sender, events) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_millis(5);
+
+        let next_refresh = handle_next_event(&mut app, &events, deadline).expect("timeout is ok");
+
+        assert_eq!(next_refresh, deadline);
+    }
+
+    #[test]
+    fn a_session_change_pulls_the_refresh_deadline_forward() {
+        let mut app = App::new(Vec::new());
+        let far_deadline = Instant::now() + Duration::from_secs(60);
+
+        let next_refresh =
+            handled(&mut app, LoopEvent::SessionsChanged, far_deadline).expect("handled");
+
+        assert!(next_refresh <= Instant::now() + WATCH_DEBOUNCE);
+    }
+
+    #[test]
+    fn a_session_change_does_not_postpone_a_nearer_refresh() {
+        let mut app = App::new(Vec::new());
+        let near_deadline = Instant::now();
+
+        let next_refresh =
+            handled(&mut app, LoopEvent::SessionsChanged, near_deadline).expect("handled");
+
+        assert_eq!(next_refresh, near_deadline);
+    }
+
+    #[test]
+    fn a_watch_failure_is_shown_as_a_warning() {
+        let mut app = App::new(Vec::new());
+        let failure = LoopEvent::WatchFailed(notify::Error::generic("inotify limit"));
+
+        next_event_applied(&mut app, failure);
+
+        let Some(FooterMessage::Error { text, severity }) = app.footer_message(Instant::now())
+        else {
+            panic!("expected a footer warning");
+        };
+        assert_eq!(text, "file watcher: inotify limit");
+        assert_eq!(severity, ErrorSeverity::Warning);
+    }
+
+    #[test]
+    fn a_failed_decision_event_reports_the_failure_in_the_status() {
+        let mut app = App::new(Vec::new());
+        let request = DecisionRequest {
+            session_name: "a".into(),
+            location: Location::Unknown,
+            decision: Decision::Deny,
+        };
+        let failure = LoopEvent::DecisionSent(request, Err(anyhow::anyhow!("pane closed")));
+
+        next_event_applied(&mut app, failure);
+
+        let status = app.action_status(Instant::now()).expect("decision status");
+        assert_eq!(status.message, "deny a failed: pane closed");
+    }
+
+    #[test]
+    fn a_requested_jump_runs_in_the_background_and_reports_back() {
+        let session = Session {
+            name: "a".into(),
+            ..Session::default()
+        };
+        let mut app = App::new(vec![Box::new(FixedProvider(vec![session]))]);
+        app.refresh();
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let (sender, events) = mpsc::channel();
+
+        dispatch_requests(&mut app, &sender);
+        handle_next_event(&mut app, &events, Instant::now() + Duration::from_secs(5))
+            .expect("jump result arrives");
+
+        let status = app.action_status(Instant::now()).expect("jump status");
+        assert_eq!(
+            status.message,
+            "jump to a failed: no window found for this session"
+        );
+    }
+
+    #[test]
+    fn dispatching_with_nothing_requested_sends_nothing() {
+        let mut app = App::new(Vec::new());
+        let (sender, events) = mpsc::channel();
+
+        dispatch_requests(&mut app, &sender);
+
+        assert!(events.try_recv().is_err());
     }
 
     #[test]
