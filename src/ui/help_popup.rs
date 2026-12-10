@@ -50,6 +50,9 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
                 needs_unread_tracking: true,
             },
             binding("x", "kill the selected session"),
+            binding("o", "open its directory with [actions] open_command"),
+            binding("O", "open its pull request in the browser"),
+            binding("y", "copy its path, branch, PR URL or cd command"),
         ],
     },
     KeyGroup {
@@ -83,6 +86,9 @@ const DETAIL_KEY_GROUPS: &[KeyGroup] = &[
         bindings: &[
             binding("enter", "jump to the agent"),
             binding("x", "kill the session"),
+            binding("o", "open its directory with [actions] open_command"),
+            binding("O", "open its pull request in the browser"),
+            binding("y", "copy its path, branch, PR URL or cd command"),
         ],
     },
     KeyGroup {

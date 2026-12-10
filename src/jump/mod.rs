@@ -12,10 +12,10 @@ use std::path::Path;
 
 use anyhow::bail;
 
+pub use command::CommandLine;
 pub use locate::{Environment, LiveProcessTable, ProcessTable, locate_in};
 
 use crate::model::Location;
-use command::CommandLine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpOutcome {

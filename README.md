@@ -81,6 +81,9 @@ The `--json` output leaves out prompts, answers and shell commands, so it is saf
 | `1` `2` `3` | Show or hide the usage, context and detail panels |
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
 | `x` | Kill the selected session, after confirmation |
+| `o` | Open the selected session's directory with `[actions] open_command` |
+| `O` | Open the selected session's pull request in the browser |
+| `y` | Copy the path, branch, PR URL or a `cd` command, from a small menu |
 | `?` | Show every key |
 | `q` | Quit |
 
@@ -100,11 +103,20 @@ hide = ["dir", "host"]   # never show these, at any width
 
 [panels]
 hide = ["usage"]         # start with these panels hidden: usage, context or detail
+
+[actions]
+open_command = "goland {dir}"  # what `o` runs; empty by default
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
 
 The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
+
+#### Open and copy
+
+`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. The command is split on whitespace into a program and arguments, and `{dir}` is replaced inside each argument; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
+
+`y` opens a menu to copy the path, branch, PR URL or a shell-quoted `cd <path>`; entries the session has no data for are dimmed. Copying uses `pbcopy` on macOS and the first of `wl-copy`, `xclip` and `xsel` found on Linux. The footer reports `copied`, or why it couldn't.
 
 #### Unread sessions
 

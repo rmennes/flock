@@ -1,5 +1,6 @@
 mod charts;
 mod context_panel;
+mod copy_menu;
 mod detail;
 mod detail_view;
 mod footer;
@@ -27,6 +28,9 @@ pub fn render(frame: &mut Frame, app: &App) {
         detail_view::render(frame, app);
     } else {
         render_dashboard(frame, app);
+    }
+    if app.is_copy_menu_open() {
+        copy_menu::render(frame, app);
     }
     if app.is_help_open() {
         help_popup::render(frame, app);

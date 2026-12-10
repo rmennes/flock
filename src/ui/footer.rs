@@ -85,7 +85,19 @@ fn key_hints(app: &App) -> String {
     if app.can_kill_selected() {
         hints.push("x kill");
     }
+    hints.extend(session_action_hints(app));
     hints.join("  ")
+}
+
+fn session_action_hints(app: &App) -> Vec<&'static str> {
+    if !app.has_live_selection() {
+        return Vec::new();
+    }
+    let mut hints = vec!["o open", "y copy"];
+    if app.can_open_selected_pull_request() {
+        hints.push("O PR");
+    }
+    hints
 }
 
 fn browse_hints(app: &App) -> Vec<&'static str> {

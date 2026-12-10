@@ -38,7 +38,8 @@ fn main() -> anyhow::Result<()> {
         .with_view(starting_view(&cli, &config))
         .with_sort_order(config.sort_order())
         .with_enabled_columns(config.columns)
-        .with_panel_visibility(config.panels);
+        .with_panel_visibility(config.panels)
+        .with_open_command(config.open_command);
     if config.track_unread {
         app = app.track_unread(seen::state_path());
     }
