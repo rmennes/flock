@@ -1,7 +1,20 @@
-//! Kills and actions the event loop runs off the UI thread, one of each at a time.
+//! Hand-offs to the event loop: jumps, kills, actions and notifications it runs off the UI thread.
+
+use std::path::PathBuf;
 
 use super::{ActionStatusKind, App, KillRequest};
 use crate::actions::ActionRequest;
+use crate::jump::JumpOutcome;
+use crate::model::Location;
+use crate::notify::PendingNotification;
+
+/// A jump the event loop should run off the UI thread, then report with
+/// [`App::finish_jump`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpRequest {
+    pub location: Location,
+    pub cwd: PathBuf,
+}
 
 impl App {
     pub(super) fn request_kill(&mut self, request: KillRequest) {
@@ -64,4 +77,75 @@ impl App {
             }
         }
     }
+
+    pub(super) fn request_jump_to_selected(&mut self) {
+        if self.running_jump_target.is_some() {
+            return;
+        }
+        let Some(session) = self.selected_session() else {
+            return;
+        };
+        let target = session.name.clone();
+        self.requested_jump = Some(JumpRequest {
+            location: session.location.clone(),
+            cwd: session.cwd.clone(),
+        });
+        self.show_action_status(ActionStatusKind::Running, format!("jumping to {target}…"));
+        self.running_jump_target = Some(target);
+        self.mark_selected_session_seen();
+    }
+
+    /// Hands the event loop the jump the user asked for, if any.
+    pub fn take_jump_request(&mut self) -> Option<JumpRequest> {
+        self.requested_jump.take()
+    }
+
+    pub fn finish_jump(&mut self, result: anyhow::Result<JumpOutcome>) {
+        let target = self.running_jump_target.take().unwrap_or_default();
+        let (kind, message) = match result {
+            Ok(JumpOutcome::Focused) => {
+                (ActionStatusKind::Succeeded, format!("jumped to {target}"))
+            }
+            Ok(JumpOutcome::AppActivated) => (
+                ActionStatusKind::Succeeded,
+                format!("jumped to {target}'s app; its window was not selected"),
+            ),
+            Ok(JumpOutcome::FocusedWithHint(hint)) => (
+                ActionStatusKind::SucceededWithHint,
+                format!("jumped to {target}; {hint}"),
+            ),
+            Err(error) => (
+                ActionStatusKind::Failed,
+                format!("jump to {target} failed: {error:#}"),
+            ),
+        };
+        if kind != ActionStatusKind::Failed && self.should_exit_on_jump {
+            self.should_quit = true;
+        }
+        self.show_action_status(kind, message);
+    }
+
+    pub fn set_terminal_focus(&mut self, is_focused: bool) {
+        if let Some(notifier) = self.notifier.as_mut() {
+            notifier.set_focused(is_focused);
+        }
+    }
+
+    pub fn is_notifying(&self) -> bool {
+        self.notifier.is_some()
+    }
+
+    /// Hands the event loop the notification to deliver off the UI thread, if any.
+    pub fn take_pending_notification(&mut self) -> Option<PendingNotification> {
+        self.notifier.as_mut()?.take_pending()
+    }
+
+    pub fn finish_notification(&mut self, result: anyhow::Result<()>) {
+        if let Some(notifier) = self.notifier.as_mut() {
+            notifier.finish_delivery(result);
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;

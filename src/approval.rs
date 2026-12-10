@@ -44,22 +44,6 @@ pub(crate) enum RequestVisibility {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RequestView {
-    pub is_on_screen: bool,
-    pub is_full_detail_view: bool,
-}
-
-impl From<RequestView> for RequestVisibility {
-    fn from(view: RequestView) -> Self {
-        match (view.is_on_screen, view.is_full_detail_view) {
-            (false, _) => Self::Hidden,
-            (true, true) => Self::FullDetail,
-            (true, false) => Self::Visible,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
     NoSessionRowSelected,
     NotWaitingForPermission,
@@ -107,10 +91,9 @@ pub(crate) struct DisplayedRequest {
 /// Checks that `decision` may be sent for what `session` shows right now.
 pub(crate) fn check_displayed(
     session: &Session,
-    visibility: impl Into<RequestVisibility>,
+    visibility: RequestVisibility,
     decision: Decision,
 ) -> Result<DisplayedRequest, Refusal> {
-    let visibility = visibility.into();
     if session.attention != Attention::NeedsPermission {
         return Err(Refusal::NotWaitingForPermission);
     }
