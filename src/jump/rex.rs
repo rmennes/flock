@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::Deserialize;
 
-use super::command::{self, CommandLine};
+use super::command::{self, CommandLine, Platform};
 use super::{JumpOutcome, PromptKey};
 
 const REX_APP_BUNDLE_ID: &str = "com.superlogical.rex";
@@ -17,7 +17,12 @@ const REMOTE_CONTROL_HINT: &str = "enable Rex Remote Control to switch sessions"
 pub(super) fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
     let rex = rex_program();
     let placement = inspect_placement(&rex, block_id)?;
-    command::run_all(&focus_commands(&rex, block_id, &placement))?;
+    command::run_all(&focus_commands(
+        &rex,
+        block_id,
+        &placement,
+        Platform::current(),
+    ))?;
     match select_session_command(&rex, &placement).run() {
         Ok(_) => Ok(JumpOutcome::Focused),
         Err(error) if is_remote_control_off(&error) => {
@@ -125,7 +130,12 @@ fn inspect_command(rex: &str, block_id: &str) -> CommandLine {
     rex_command(rex, &["block", "inspect", block_id, "--json"])
 }
 
-fn focus_commands(rex: &str, block_id: &str, placement: &BlockPlacement) -> Vec<CommandLine> {
+fn focus_commands(
+    rex: &str,
+    block_id: &str,
+    placement: &BlockPlacement,
+    platform: Platform,
+) -> Vec<CommandLine> {
     let session_id = placement.session_id.as_str();
     let focus_window = placement
         .window_id
@@ -134,7 +144,8 @@ fn focus_commands(rex: &str, block_id: &str, placement: &BlockPlacement) -> Vec<
     let focus_block = rex_command(rex, &["block", "focus", block_id, "-s", session_id]);
     focus_window
         .into_iter()
-        .chain([focus_block, CommandLine::activate_app(REX_APP_BUNDLE_ID)])
+        .chain([focus_block])
+        .chain(CommandLine::activate_app_on(REX_APP_BUNDLE_ID, platform))
         .collect()
 }
 
@@ -213,7 +224,7 @@ mod tests {
 
     #[test]
     fn focus_commands_focus_the_tab_then_the_block_then_raise_the_app() {
-        let commands = focus_commands("rex", "block:01a2", &placed_block());
+        let commands = focus_commands("rex", "block:01a2", &placed_block(), Platform::MacOs);
 
         assert_eq!(
             command_texts(&commands),
@@ -226,8 +237,21 @@ mod tests {
     }
 
     #[test]
+    fn focus_commands_do_not_raise_the_app_on_other_platforms() {
+        let commands = focus_commands("rex", "block:01a2", &placed_block(), Platform::Other);
+
+        assert_eq!(
+            command_texts(&commands),
+            [
+                "rex --autostart=false window focus window:01a3 -s session:01a1",
+                "rex --autostart=false block focus block:01a2 -s session:01a1",
+            ]
+        );
+    }
+
+    #[test]
     fn focus_commands_skip_the_tab_when_the_block_has_no_window() {
-        let commands = focus_commands("rex", "block:01a2", &unplaced_block());
+        let commands = focus_commands("rex", "block:01a2", &unplaced_block(), Platform::MacOs);
 
         assert_eq!(
             command_texts(&commands),

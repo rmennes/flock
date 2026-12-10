@@ -1,10 +1,10 @@
 use super::PromptKey;
-use super::command::{self, CommandLine};
+use super::command::{self, CommandLine, Platform};
 
 const CMUX_APP_BUNDLE_ID: &str = "com.cmuxterm.app";
 
 pub(super) fn focus(workspace_id: &str) -> anyhow::Result<()> {
-    command::run_all(&focus_commands(workspace_id))
+    command::run_all(&focus_commands(workspace_id, Platform::current()))
 }
 
 pub(super) fn send_key(workspace_id: &str, key: PromptKey) -> anyhow::Result<()> {
@@ -19,11 +19,17 @@ fn send_key_command(workspace_id: &str, key: PromptKey) -> CommandLine {
     )
 }
 
-fn focus_commands(workspace_id: &str) -> Vec<CommandLine> {
-    vec![
-        CommandLine::new("cmux", ["workspace", "select", workspace_id]),
-        CommandLine::activate_app(CMUX_APP_BUNDLE_ID),
+fn focus_commands(workspace_id: &str, platform: Platform) -> Vec<CommandLine> {
+    [
+        Some(CommandLine::new(
+            "cmux",
+            ["workspace", "select", workspace_id],
+        )),
+        CommandLine::activate_app_on(CMUX_APP_BUNDLE_ID, platform),
     ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 #[cfg(test)]
@@ -39,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn focus_commands_select_the_workspace_and_raise_the_app() {
-        let commands: Vec<String> = focus_commands("ws-1")
+    fn focus_commands_select_the_workspace_and_raise_the_app_on_macos() {
+        let commands: Vec<String> = focus_commands("ws-1", Platform::MacOs)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -49,6 +55,16 @@ mod tests {
             commands,
             ["cmux workspace select ws-1", "open -b com.cmuxterm.app"]
         );
+    }
+
+    #[test]
+    fn focus_commands_only_select_the_workspace_on_other_platforms() {
+        let commands: Vec<String> = focus_commands("ws-1", Platform::Other)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+
+        assert_eq!(commands, ["cmux workspace select ws-1"]);
     }
 
     #[test]

@@ -30,7 +30,7 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 
 ## Requirements
 
-- macOS or Linux. Jumping to a tmux pane works on both. The Rex and cmux jumps focus the pane through their own CLIs, then bring the app forward with the macOS `open` command, so on Linux that last step fails and the jump reports an error. iTerm2, JetBrains and desktop-app jumps are macOS only.
+- macOS or Linux. Jumping to a tmux pane works on both. The Rex and cmux jumps focus the pane through their own CLIs, and on macOS then bring the app forward with `open`, so they work on Linux too. iTerm2, JetBrains and desktop-app jumps are macOS only.
 - Claude Code.
 - Rust 1.88 or newer to build from source.
 
