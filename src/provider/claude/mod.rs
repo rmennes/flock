@@ -1,7 +1,7 @@
 mod attention;
 mod auto_compact;
 pub(crate) mod capped_text;
-mod chat;
+pub(crate) mod chat;
 pub(crate) mod config_roots;
 mod jsonl_follower;
 pub(crate) mod liveness;
@@ -164,6 +164,12 @@ impl ClaudeProvider {
                 collect_errors.push(format!("{error:#}"));
                 self.last_known_summary(session_id)
             });
+        if transcript.skipped_lines() > 0 {
+            collect_errors.push(format!(
+                "{} transcript lines could not be read",
+                transcript.skipped_lines()
+            ));
+        }
         if let Err(error) = self.read_subagents(session_id) {
             collect_errors.push(format!("{error:#}"));
         }
@@ -768,6 +774,23 @@ mod tests {
             sessions[1].collect_errors[0].contains("reading transcript"),
             "{:?}",
             sessions[1].collect_errors
+        );
+    }
+
+    #[test]
+    fn unreadable_transcript_lines_are_reported_once_with_a_count() {
+        let config = ConfigRoot::new();
+        config.write_session(
+            "1.json",
+            json!({"pid": own_pid(), "sessionId": "s-1", "cwd": "/tmp/repo"}),
+        );
+        config.write_transcript("/tmp/repo", "s-1", "{broken\n\n{also broken\n");
+
+        let sessions = config.provider().collect().expect("collect");
+
+        assert_eq!(
+            sessions[0].collect_errors,
+            ["2 transcript lines could not be read"]
         );
     }
 
