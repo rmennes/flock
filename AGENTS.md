@@ -19,7 +19,7 @@ Data flows one way: provider reads, model, app state and keys, ui render.
 
 - `provider`: reads the machine (processes, Claude's session files and transcripts) into model sessions. A trait that is a test seam and a hook for future providers; Claude is the only implementation.
 - `model`: the plain data every other layer shares, including the attention states.
-- `app`: the dashboard state and key handling, split by concern (sorting, grouping, folding, marking, prompt answers, history). `app/mode.rs` holds the `Mode` (browse, search, rename, detail, history) and the `Overlay` popup (help, copy menu, kill confirmation) that takes keys first.
+- `app`: the dashboard state and key handling, split by concern (sorting, grouping, folding, marking, prompt answers, history). `app/mode.rs` holds the `Mode` (browse, search, rename, detail, history) and the `Overlay` popup (help, copy menu, kill confirmation) that takes keys first. `app/keymap.rs` is the single table of key bindings per `KeyContext`: key handling dispatches `Action`s from it, and the footer hints and help popup are generated from it, so a key is bound in one place only.
 - `ui`: rendering only; it reads app state and never changes it.
 - `tui`: the terminal event loop that ties app, providers and background work together.
 - `jump`: locates an agent's window once, then acts on that location. `actions` covers kill, open and copy; `notify` desktop notifications; `search` fuzzy live search; `history` the finished-sessions screen.
@@ -34,7 +34,7 @@ Data flows one way: provider reads, model, app state and keys, ui render.
 - **State files are written only on a user action** (pin, rename, jump, dismiss, and the opt-in cost tracking). Reads that fail are shown to the user and the file is left alone.
 - **Background work uses the event-channel pattern in `tui`**: a thread does the slow thing and sends one event back; the UI thread never blocks on a process, the network or a large file.
 - **New config keys** go in four places: the config parser (the tables deny unknown fields), the README configuration section, the key's explanation in the README, and the design doc if it changes behaviour.
-- **New keys** also go in the help popup and the README key table.
+- **New keys** are a `Binding` in `app/keymap/tables.rs` plus an `Action` arm in `app/keymap/dispatch.rs`; the footer and help popup follow, and the README key table needs the row by hand.
 - **Comments and names** follow the global clean-code rules: comments say why, not what.
 - **Tests** are named for the behaviour they check. A bug fix comes with a regression test that you saw fail before the fix.
 

@@ -72,7 +72,7 @@ When a session waits on a permission prompt, the detail panel leads with what it
 
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Move the selection |
+| `j` / `k` (or `down` / `up`) | Move the selection |
 | `pgup` / `pgdn` | Move the selection a page |
 | `l` / `right` | Expand the selected group or subagent tree |
 | `h` / `left` | Collapse it, or select the parent row |
@@ -97,9 +97,9 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `?` | Show every key |
 | `q` | Quit |
 
-In the full detail view, `j` / `k` scroll by line, `pgup` / `pgdn` by page, `g` / `G` (or `home` / `end`) jump to the top or bottom, and `esc`, `tab` or `q` go back. In history, `g` / `G` select the first or last session.
+In the full detail view, `j` / `k` scroll by line, `pgup` / `pgdn` by page, `g` / `G` (or `home` / `end`) jump to the top or bottom, and `esc`, `tab` or `q` go back. In history, `g` / `G` select the first or last session, `/` filters, `y` copies the command that resumes the selected session, and `esc`, `q` or `H` go back (`esc` first clears an active filter).
 
-The footer shows only the keys that work for the selected row, most useful first, and clips at the end of a narrow terminal; `?` lists every key. A message about what a key did, such as `copied path`, stays until you press a key or a few seconds pass. A jump or an answer still in flight stays until it finishes.
+The footer shows only the keys that work for the selected row, most useful first, and clips at the end of a narrow terminal; `?` lists every key of the screen you are on. The footer and `?` read the same table of bindings as the key handling, so they always agree. A message about what a key did, such as `copied path`, stays until you press a key or a few seconds pass. A jump or an answer still in flight stays until it finishes.
 
 ### Configuration
 

@@ -1,32 +1,13 @@
-//! Keys that act on the selected session: open its directory or pull request, copy, answer.
-
-use crossterm::event::{KeyCode, KeyEvent};
+//! Actions on the selected session: open its directory or pull request, copy.
 
 use super::App;
 use super::mode::Overlay;
 use crate::actions::{ActionRequest, ActionTask, CopyTarget, open_in_browser_command};
-use crate::approval::Decision;
 
 pub(super) const NO_LIVE_SESSION_MESSAGE: &str = "select a live session first";
 
 impl App {
-    /// Handles the keys that act on the selected session in both the table and the detail
-    /// view; returns whether it consumed the key.
-    pub(super) fn handle_session_action_key(&mut self, key: KeyEvent) -> bool {
-        match key.code {
-            KeyCode::Char('?') => self.open_overlay(Overlay::Help),
-            KeyCode::Char('x') => self.ask_to_kill_selected(),
-            KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
-            KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
-            KeyCode::Char('o') => self.open_selected_directory(),
-            KeyCode::Char('O') => self.open_selected_pull_request(),
-            KeyCode::Char('y') => self.open_copy_menu(),
-            _ => return false,
-        }
-        true
-    }
-
-    fn open_selected_directory(&mut self) {
+    pub(super) fn open_selected_directory(&mut self) {
         let Some(session) = self.selected_live_session() else {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         };
@@ -42,7 +23,7 @@ impl App {
         self.request_action(request);
     }
 
-    fn open_selected_pull_request(&mut self) {
+    pub(super) fn open_selected_pull_request(&mut self) {
         let Some(session) = self.selected_live_session() else {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         };
@@ -64,28 +45,14 @@ impl App {
         }
     }
 
-    fn open_copy_menu(&mut self) {
+    pub(super) fn open_copy_menu(&mut self) {
         if self.selected_live_session().is_none() {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         }
         self.open_overlay(Overlay::CopyMenu);
     }
 
-    pub(super) fn handle_copy_menu_key(&mut self, key: KeyEvent) {
-        let KeyCode::Char(typed) = key.code else {
-            if key.code == KeyCode::Esc {
-                self.close_overlay();
-            }
-            return;
-        };
-        if typed == 'q' || typed == 'y' {
-            self.close_overlay();
-        } else if let Some(target) = CopyTarget::from_key(typed) {
-            self.copy_selected(target);
-        }
-    }
-
-    fn copy_selected(&mut self, target: CopyTarget) {
+    pub(super) fn copy_selected(&mut self, target: CopyTarget) {
         let Some(text) = self
             .selected_live_session()
             .and_then(|session| target.text_for(session))

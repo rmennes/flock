@@ -4,6 +4,7 @@ mod footer;
 mod footer_actions;
 mod header_cost;
 mod help;
+mod keymap;
 mod panels;
 mod screen;
 pub(in crate::ui) mod support;

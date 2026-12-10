@@ -8,6 +8,7 @@ mod folding;
 mod grouping;
 mod history;
 mod in_flight;
+mod keymap;
 mod kill;
 mod marking;
 mod mode;
@@ -29,6 +30,9 @@ pub(crate) use background_work::JumpRequest;
 pub(crate) use columns::{Column, EnabledColumns};
 pub(crate) use detail_view::Viewport;
 pub(crate) use grouping::Repository;
+#[cfg(test)]
+pub(crate) use keymap::bindings;
+pub(crate) use keymap::{HelpEntry, HelpSection, KeyContext};
 pub(crate) use kill::KillRequest;
 pub(crate) use panel_visibility::{Panel, PanelVisibility};
 pub(crate) use prompt_answers::DecisionRequest;
@@ -49,7 +53,7 @@ use crate::model::Session;
 use crate::notify::Notifier;
 use crate::provider;
 use crate::provider::Provider;
-use crate::search::{QueryInput, Searcher, SessionMatch};
+use crate::search::{Searcher, SessionMatch};
 use crate::seen::SeenStore;
 use diagnostics::Diagnostics;
 use folding::FoldState;
@@ -233,22 +237,7 @@ impl App {
             self.should_quit = true;
             return;
         }
-        match self.overlay {
-            Some(Overlay::KillConfirmation(_)) => self.answer_kill_confirmation(key),
-            Some(Overlay::CopyMenu) => self.handle_copy_menu_key(key),
-            Some(Overlay::Help) => self.handle_help_key(key),
-            None => self.handle_mode_key(key),
-        }
-    }
-
-    fn handle_mode_key(&mut self, key: KeyEvent) {
-        match self.mode {
-            Mode::Browse => self.handle_browse_key(key),
-            Mode::Search(_) => self.handle_search_key(key),
-            Mode::Rename(_) => self.handle_rename_key(key),
-            Mode::Detail(_) => self.handle_detail_view_key(key),
-            Mode::History(_) => self.handle_history_key(key),
-        }
+        self.dispatch_key(key);
     }
 
     pub fn sessions(&self) -> &[Session] {
@@ -305,51 +294,6 @@ impl App {
 
     pub fn should_quit(&self) -> bool {
         self.should_quit
-    }
-
-    fn handle_browse_key(&mut self, key: KeyEvent) {
-        if self.handle_session_action_key(key) {
-            return;
-        }
-        match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Char('j') | KeyCode::Down => self.select_next(),
-            KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
-            KeyCode::PageDown => self.select_page_down(),
-            KeyCode::PageUp => self.select_page_up(),
-            KeyCode::Char('n') => self.select_next_needing_you(),
-            KeyCode::Char('N') => self.select_previous_needing_you(),
-            KeyCode::Char('d') => self.dismiss_selected_if_unread(),
-            KeyCode::Char('p') => self.handle_pin_key(),
-            KeyCode::Char('r') => self.start_rename(),
-            KeyCode::Char('/') => self.enter_mode(Mode::Search(QueryInput::default())),
-            KeyCode::Char('s') => self.change_sort_order(self.sort_order.with_next_column()),
-            KeyCode::Char('S') => self.change_sort_order(self.sort_order.reversed()),
-            KeyCode::Char('v') => self.change_view(self.view.next()),
-            KeyCode::Char(' ') => self.toggle_selected_fold(),
-            KeyCode::Char('l') | KeyCode::Right => self.expand_selected(),
-            KeyCode::Char('h') | KeyCode::Left => self.collapse_selected_or_select_parent(),
-            KeyCode::Char('+') => self.expand_all_folds(),
-            KeyCode::Char('-') => self.collapse_all_folds(),
-            KeyCode::Tab | KeyCode::Char('i') => self.open_detail_view(),
-            KeyCode::Enter => self.activate_selected(),
-            KeyCode::Char('H') => self.open_history(),
-            KeyCode::Char(typed) => {
-                if let Some(panel) = Panel::from_digit(typed) {
-                    self.toggle_panel(panel);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn handle_help_key(&mut self, key: KeyEvent) {
-        if matches!(
-            key.code,
-            KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Esc
-        ) {
-            self.close_overlay();
-        }
     }
 
     /// Enter jumps to the selected row's session; a group of several sessions or a
