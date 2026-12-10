@@ -7,6 +7,7 @@ use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
     ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
 };
+use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
 const MINUTE_MILLIS: u64 = 60_000;
 const CONTEXT_WINDOW: u64 = 200_000;
@@ -52,6 +53,16 @@ pub fn realistic_sessions() -> Vec<Session> {
             attention_source: AttentionSource::Reported,
             waiting_reason: Some("permission prompt".into()),
             current_task: Some("Bash npm test".into()),
+            pending_requests: PendingRequests::One(PendingRequest {
+                tool_use_id: "toolu_demo_npm_test".into(),
+                tool_name: "Bash".into(),
+                origin: RequestOrigin::MainThread,
+                detail: RequestDetail::Command {
+                    text: "npm test -- --coverage src/components/LoginForm".into(),
+                    cwd: Some("/work/acme/webapp".into()),
+                },
+                is_truncated: false,
+            }),
             first_prompt: Some("The login form accepts empty passwords".into()),
             last_prompt: Some("Also validate the email field and show the error inline".into()),
             last_answer: Some(

@@ -7,17 +7,27 @@ use ratatui::style::Modifier;
 use super::*;
 use crate::app::{Column, EnabledColumns, TableRow, ViewMode};
 use crate::cost_ledger::{CostLedger, Day};
-use crate::demo::{chat, realistic_sessions};
+use crate::demo::{chat, realistic_sessions as demo_sessions};
 use crate::jump::JumpOutcome;
 use crate::model::{
     Attention, AttentionSource, ChatRole, EpochMillis, Location, Session, Subagent,
 };
+use crate::pending_request::PendingRequests;
 use crate::provider::FixedProvider;
 use crate::seen::SeenStore;
 
 const SMALL: Size = Size::new(80, 24);
 const MEDIUM: Size = Size::new(140, 40);
 const LARGE: Size = Size::new(200, 50);
+
+/// The demo sessions without the request block, so layout tests need not budget its rows.
+fn realistic_sessions() -> Vec<Session> {
+    let mut sessions = demo_sessions();
+    for session in &mut sessions {
+        session.pending_requests = PendingRequests::None;
+    }
+    sessions
+}
 
 fn render_to_terminal(app: &mut App, size: Size) -> Terminal<TestBackend> {
     let mut terminal =
@@ -551,10 +561,8 @@ fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
             "Fix login form validation",
             "permission",
             "82%",
-            "1.2M",
             "12.3",
             "compacted 2×",
-            "PR https://github.com/acme/webapp/pull/482",
             "chat (9)",
             "⚙ Bash npm test",
         ],
@@ -671,7 +679,7 @@ fn detail_view_shows_the_whole_chat_tail_wrapped_and_labelled() {
     let mut app = app_with(realistic_sessions());
     press(&mut app, KeyCode::Tab);
 
-    let screen = render_to_text(&mut app, MEDIUM);
+    let screen = render_to_text(&mut app, Size::new(140, 44));
 
     assert_shows(
         &screen,
@@ -1015,7 +1023,7 @@ fn chat_log_sits_beside_the_stats_on_a_wide_terminal() {
 
     let screen = render_to_text(&mut app, CAPTURE);
 
-    let first_detail_line = line_containing(&screen, "repo    webapp");
+    let first_detail_line = line_containing(&screen, "Waiting for approval");
     assert!(first_detail_line.contains("chat (9)"), "{screen}");
     let newest = line_containing(&screen, "⚙ Bash npm test");
     assert!(newest.contains("│"), "{newest}");
@@ -1035,11 +1043,11 @@ fn chat_log_is_stacked_below_the_stats_on_a_narrow_terminal() {
     let screen = render_to_text(&mut app, SMALL);
 
     let lines: Vec<&str> = screen.lines().collect();
-    let cost_row = lines
+    let last_stat_row = lines
         .iter()
-        .position(|line| line.contains("cost    ≈$12.3"))
-        .expect("cost line");
-    assert!(lines[cost_row + 1].contains("chat (9)"), "{screen}");
+        .position(|line| line.contains("context ■"))
+        .expect("context line");
+    assert!(lines[last_stat_row + 1].contains("chat (9)"), "{screen}");
     assert!(
         lines[lines.len() - 3].contains("⚙ Bash npm test"),
         "{screen}"
@@ -1543,4 +1551,34 @@ fn a_cost_file_that_cannot_be_written_is_reported_in_the_footer() {
     let screen = render_to_text(&mut app, LARGE);
 
     assert_shows(&screen, &["observed cost not saved"]);
+}
+
+#[test]
+fn detail_panel_leads_with_the_request_a_session_waits_on() {
+    let mut app = app_with(demo_sessions());
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &[
+            "Waiting for approval · 2m",
+            "Bash · main thread",
+            "npm test -- --coverage src/components/LoginForm",
+        ],
+    );
+}
+
+#[test]
+fn footer_summarises_the_request_when_the_detail_panel_is_hidden() {
+    let mut app = app_with(demo_sessions());
+    press(&mut app, KeyCode::Char('3'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &["waiting: Bash npm test -- --coverage src/components/LoginForm"],
+    );
+    assert!(!screen.contains("Waiting for approval"), "{screen}");
 }

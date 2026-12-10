@@ -64,7 +64,9 @@ flock --exit-on-jump    # quit after jumping, for running flock as a popup
 flock --json            # print the current sessions as JSON and exit
 ```
 
-The `--json` output leaves out prompts, answers and shell commands, so it is safe to pipe elsewhere.
+The `--json` output leaves out prompts, answers, shell commands and the pending request, so it is safe to pipe elsewhere.
+
+When a session waits on a permission prompt, the detail panel leads with what it asks for: the full Bash command with its working directory, the path and line counts of an edit, the URL of a web fetch, or the question and options of a question. A request from a subagent says so. When the transcript cannot tell which of several open tool calls is the prompt, flock says that instead of guessing. With the detail panel hidden (`3`), the footer shows a one-line summary.
 
 ### Keys
 

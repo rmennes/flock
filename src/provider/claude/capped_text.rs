@@ -22,6 +22,10 @@ impl CappedText {
         &self.text
     }
 
+    pub fn is_truncated(&self) -> bool {
+        self.is_truncated
+    }
+
     pub fn push_str(&mut self, addition: &str) {
         if self.is_truncated {
             return;

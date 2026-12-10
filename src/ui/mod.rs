@@ -7,6 +7,7 @@ mod format;
 mod header;
 mod help_popup;
 mod layout;
+mod pending_request_view;
 mod search_bar;
 mod session_table;
 mod usage_panel;

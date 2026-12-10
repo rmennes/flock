@@ -7,6 +7,7 @@ mod jsonl_follower;
 pub(crate) mod liveness;
 mod locations;
 mod pricing;
+mod request_capture;
 mod session_file;
 mod settings;
 mod subagent_meta;
@@ -25,6 +26,7 @@ use anyhow::Context;
 
 use crate::jump::{LiveProcessTable, ProcessTable};
 use crate::model::{ContextUsage, EpochMillis, Location, Session};
+use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
 
 use attention::assess_attention;
@@ -174,6 +176,10 @@ impl ClaudeProvider {
         let subagents = known_subagents
             .map(|known_subagents| known_subagents.subagents(process_started_at))
             .unwrap_or_default();
+        let mut pending_candidates = transcript.pending_requests();
+        if let Some(known_subagents) = known_subagents {
+            pending_candidates.extend(known_subagents.pending_requests(process_started_at));
+        }
         for model in usage.unpriced_models() {
             collect_errors.push(format!(
                 "no list price known for model {model}, so the cost is not estimated"
@@ -200,6 +206,7 @@ impl ClaudeProvider {
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, &settings, self.auto_compact_window_override),
             subagents,
+            pending_requests: PendingRequests::from_candidates(pending_candidates),
             location,
             collect_errors,
             ..build_session(&live.discovered.file, &transcript)

@@ -1,0 +1,356 @@
+//! Turns the input of a tool call into the [`PendingRequest`] shown while it waits.
+
+use serde_json::Value;
+
+use super::capped_text::CappedText;
+use crate::pending_request::{LineChanges, PendingRequest, RequestDetail, RequestOrigin};
+
+const REQUEST_MAX_BYTES: usize = 4 * 1024;
+const MAX_OPTIONS_SHOWN: usize = 8;
+
+pub struct ToolCall<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub input_json: Option<&'a str>,
+    pub cwd: Option<&'a str>,
+}
+
+struct Captured {
+    detail: RequestDetail,
+    is_truncated: bool,
+}
+
+pub fn capture_request(call: &ToolCall) -> PendingRequest {
+    let input: Option<Value> = call
+        .input_json
+        .and_then(|json| serde_json::from_str(json).ok());
+    let captured = input
+        .as_ref()
+        .and_then(|input| capture_known_tool(call, input))
+        .unwrap_or_else(|| capture_raw(input.as_ref()));
+    PendingRequest {
+        tool_use_id: call.id.to_owned(),
+        tool_name: call.name.to_owned(),
+        origin: RequestOrigin::MainThread,
+        detail: captured.detail,
+        is_truncated: captured.is_truncated,
+    }
+}
+
+fn capture_known_tool(call: &ToolCall, input: &Value) -> Option<Captured> {
+    match call.name {
+        "Bash" => capture_command(input, call.cwd),
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => capture_edit(call.name, input),
+        "WebFetch" => capture_url(input, "url"),
+        "WebSearch" => capture_url(input, "query"),
+        "AskUserQuestion" => capture_question(input),
+        _ => None,
+    }
+}
+
+fn capture_command(input: &Value, cwd: Option<&str>) -> Option<Captured> {
+    let (text, is_truncated) = capped(input.get("command")?.as_str()?);
+    Some(Captured {
+        detail: RequestDetail::Command {
+            text,
+            cwd: cwd.map(str::to_owned),
+        },
+        is_truncated,
+    })
+}
+
+fn capture_edit(tool_name: &str, input: &Value) -> Option<Captured> {
+    let path = input
+        .get("file_path")
+        .or_else(|| input.get("notebook_path"))?
+        .as_str()?;
+    let (path, is_truncated) = capped(path);
+    Some(Captured {
+        detail: RequestDetail::Path {
+            path,
+            changes: line_changes(tool_name, input),
+        },
+        is_truncated,
+    })
+}
+
+fn line_changes(tool_name: &str, input: &Value) -> Option<LineChanges> {
+    match tool_name {
+        "Edit" => Some(replacement_changes(input)),
+        "Write" => Some(LineChanges {
+            added: line_count(input.get("content")),
+            removed: 0,
+        }),
+        "MultiEdit" => {
+            let edits = input.get("edits")?.as_array()?;
+            Some(edits.iter().map(replacement_changes).fold(
+                LineChanges {
+                    added: 0,
+                    removed: 0,
+                },
+                |total, edit| LineChanges {
+                    added: total.added + edit.added,
+                    removed: total.removed + edit.removed,
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn replacement_changes(replacement: &Value) -> LineChanges {
+    LineChanges {
+        added: line_count(replacement.get("new_string")),
+        removed: line_count(replacement.get("old_string")),
+    }
+}
+
+fn line_count(text: Option<&Value>) -> usize {
+    text.and_then(Value::as_str)
+        .map_or(0, |text| text.lines().count())
+}
+
+fn capture_url(input: &Value, key: &str) -> Option<Captured> {
+    let (url, is_truncated) = capped(input.get(key)?.as_str()?);
+    Some(Captured {
+        detail: RequestDetail::Url(url),
+        is_truncated,
+    })
+}
+
+/// Only the first question is shown; any further ones count as truncation.
+fn capture_question(input: &Value) -> Option<Captured> {
+    let questions = input.get("questions")?.as_array()?;
+    let first = questions.first()?;
+    let (text, mut is_truncated) = capped(first.get("question")?.as_str()?);
+    let labels: Vec<&str> = first
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|option| option.get("label")?.as_str())
+        .collect();
+    is_truncated |= questions.len() > 1 || labels.len() > MAX_OPTIONS_SHOWN;
+    let options = labels
+        .into_iter()
+        .take(MAX_OPTIONS_SHOWN)
+        .map(|label| {
+            let (label, label_is_truncated) = capped(label);
+            is_truncated |= label_is_truncated;
+            label
+        })
+        .collect();
+    Some(Captured {
+        detail: RequestDetail::Question { text, options },
+        is_truncated,
+    })
+}
+
+fn capture_raw(input: Option<&Value>) -> Captured {
+    let (json, is_truncated) = capped(&input.map(Value::to_string).unwrap_or_default());
+    Captured {
+        detail: RequestDetail::Raw(json),
+        is_truncated,
+    }
+}
+
+fn capped(text: &str) -> (String, bool) {
+    let mut capped = CappedText::new(REQUEST_MAX_BYTES);
+    capped.push_str(text);
+    (capped.as_str().to_owned(), capped.is_truncated())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn capture(name: &str, input: Value) -> PendingRequest {
+        capture_request(&ToolCall {
+            id: "toolu_1",
+            name,
+            input_json: Some(&input.to_string()),
+            cwd: Some("/work/app"),
+        })
+    }
+
+    #[test]
+    fn bash_keeps_the_full_command_and_the_working_directory() {
+        let request = capture(
+            "Bash",
+            json!({"command": "cargo test\n  --all", "description": "x"}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Command {
+                text: "cargo test\n  --all".into(),
+                cwd: Some("/work/app".into())
+            }
+        );
+        assert!(!request.is_truncated);
+    }
+
+    #[test]
+    fn a_command_over_the_cap_is_cut_and_flagged() {
+        let command = "x".repeat(REQUEST_MAX_BYTES * 2);
+
+        let request = capture("Bash", json!({"command": command}));
+
+        let RequestDetail::Command { text, .. } = request.detail else {
+            panic!("expected a command");
+        };
+        assert!(text.len() <= REQUEST_MAX_BYTES);
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn edit_counts_replaced_and_new_lines_without_an_excerpt() {
+        let request = capture(
+            "Edit",
+            json!({"file_path": "/work/app/src/main.rs", "old_string": "a\nb\nc", "new_string": "d\ne"}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Path {
+                path: "/work/app/src/main.rs".into(),
+                changes: Some(LineChanges {
+                    added: 2,
+                    removed: 3
+                })
+            }
+        );
+    }
+
+    #[test]
+    fn write_counts_every_line_as_added() {
+        let request = capture(
+            "Write",
+            json!({"file_path": "/work/app/new.rs", "content": "a\nb\nc\n"}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Path {
+                path: "/work/app/new.rs".into(),
+                changes: Some(LineChanges {
+                    added: 3,
+                    removed: 0
+                })
+            }
+        );
+    }
+
+    #[test]
+    fn multi_edit_sums_its_edits() {
+        let request = capture(
+            "MultiEdit",
+            json!({"file_path": "/f", "edits": [
+                {"old_string": "a", "new_string": "b\nc"},
+                {"old_string": "d\ne", "new_string": "f"},
+            ]}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Path {
+                path: "/f".into(),
+                changes: Some(LineChanges {
+                    added: 3,
+                    removed: 3
+                })
+            }
+        );
+    }
+
+    #[test]
+    fn notebook_edit_shows_the_path_without_counts() {
+        let request = capture(
+            "NotebookEdit",
+            json!({"notebook_path": "/n.ipynb", "new_source": "x"}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Path {
+                path: "/n.ipynb".into(),
+                changes: None
+            }
+        );
+    }
+
+    #[test]
+    fn web_tools_show_the_url_or_the_query() {
+        let fetch = capture(
+            "WebFetch",
+            json!({"url": "https://example.com", "prompt": "p"}),
+        );
+        let search = capture("WebSearch", json!({"query": "rust ratatui"}));
+
+        assert_eq!(
+            fetch.detail,
+            RequestDetail::Url("https://example.com".into())
+        );
+        assert_eq!(search.detail, RequestDetail::Url("rust ratatui".into()));
+    }
+
+    #[test]
+    fn a_question_lists_its_options() {
+        let request = capture(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Which budget?", "options": [
+                {"label": "Per request", "description": "d"},
+                {"label": "Per run", "description": "d"},
+            ]}]}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Question {
+                text: "Which budget?".into(),
+                options: vec!["Per request".into(), "Per run".into()]
+            }
+        );
+        assert!(!request.is_truncated);
+    }
+
+    #[test]
+    fn further_questions_flag_truncation() {
+        let request = capture(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "One?"}, {"question": "Two?"}]}),
+        );
+
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn unknown_tools_show_compact_json_of_the_input() {
+        let request = capture("mcp__db__query", json!({"sql": "select 1", "limit": 5}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Raw(r#"{"limit":5,"sql":"select 1"}"#.into())
+        );
+    }
+
+    #[test]
+    fn a_known_tool_without_its_expected_input_falls_back_to_raw() {
+        let request = capture("Bash", json!({"unexpected": true}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Raw(r#"{"unexpected":true}"#.into())
+        );
+    }
+
+    #[test]
+    fn the_request_starts_on_the_main_thread() {
+        let request = capture("Bash", json!({"command": "ls"}));
+
+        assert_eq!(request.origin, RequestOrigin::MainThread);
+        assert_eq!(request.tool_use_id, "toolu_1");
+    }
+}

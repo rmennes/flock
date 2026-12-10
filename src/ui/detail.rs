@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 
 use super::charts::{self, GraphLayer};
 use super::format::{self, COST_PREFIX, MISSING};
-use super::{numbered_panel, session_table};
+use super::{numbered_panel, pending_request_view, session_table};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow, display_name, known_total_tokens};
 use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
@@ -17,6 +17,7 @@ const SIDE_BY_SIDE_MIN_WIDTH: u16 = 110;
 const CHAT_MIN_ROWS: u16 = 2;
 pub const CHAT_LABEL_WIDTH: usize = 2;
 const CHAT_HEADING_COLOUR: Color = Color::Cyan;
+const PANEL_REQUEST_BODY_LINES: usize = 8;
 const CONTEXT_METER_WIDTH: usize = 16;
 const TURN_SPARKLINE_MAX_WIDTH: usize = 16;
 const BORDER_COLOUR: Color = Color::Gray;
@@ -42,7 +43,7 @@ fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
     frame.render_widget(block, area);
     let (stats_area, chat_area) = split_stats_and_chat(inner, session, repository);
     frame.render_widget(
-        Paragraph::new(stat_lines(session, repository, stats_area.width)),
+        Paragraph::new(panel_lines(session, repository, stats_area.width)),
         stats_area,
     );
     frame.render_widget(
@@ -163,11 +164,22 @@ fn split_stats_and_chat(
         return (stats_area, chat_area);
     }
     let stat_count =
-        u16::try_from(stat_lines(session, repository, inner.width).len()).unwrap_or(u16::MAX);
+        u16::try_from(panel_lines(session, repository, inner.width).len()).unwrap_or(u16::MAX);
     let stats_height = stat_count.min(inner.height.saturating_sub(CHAT_MIN_ROWS));
     let [stats_area, chat_area] =
         Layout::vertical([Constraint::Length(stats_height), Constraint::Fill(1)]).areas(inner);
     (stats_area, chat_area)
+}
+
+fn panel_lines(
+    session: &Session,
+    repository: Option<&Repository>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let mut lines =
+        pending_request_view::block_lines(session, format::now(), width, PANEL_REQUEST_BODY_LINES);
+    lines.extend(stat_lines(session, repository, width));
+    lines
 }
 
 pub fn stat_lines(
