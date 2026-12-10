@@ -3,7 +3,7 @@ use crossterm::event::KeyCode;
 use crate::actions::{ActionTask, CopyTarget};
 use crate::app::tests::{app_with, live_at, press, session, status_message, with_open_command};
 use crate::command_line::CommandLine;
-use crate::model::{Attention, Session};
+use crate::model::Session;
 
 #[test]
 fn o_requests_launching_the_open_command_on_the_selected_directory() {
@@ -27,23 +27,6 @@ fn o_without_an_open_command_points_at_the_config_key() {
     assert_eq!(app.take_action_request(), None);
     let message = status_message(&app).expect("a message is shown");
     assert!(message.contains("[actions] open_command"), "{message}");
-}
-
-#[test]
-fn o_on_an_ended_session_does_nothing_but_say_so() {
-    let ended = Session {
-        attention: Attention::Ended,
-        ..live_at("a", "/work/a")
-    };
-    let mut app = with_open_command(app_with(vec![ended]), "goland {dir}");
-
-    app.handle_key(press(KeyCode::Char('o')));
-
-    assert_eq!(app.take_action_request(), None);
-    assert_eq!(
-        status_message(&app).as_deref(),
-        Some("select a live session first")
-    );
 }
 
 #[test]

@@ -132,18 +132,6 @@ fn footer_shows_kill_for_a_live_session_in_browse_and_detail_view() {
 }
 
 #[test]
-fn footer_hides_kill_for_ended_sessions() {
-    let mut app = app_with(vec![Session {
-        attention: Attention::Ended,
-        ..named("one")
-    }]);
-
-    let hints = key_hints(&mut app, MEDIUM);
-
-    assert!(!hints.contains(&"x kill".to_owned()), "{hints:?}");
-}
-
-#[test]
 fn footer_hides_kill_for_the_earlier_subagents_row() {
     let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     let mut hints_per_row = Vec::new();

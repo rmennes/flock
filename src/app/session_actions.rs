@@ -8,7 +8,7 @@ pub(super) const NO_LIVE_SESSION_MESSAGE: &str = "select a live session first";
 
 impl App {
     pub(super) fn open_selected_directory(&mut self) {
-        let Some(session) = self.selected_live_session() else {
+        let Some(session) = self.selected_session() else {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         };
         let Some(template) = &self.open_command else {
@@ -24,7 +24,7 @@ impl App {
     }
 
     pub(super) fn open_selected_pull_request(&mut self) {
-        let Some(session) = self.selected_live_session() else {
+        let Some(session) = self.selected_session() else {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         };
         let Some(url) = &session.pr_url else {
@@ -46,7 +46,7 @@ impl App {
     }
 
     pub(super) fn open_copy_menu(&mut self) {
-        if self.selected_live_session().is_none() {
+        if self.selected_session().is_none() {
             return self.fail(NO_LIVE_SESSION_MESSAGE);
         }
         self.open_overlay(Overlay::CopyMenu);
@@ -54,7 +54,7 @@ impl App {
 
     pub(super) fn copy_selected(&mut self, target: CopyTarget) {
         let Some(text) = self
-            .selected_live_session()
+            .selected_session()
             .and_then(|session| target.text_for(session))
         else {
             return;
@@ -67,16 +67,16 @@ impl App {
     }
 
     pub fn has_live_selection(&self) -> bool {
-        self.selected_live_session().is_some()
+        self.selected_session().is_some()
     }
 
     pub fn can_open_selected_pull_request(&self) -> bool {
-        self.selected_live_session()
+        self.selected_session()
             .is_some_and(|session| session.pr_url.is_some())
     }
 
     pub fn can_copy(&self, target: CopyTarget) -> bool {
-        self.selected_live_session()
+        self.selected_session()
             .is_some_and(|session| target.text_for(session).is_some())
     }
 }

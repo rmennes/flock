@@ -6,6 +6,7 @@ pub(crate) mod chat;
 pub(crate) mod config_roots;
 mod discovery;
 mod jsonl_follower;
+mod last_answer;
 pub(crate) mod layout;
 pub(crate) mod liveness;
 mod locations;
@@ -372,7 +373,9 @@ mod tests {
 
     use serde_json::json;
 
-    use super::test_lines::{assistant_reply, text_block, usage_json};
+    use super::test_lines::{
+        api_error_reply, assistant_reply, text_block, usage_json, user_prompt,
+    };
     use super::usage::ReplyTokens;
     use super::*;
     use crate::model::{Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource};
@@ -742,6 +745,28 @@ mod tests {
 
         assert_eq!(sessions[0].attention, Attention::Working);
         assert_eq!(sessions[0].attention_source, AttentionSource::Inferred);
+    }
+
+    #[test]
+    fn an_idle_session_whose_last_turn_died_on_an_api_error_is_errored() {
+        let config = ConfigRoot::new();
+        config.write_session(
+            "s-failed.json",
+            json!({
+                "pid": own_pid(), "sessionId": "s-failed", "cwd": config.cwd(),
+                "status": "idle"
+            }),
+        );
+        let transcript = [
+            user_prompt("fix the build"),
+            api_error_reply("API Error: 529 overloaded"),
+        ]
+        .concat();
+        config.write_transcript(&config.cwd(), "s-failed", &transcript);
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(session.attention, Attention::Errored);
     }
 
     #[test]

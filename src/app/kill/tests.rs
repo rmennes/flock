@@ -7,7 +7,7 @@ use crate::app::tests::{
     selected_session_id, session, status_message, subagent,
 };
 use crate::app::{ActionStatusKind, App, KillRequest, ViewMode};
-use crate::model::{Attention, Session};
+use crate::model::Session;
 use crate::search::QueryInput;
 
 const START_TIME: &str = "Mon Dec  7 14:26:39 2026";
@@ -120,22 +120,6 @@ fn x_on_a_group_of_several_asks_for_a_single_session() {
     assert_eq!(
         status_message(&app).as_deref(),
         Some("select a single session to kill")
-    );
-}
-
-#[test]
-fn x_on_an_ended_session_explains_there_is_nothing_to_kill() {
-    let mut app = app_with(vec![Session {
-        attention: Attention::Ended,
-        ..killable("a", 11)
-    }]);
-
-    app.handle_key(press(KeyCode::Char('x')));
-
-    assert_eq!(app.kill_confirmation(), None);
-    assert_eq!(
-        status_message(&app).as_deref(),
-        Some("a has ended, so there is nothing to kill")
     );
 }
 

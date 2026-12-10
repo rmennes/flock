@@ -228,7 +228,6 @@ pub enum Attention {
     Background,
     Idle,
     Errored,
-    Ended,
 }
 
 impl Attention {
@@ -242,7 +241,6 @@ impl Attention {
             Attention::Working => 4,
             Attention::Background => 5,
             Attention::Idle => 6,
-            Attention::Ended => 7,
         }
     }
 
@@ -251,7 +249,7 @@ impl Attention {
     }
 
     pub fn needs_you(self) -> bool {
-        self.is_inbox() || self == Attention::Unread
+        self.is_inbox() || matches!(self, Attention::Unread | Attention::Errored)
     }
 }
 
@@ -386,7 +384,6 @@ mod tests {
     #[test]
     fn sort_by_attention_puts_waiting_first_then_working_and_idle_last() {
         let mut sessions = vec![
-            session_with(Attention::Ended),
             session_with(Attention::Working),
             session_with(Attention::Idle),
             session_with(Attention::Errored),
@@ -405,7 +402,6 @@ mod tests {
                 Attention::Errored,
                 Attention::Working,
                 Attention::Idle,
-                Attention::Ended,
             ]
         );
     }
@@ -438,7 +434,6 @@ mod tests {
             Attention::Unread,
             Attention::Idle,
             Attention::Errored,
-            Attention::Ended,
         ]
         .into_iter()
         .filter(|attention| attention.is_inbox())
@@ -448,6 +443,39 @@ mod tests {
             inbox,
             vec![Attention::NeedsPermission, Attention::NeedsAnswer]
         );
+    }
+
+    #[test]
+    fn errored_sessions_need_the_user_without_being_in_the_inbox() {
+        let needing_you: Vec<Attention> = [
+            Attention::Working,
+            Attention::NeedsPermission,
+            Attention::NeedsAnswer,
+            Attention::Unread,
+            Attention::Background,
+            Attention::Idle,
+            Attention::Errored,
+        ]
+        .into_iter()
+        .filter(|attention| attention.needs_you())
+        .collect();
+
+        assert_eq!(
+            needing_you,
+            vec![
+                Attention::NeedsPermission,
+                Attention::NeedsAnswer,
+                Attention::Unread,
+                Attention::Errored,
+            ]
+        );
+    }
+
+    #[test]
+    fn json_names_the_errored_state_error() {
+        let json = serde_json::to_string(&Attention::Errored).expect("attention serializes");
+
+        assert_eq!(json, "\"errored\"");
     }
 
     #[test]

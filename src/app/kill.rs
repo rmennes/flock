@@ -2,7 +2,7 @@
 
 use super::mode::Overlay;
 use super::{App, TableRow};
-use crate::model::{Attention, Session};
+use crate::model::Session;
 
 /// A session's process to stop; once confirmed, the event loop signals it and reports with
 /// [`App::finish_kill`].
@@ -21,11 +21,8 @@ impl App {
         if self.in_flight.is_killing {
             return;
         }
-        if !self.can_kill_selected() {
-            return self.explain_refused_kill();
-        }
         let Some(session) = self.session_to_kill() else {
-            return;
+            return self.fail("select a single session to kill");
         };
         let Some(process_start_time) = session.process_start_time.clone() else {
             let message = format!(
@@ -46,14 +43,6 @@ impl App {
         self.open_overlay(Overlay::KillConfirmation(request));
     }
 
-    fn explain_refused_kill(&mut self) {
-        let message = match self.session_to_kill() {
-            Some(session) => format!("{} has ended, so there is nothing to kill", session.name),
-            None => "select a single session to kill".to_owned(),
-        };
-        self.fail(message);
-    }
-
     fn session_to_kill(&self) -> Option<&Session> {
         if let TableRow::EarlierSubagents(_) = self.selected_row()? {
             return None;
@@ -62,8 +51,7 @@ impl App {
     }
 
     pub fn can_kill_selected(&self) -> bool {
-        self.session_to_kill()
-            .is_some_and(|session| session.attention != Attention::Ended)
+        self.session_to_kill().is_some()
     }
 
     pub(super) fn confirm_kill(&mut self) {

@@ -7,9 +7,9 @@ use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::attention::TranscriptActivity;
 use super::background_tasks::BackgroundTasks;
-use super::capped_text::CappedText;
-use super::chat::{ChatTail, LAST_ANSWER_MAX_BYTES, REPLY_TEXT_SEPARATOR};
+use super::chat::ChatTail;
 use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::last_answer::LastAnswer;
 use super::pending_tool_calls::PendingToolCalls;
 use super::prompt_text::{single_line_excerpt, typed_text};
 use super::request_capture::{ToolCall, capture_request};
@@ -45,6 +45,7 @@ pub(crate) struct TranscriptSummary {
     pending_tools: PendingToolCalls,
     background_tasks: BackgroundTasks,
     is_awaiting_reply: bool,
+    has_failed_turn: bool,
     skipped_lines: usize,
 }
 
@@ -53,21 +54,6 @@ struct SessionTitles {
     custom: Option<String>,
     generated: Option<String>,
     agent_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct LastAnswer {
-    reply_id: Option<String>,
-    text: CappedText,
-}
-
-impl Default for LastAnswer {
-    fn default() -> Self {
-        Self {
-            reply_id: None,
-            text: CappedText::new(LAST_ANSWER_MAX_BYTES),
-        }
-    }
 }
 
 impl TranscriptSummary {
@@ -87,6 +73,9 @@ impl TranscriptSummary {
     }
 
     pub(crate) fn activity(&self) -> TranscriptActivity {
+        if self.has_failed_turn {
+            return TranscriptActivity::TurnFailed;
+        }
         if !self.pending_tools.is_empty() {
             return TranscriptActivity::ToolPending;
         }
@@ -131,7 +120,7 @@ impl TranscriptSummary {
 
     /// The text of the latest main-thread reply that had any, truncated to a few KB.
     pub(crate) fn last_answer(&self) -> Option<&str> {
-        Some(self.last_answer.text.as_str()).filter(|text| !text.is_empty())
+        self.last_answer.text()
     }
 
     /// The tail of the main-thread conversation, oldest first.
@@ -198,6 +187,7 @@ impl TranscriptSummary {
         self.last_prompt = Some(prompt);
         self.pending_tools.clear();
         self.is_awaiting_reply = true;
+        self.has_failed_turn = false;
     }
 
     fn apply_queued_message(&mut self, line: &TranscriptLine) {
@@ -209,6 +199,7 @@ impl TranscriptSummary {
 
     fn apply_assistant_line(&mut self, line: &TranscriptLine) {
         self.is_awaiting_reply = false;
+        self.has_failed_turn = line.is_api_error_message;
         let Some(message) = line
             .assistant_message()
             .filter(|message| !message.is_synthetic())
@@ -311,26 +302,6 @@ impl LineSink for TranscriptSummary {
     }
 }
 
-impl LastAnswer {
-    /// Text from another line of the same reply is appended; text from a new reply replaces
-    /// the answer.
-    fn add_reply_text(&mut self, reply_id: Option<&str>, texts: &[&str]) {
-        let is_same_reply = is_same_reply(self.reply_id.as_deref(), reply_id);
-        if !is_same_reply {
-            *self = Self {
-                reply_id: reply_id.map(str::to_owned),
-                ..Self::default()
-            };
-        }
-        for text in texts {
-            if !self.text.as_str().is_empty() {
-                self.text.push_str(REPLY_TEXT_SEPARATOR);
-            }
-            self.text.push_str(text);
-        }
-    }
-}
-
 /// A title the user set wins over the generated one, which wins over the agent's name.
 pub(crate) fn preferred_title<'a>(
     custom: Option<&'a str>,
@@ -407,9 +378,12 @@ mod tests {
     use crate::model::{ChatRole, TokenUsage};
     use crate::pending_request::RequestDetail;
     use crate::provider::claude::capped_text::TRUNCATION_MARKER;
-    use crate::provider::claude::chat::{CHAT_ENTRIES_KEPT, CHAT_ENTRY_MAX_BYTES};
+    use crate::provider::claude::chat::{
+        CHAT_ENTRIES_KEPT, CHAT_ENTRY_MAX_BYTES, LAST_ANSWER_MAX_BYTES,
+    };
     use crate::provider::claude::test_lines::{
-        append, assistant_reply, jsonl, text_block, tool_result, tool_use, usage_json, user_prompt,
+        api_error_reply, append, assistant_reply, jsonl, text_block, tool_result, tool_use,
+        usage_json, user_prompt,
     };
     use crate::provider::claude::transcript_line::SYNTHETIC_MODEL;
 
@@ -632,6 +606,73 @@ mod tests {
                 cwd: Some("/work/app".into())
             }
         );
+    }
+
+    #[test]
+    fn an_api_error_reply_fails_the_turn() {
+        let transcript = [user_prompt("fix it"), api_error_reply("API Error: 529")].concat();
+
+        assert_eq!(
+            summary_of(&transcript).activity(),
+            TranscriptActivity::TurnFailed
+        );
+    }
+
+    #[test]
+    fn an_api_error_reply_fails_the_turn_even_with_a_tool_call_unanswered() {
+        let transcript = [
+            user_prompt("fix it"),
+            tool_use("t1", "Bash", json!({"command": "ls"})),
+            api_error_reply("API Error: 529"),
+        ]
+        .concat();
+
+        assert_eq!(
+            summary_of(&transcript).activity(),
+            TranscriptActivity::TurnFailed
+        );
+    }
+
+    #[test]
+    fn a_new_prompt_clears_a_failed_turn() {
+        let transcript = [
+            user_prompt("fix it"),
+            api_error_reply("API Error: 529"),
+            user_prompt("try again"),
+        ]
+        .concat();
+
+        assert_eq!(
+            summary_of(&transcript).activity(),
+            TranscriptActivity::AwaitingReply
+        );
+    }
+
+    #[test]
+    fn a_later_reply_clears_a_failed_turn() {
+        let transcript = [
+            user_prompt("fix it"),
+            api_error_reply("API Error: 529"),
+            assistant_reply(
+                "m1",
+                "claude-opus-4-7",
+                usage_json(1, 1, 0, 0),
+                text_block("done"),
+            ),
+        ]
+        .concat();
+
+        assert_eq!(
+            summary_of(&transcript).activity(),
+            TranscriptActivity::Quiet
+        );
+    }
+
+    #[test]
+    fn an_api_error_reply_is_not_the_last_answer() {
+        let transcript = [user_prompt("fix it"), api_error_reply("API Error: 529")].concat();
+
+        assert_eq!(summary_of(&transcript).last_answer(), None);
     }
 
     #[test]
