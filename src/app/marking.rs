@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use crossterm::event::KeyEvent;
 
+use super::App;
 use super::mode::Mode;
 use super::rows::{GroupRow, SessionRow, TableRow};
-use super::{App, ViewMode};
 use crate::marks::{self, MarksStore};
 use crate::search::QueryInput;
 
@@ -130,22 +130,6 @@ impl App {
             return;
         };
         store.apply_nicknames(&mut self.sessions);
-    }
-
-    /// Pinned sessions lead the flat and tree views; the sort is stable, so each block keeps
-    /// the order the sort column gave it.
-    pub(super) fn float_pinned_sessions_up(&mut self) {
-        if !matches!(self.view, ViewMode::Flat | ViewMode::Tree) {
-            return;
-        }
-        let Some(store) = self.marks_store.as_ref() else {
-            return;
-        };
-        let sessions = &self.sessions;
-        self.session_matches.sort_by_key(|session_match| {
-            let session_id = &sessions[session_match.session_index].session_id;
-            !store.is_pinned(&marks::session_key(session_id))
-        });
     }
 
     pub(super) fn finish_rename(&mut self) {

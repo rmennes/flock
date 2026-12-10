@@ -9,8 +9,10 @@ use super::App;
 use super::keymap::Movement;
 use super::mode::Mode;
 use crate::actions::{ActionRequest, ActionTask};
+#[cfg(any(test, feature = "demo-support"))]
+use crate::history::HistoryRow;
 use crate::history::{
-    HistoryLoad, HistoryRow, HistoryScreen, HistoryWindow, ResolvedTranscript, TranscriptFile,
+    HistoryLoad, HistoryScreen, HistoryWindow, ResolvedTranscript, TranscriptFile,
     list_recent_transcripts,
 };
 use crate::provider::claude::config_roots::discover_config_roots;
@@ -18,20 +20,35 @@ use crate::provider::claude::config_roots::discover_config_roots;
 #[derive(Default)]
 pub(super) struct HistoryState {
     requested_load: Option<HistoryLoad>,
-    window: HistoryWindow,
-    fixed_rows: Option<Vec<HistoryRow>>,
+    source: HistorySource,
+}
+
+enum HistorySource {
+    Transcripts {
+        window: HistoryWindow,
+    },
+    #[cfg(any(test, feature = "demo-support"))]
+    Fixed(Vec<HistoryRow>),
+}
+
+impl Default for HistorySource {
+    fn default() -> Self {
+        Self::Transcripts {
+            window: HistoryWindow::default(),
+        }
+    }
 }
 
 impl App {
     pub fn with_history_window(mut self, window: HistoryWindow) -> Self {
-        self.history.window = window;
+        self.history.source = HistorySource::Transcripts { window };
         self
     }
 
     /// Makes `H` show these rows instead of reading transcripts, for the demo.
     #[cfg(any(test, feature = "demo-support"))]
     pub(crate) fn with_fixed_history(mut self, rows: Vec<HistoryRow>) -> Self {
-        self.history.fixed_rows = Some(rows);
+        self.history.source = HistorySource::Fixed(rows);
         self
     }
 
@@ -53,11 +70,16 @@ impl App {
     }
 
     fn open_history_with(&mut self, config_dir_override: Option<&Path>) {
-        if let Some(rows) = self.history.fixed_rows.clone() {
-            self.enter_mode(Mode::History(Box::new(HistoryScreen::resolved(rows))));
-            return;
-        }
-        match self.list_history_transcripts(config_dir_override) {
+        let window = match &self.history.source {
+            HistorySource::Transcripts { window } => *window,
+            #[cfg(any(test, feature = "demo-support"))]
+            HistorySource::Fixed(rows) => {
+                let screen = HistoryScreen::resolved(rows.clone());
+                self.enter_mode(Mode::History(Box::new(screen)));
+                return;
+            }
+        };
+        match self.list_history_transcripts(window, config_dir_override) {
             Ok(files) => {
                 let (screen, load) = HistoryScreen::lazy(files);
                 self.enter_mode(Mode::History(Box::new(screen)));
@@ -115,6 +137,7 @@ impl App {
 
     fn list_history_transcripts(
         &self,
+        window: HistoryWindow,
         config_dir_override: Option<&Path>,
     ) -> anyhow::Result<Vec<TranscriptFile>> {
         let config_roots = discover_config_roots(self.home.as_deref(), config_dir_override)
@@ -124,12 +147,7 @@ impl App {
             .iter()
             .map(|session| session.session_id.clone())
             .collect();
-        list_recent_transcripts(
-            &config_roots,
-            self.history.window,
-            SystemTime::now(),
-            &live_session_ids,
-        )
+        list_recent_transcripts(&config_roots, window, SystemTime::now(), &live_session_ids)
     }
 
     pub(super) fn copy_resume_command(&mut self) {

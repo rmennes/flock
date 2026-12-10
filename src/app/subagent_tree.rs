@@ -14,8 +14,16 @@ pub(super) struct TreeLine {
     pub kind: TreeLineKind,
     /// The `│  ├─ ` connectors drawn before the line.
     pub tree_prefix: String,
-    /// Index of the parent line; `None` when the session itself is the parent.
-    pub parent_line: Option<usize>,
+    /// The table row of the line's parent: the session row or another subagent line.
+    pub parent_row: usize,
+}
+
+/// Which subagents an unfolded session shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SubagentVisibility {
+    pub is_shown: Vec<bool>,
+    /// How many subagents the `+N earlier` line stands for; 0 when there is no such line.
+    pub earlier_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,23 +68,27 @@ pub(super) fn with_ancestors(subagents: &[Subagent], mut is_shown: Vec<bool>) ->
 }
 
 /// The shown subagents nested under their parents, newest first, followed by a `+N earlier`
-/// line when `hidden_count` subagents are left out.
+/// line when `earlier_count` is above zero. The lines sit in the rows right below
+/// `session_row`.
 pub(super) fn tree_lines(
     subagents: &[Subagent],
-    is_shown: &[bool],
-    hidden_count: usize,
+    visibility: &SubagentVisibility,
+    session_row: usize,
 ) -> Vec<TreeLine> {
     let mut builder = TreeBuilder {
-        children: children_by_parent(subagents, is_shown),
+        children: children_by_parent(subagents, &visibility.is_shown),
         lines: Vec::new(),
-        has_earlier_line: hidden_count > 0,
+        session_row,
+        has_earlier_line: visibility.earlier_count > 0,
     };
-    builder.push_children(None, "");
-    if hidden_count > 0 {
+    builder.push_children(None, session_row, "");
+    if visibility.earlier_count > 0 {
         builder.lines.push(TreeLine {
-            kind: TreeLineKind::EarlierSubagents { hidden_count },
+            kind: TreeLineKind::EarlierSubagents {
+                hidden_count: visibility.earlier_count,
+            },
             tree_prefix: LAST_BRANCH.to_owned(),
-            parent_line: None,
+            parent_row: session_row,
         });
     }
     builder.lines
@@ -85,36 +97,34 @@ pub(super) fn tree_lines(
 struct TreeBuilder {
     children: HashMap<Option<usize>, Vec<usize>>,
     lines: Vec<TreeLine>,
+    session_row: usize,
     has_earlier_line: bool,
 }
 
 impl TreeBuilder {
-    fn push_children(&mut self, parent: Option<usize>, indent: &str) {
-        let Some(siblings) = self.children.get(&parent).cloned() else {
+    fn push_children(&mut self, parent: Option<usize>, parent_row: usize, indent: &str) {
+        let Some(siblings) = self.children.remove(&parent) else {
             return;
         };
-        let parent_line = parent.and_then(|parent| {
-            self.lines.iter().position(|line| {
-                line.kind
-                    == TreeLineKind::Subagent {
-                        subagent_index: parent,
-                    }
-            })
-        });
         let is_followed_by_earlier_line = parent.is_none() && self.has_earlier_line;
         for (position, &subagent_index) in siblings.iter().rev().enumerate() {
             let is_last = position + 1 == siblings.len() && !is_followed_by_earlier_line;
+            let row = self.session_row + 1 + self.lines.len();
             self.lines.push(TreeLine {
                 kind: TreeLineKind::Subagent { subagent_index },
                 tree_prefix: format!("{indent}{}", branch(is_last)),
-                parent_line,
+                parent_row,
             });
             let child_indent = if is_last {
                 FINISHED_INDENT
             } else {
                 CONTINUING_INDENT
             };
-            self.push_children(Some(subagent_index), &format!("{indent}{child_indent}"));
+            self.push_children(
+                Some(subagent_index),
+                row,
+                &format!("{indent}{child_indent}"),
+            );
         }
     }
 }
@@ -170,8 +180,15 @@ mod tests {
         }
     }
 
-    fn rendered(subagents: &[Subagent], is_shown: &[bool], hidden_count: usize) -> Vec<String> {
-        tree_lines(subagents, is_shown, hidden_count)
+    fn visibility(is_shown: &[bool], earlier_count: usize) -> SubagentVisibility {
+        SubagentVisibility {
+            is_shown: is_shown.to_vec(),
+            earlier_count,
+        }
+    }
+
+    fn rendered(subagents: &[Subagent], is_shown: &[bool], earlier_count: usize) -> Vec<String> {
+        tree_lines(subagents, &visibility(is_shown, earlier_count), 0)
             .into_iter()
             .map(|line| match line.kind {
                 TreeLineKind::Subagent { subagent_index } => {
@@ -239,16 +256,23 @@ mod tests {
     }
 
     #[test]
-    fn child_lines_point_at_their_parent_line() {
+    fn child_lines_point_at_the_absolute_row_of_their_parent() {
         let subagents = vec![
             subagent("planner", false, 1),
             spawned_by("planner", subagent("reader", false, 2)),
         ];
 
-        let lines = tree_lines(&subagents, &[true, true], 0);
+        let lines = tree_lines(&subagents, &visibility(&[true, true], 0), 7);
 
-        assert_eq!(lines[0].parent_line, None);
-        assert_eq!(lines[1].parent_line, Some(0));
+        assert_eq!(lines[0].parent_row, 7);
+        assert_eq!(lines[1].parent_row, 8);
+    }
+
+    #[test]
+    fn the_earlier_line_hangs_off_the_session_row() {
+        let lines = tree_lines(&[subagent("a", true, 1)], &visibility(&[true], 2), 4);
+
+        assert_eq!(lines[1].parent_row, 4);
     }
 
     #[test]

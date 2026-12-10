@@ -20,24 +20,6 @@ impl App {
     /// view then arranges them into rows.
     pub(super) fn rebuild_rows(&mut self) {
         self.rebuild_session_matches();
-        let groups = match self.view {
-            ViewMode::Project => self
-                .session_matches
-                .iter()
-                .map(|session_match| {
-                    let cwd = &self.sessions[session_match.session_index].cwd;
-                    grouping::project_of(self.repositories.resolve(cwd))
-                })
-                .collect(),
-            ViewMode::Host => self
-                .session_matches
-                .iter()
-                .map(|session_match| {
-                    grouping::host_of(&self.sessions[session_match.session_index].location)
-                })
-                .collect(),
-            ViewMode::Flat | ViewMode::Tree => Vec::new(),
-        };
         let source = RowSource {
             sessions: &self.sessions,
             matches: &self.session_matches,
@@ -48,7 +30,12 @@ impl App {
         self.rows = match self.view {
             ViewMode::Flat => rows::flat_rows(&source),
             ViewMode::Tree => rows::tree_rows(&source),
-            ViewMode::Project | ViewMode::Host => rows::grouped_rows(&source, &groups),
+            ViewMode::Project => rows::grouped_rows(&source, |session| {
+                grouping::project_of(self.repositories.resolve(&session.cwd))
+            }),
+            ViewMode::Host => {
+                rows::grouped_rows(&source, |session| grouping::host_of(&session.location))
+            }
         };
     }
 

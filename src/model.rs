@@ -101,6 +101,15 @@ impl TokenUsage {
         self.input + self.output + self.cache_read + self.cache_write
     }
 
+    pub fn map_fields(self, transform: impl Fn(u64) -> u64) -> Self {
+        Self {
+            input: transform(self.input),
+            output: transform(self.output),
+            cache_read: transform(self.cache_read),
+            cache_write: transform(self.cache_write),
+        }
+    }
+
     pub fn saturating_sub(self, other: Self) -> Self {
         Self {
             input: self.input.saturating_sub(other.input),

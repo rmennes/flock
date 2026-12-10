@@ -105,24 +105,50 @@ impl TokenRateHistory {
             for growth in &self.growth {
                 let end = seconds_since_origin(growth.taken_at);
                 let start = end - growth.elapsed.as_secs_f64();
-                let first_bucket = (start / bucket_seconds) as usize;
-                let last_bucket = (end / bucket_seconds) as usize;
-                for bucket in first_bucket..=last_bucket {
-                    let Some(index) = (bucket + bucket_count).checked_sub(filling_bucket + 1)
-                    else {
-                        continue;
-                    };
-                    let bucket_start = bucket as f64 * bucket_seconds;
-                    let overlap = end.min(bucket_start + bucket_seconds) - start.max(bucket_start);
-                    let share = overlap.max(0.0) / (end - start);
-                    added_by_bucket[index].add_share(growth.added, share);
-                }
+                spread_growth_over_buckets(
+                    &mut added_by_bucket,
+                    growth.added,
+                    start..end,
+                    BucketGrid {
+                        bucket_seconds,
+                        filling_bucket,
+                    },
+                );
             }
         }
         added_by_bucket
             .into_iter()
             .map(|added| added.per_minute_over(bucket_seconds))
             .collect()
+    }
+}
+
+struct BucketGrid {
+    bucket_seconds: f64,
+    /// The bucket the newest sample falls in, which is the last one drawn.
+    filling_bucket: usize,
+}
+
+/// Adds `added` to every bucket the span `seconds` (since the graph origin) overlaps, in
+/// proportion to the overlap.
+fn spread_growth_over_buckets(
+    added_by_bucket: &mut [FractionalTokens],
+    added: TokenUsage,
+    seconds: std::ops::Range<f64>,
+    grid: BucketGrid,
+) {
+    let bucket_count = added_by_bucket.len();
+    let first_bucket = (seconds.start / grid.bucket_seconds) as usize;
+    let last_bucket = (seconds.end / grid.bucket_seconds) as usize;
+    for bucket in first_bucket..=last_bucket {
+        let Some(index) = (bucket + bucket_count).checked_sub(grid.filling_bucket + 1) else {
+            continue;
+        };
+        let bucket_start = bucket as f64 * grid.bucket_seconds;
+        let overlap =
+            seconds.end.min(bucket_start + grid.bucket_seconds) - seconds.start.max(bucket_start);
+        let share = overlap.max(0.0) / (seconds.end - seconds.start);
+        added_by_bucket[index].add_share(added, share);
     }
 }
 
@@ -144,12 +170,11 @@ impl FractionalTokens {
     }
 
     fn per_minute_over(self, seconds: f64) -> TokenUsage {
-        let scale = |count: f64| (count * 60.0 / seconds).round() as u64;
         TokenUsage {
-            input: scale(self.input),
-            output: scale(self.output),
-            cache_read: scale(self.cache_read),
-            cache_write: scale(self.cache_write),
+            input: tokens_per_minute(self.input, seconds),
+            output: tokens_per_minute(self.output, seconds),
+            cache_read: tokens_per_minute(self.cache_read, seconds),
+            cache_write: tokens_per_minute(self.cache_write, seconds),
         }
     }
 }
@@ -177,13 +202,11 @@ impl TokenSample {
 }
 
 fn per_minute(tokens: TokenUsage, elapsed: Duration) -> TokenUsage {
-    let scale = |count: u64| (count as f64 * 60.0 / elapsed.as_secs_f64()).round() as u64;
-    TokenUsage {
-        input: scale(tokens.input),
-        output: scale(tokens.output),
-        cache_read: scale(tokens.cache_read),
-        cache_write: scale(tokens.cache_write),
-    }
+    tokens.map_fields(|count| tokens_per_minute(count as f64, elapsed.as_secs_f64()))
+}
+
+fn tokens_per_minute(count: f64, seconds: f64) -> u64 {
+    (count * 60.0 / seconds).round() as u64
 }
 
 #[cfg(test)]
