@@ -6,6 +6,7 @@ use clap::Parser;
 use flock::app::{App, ViewMode};
 use flock::config::{self, Config};
 use flock::cost_ledger;
+use flock::marks::{self, MarksStore};
 use flock::notify::Notifier;
 use flock::provider::{self, Provider};
 use flock::seen;
@@ -40,7 +41,8 @@ fn main() -> anyhow::Result<()> {
         .with_sort_order(config.sort_order())
         .with_enabled_columns(config.columns)
         .with_panel_visibility(config.panels)
-        .with_approval_from_dashboard(config.allow_from_dashboard);
+        .with_approval_from_dashboard(config.allow_from_dashboard)
+        .track_marks(marks::state_path());
     if config.track_unread {
         app = app.track_unread(seen::state_path());
     }
@@ -61,7 +63,10 @@ fn starting_view(cli: &Cli, config: &Config) -> ViewMode {
 }
 
 fn print_sessions_json(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<()> {
-    let sessions = provider::collect_all(providers)?;
+    let mut sessions = provider::collect_all(providers)?;
+    if let Some(marks_path) = marks::state_path() {
+        MarksStore::load(marks_path)?.apply_nicknames(&mut sessions);
+    }
     let mut stdout = io::stdout().lock();
     serde_json::to_writer_pretty(&mut stdout, &sessions).context("writing sessions as JSON")?;
     writeln!(stdout).context("writing sessions as JSON")

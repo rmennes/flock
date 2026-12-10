@@ -1,6 +1,7 @@
 use super::folding::{FoldKey, FoldState};
 use super::grouping::Group;
 use super::subagent_tree::{self, TreeLineKind};
+use crate::marks::MarksStore;
 use crate::model::Session;
 use crate::search::{SessionMatch, SubagentMatch};
 
@@ -84,6 +85,7 @@ impl TableRow {
 pub struct RowSource<'a> {
     pub sessions: &'a [Session],
     pub matches: &'a [SessionMatch],
+    pub marks: Option<&'a MarksStore>,
     pub fold_state: &'a FoldState,
     /// A query reveals what it matched, whatever the fold state says.
     pub is_filtering: bool,
@@ -127,13 +129,24 @@ pub fn grouped_rows(source: &RowSource, groups: &[Group]) -> Vec<TableRow> {
         }
     }
     if !source.is_filtering {
-        members_by_group.sort_by_key(|(_, members)| most_urgent_rank(source.sessions, members));
+        members_by_group.sort_by_key(|(group, members)| {
+            (
+                !is_group_pinned(source, group),
+                most_urgent_rank(source.sessions, members),
+            )
+        });
     }
     let mut rows = Vec::new();
     for (group, members) in members_by_group {
         push_group(&mut rows, source, group, &members);
     }
     rows
+}
+
+fn is_group_pinned(source: &RowSource, group: &Group) -> bool {
+    source
+        .marks
+        .is_some_and(|marks| marks.is_pinned(&group.key))
 }
 
 fn most_urgent_rank(sessions: &[Session], members: &[&SessionMatch]) -> u8 {

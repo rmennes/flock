@@ -3,6 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cost_ledger::{CostLedger, Day};
+use crate::marks::{self, MarksStore};
 use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
     ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
@@ -263,6 +264,14 @@ pub fn observed_cost_ledger() -> CostLedger {
         })
         .collect();
     CostLedger::in_memory(today.days_before(11), &daily_costs)
+}
+
+/// The connector session pinned, and the infra session nicknamed.
+pub fn marks_store() -> MarksStore {
+    MarksStore::in_memory(
+        &[marks::session_key("7f2e-connector")],
+        &[("e5f6-infra", "terraform cleanup")],
+    )
 }
 
 fn webapp_subagents(now: u64) -> Vec<Subagent> {

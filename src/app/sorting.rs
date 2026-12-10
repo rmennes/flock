@@ -186,7 +186,11 @@ impl SortOrder {
 }
 
 pub fn display_name(session: &Session) -> &str {
-    session.title.as_deref().unwrap_or(&session.name)
+    session
+        .nickname
+        .as_deref()
+        .or(session.title.as_deref())
+        .unwrap_or(&session.name)
 }
 
 /// A session that has not recorded any tokens yet has no usage to show, rather than zero.
