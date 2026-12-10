@@ -254,4 +254,119 @@ mod tests {
 
         assert_eq!(listed.len(), 1);
     }
+
+    #[test]
+    fn a_transcript_modified_exactly_at_the_window_edge_is_kept() {
+        let root = tempfile::tempdir().expect("temp root");
+        write_transcript(root.path(), "-a", "edge.jsonl", 7);
+
+        assert_eq!(list(root.path(), HistoryWindow::default(), &[]), ["edge"]);
+    }
+
+    #[test]
+    fn a_directory_named_like_a_transcript_is_left_out() {
+        let root = tempfile::tempdir().expect("temp root");
+        let folder = root.path().join("projects/-a/folder.jsonl");
+        fs::create_dir_all(&folder).expect("directory");
+        File::open(&folder)
+            .expect("open directory")
+            .set_times(FileTimes::new().set_modified(now()))
+            .expect("set modification time");
+        write_transcript(root.path(), "-a", "session.jsonl", 0);
+
+        assert_eq!(
+            list(root.path(), HistoryWindow::default(), &[]),
+            ["session"]
+        );
+    }
+
+    #[test]
+    fn a_stray_file_among_the_project_directories_is_left_out() {
+        let root = tempfile::tempdir().expect("temp root");
+        write_transcript(root.path(), "-a", "session.jsonl", 0);
+        File::create(root.path().join("projects/stray.jsonl")).expect("stray file");
+
+        assert_eq!(
+            list(root.path(), HistoryWindow::default(), &[]),
+            ["session"]
+        );
+    }
+
+    #[test]
+    fn a_session_in_two_config_roots_is_listed_from_the_newer_copy() {
+        let first = tempfile::tempdir().expect("first root");
+        let second = tempfile::tempdir().expect("second root");
+        write_transcript(first.path(), "-a", "shared.jsonl", 1);
+        let newer_path = write_transcript(second.path(), "-a", "shared.jsonl", 0);
+
+        let listed = list_recent_transcripts(
+            &[first.path().to_path_buf(), second.path().to_path_buf()],
+            HistoryWindow::default(),
+            now(),
+            &HashSet::new(),
+        )
+        .expect("lists");
+
+        assert_eq!(listed[0].path, newer_path);
+    }
+
+    #[test]
+    fn transcripts_from_every_project_and_config_root_are_collected() {
+        let first = tempfile::tempdir().expect("first root");
+        let second = tempfile::tempdir().expect("second root");
+        write_transcript(first.path(), "-a", "one.jsonl", 1);
+        write_transcript(first.path(), "-b", "two.jsonl", 2);
+        write_transcript(second.path(), "-a", "three.jsonl", 3);
+
+        let listed = list_recent_transcripts(
+            &[first.path().to_path_buf(), second.path().to_path_buf()],
+            HistoryWindow::default(),
+            now(),
+            &HashSet::new(),
+        )
+        .expect("lists");
+
+        let session_ids: Vec<&str> = listed.iter().map(|file| file.session_id.as_str()).collect();
+        assert_eq!(session_ids, ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn the_modification_time_is_reported_in_epoch_milliseconds() {
+        let root = tempfile::tempdir().expect("temp root");
+        write_transcript(root.path(), "-a", "session.jsonl", 1);
+
+        let listed = list_recent_transcripts(
+            &[root.path().to_path_buf()],
+            HistoryWindow::default(),
+            now(),
+            &HashSet::new(),
+        )
+        .expect("lists");
+
+        assert_eq!(
+            listed[0].modified_at,
+            EpochMillis((NOW_SECONDS - SECONDS_PER_DAY) * 1000)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_projects_directory_is_an_error_naming_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("temp root");
+        let projects = root.path().join("projects");
+        fs::create_dir_all(&projects).expect("projects dir");
+        fs::set_permissions(&projects, fs::Permissions::from_mode(0o000)).expect("set mode");
+
+        let result = list_recent_transcripts(
+            &[root.path().to_path_buf()],
+            HistoryWindow::default(),
+            now(),
+            &HashSet::new(),
+        );
+
+        fs::set_permissions(&projects, fs::Permissions::from_mode(0o755)).expect("restore mode");
+        let error = result.expect_err("listing fails");
+        assert!(format!("{error:#}").contains("projects"));
+    }
 }

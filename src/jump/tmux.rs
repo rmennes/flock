@@ -75,4 +75,16 @@ mod tests {
             ["tmux select-window -t %3", "tmux select-pane -t %3"]
         );
     }
+
+    #[test]
+    fn allow_and_deny_are_separate_arguments_of_one_send_keys_call() {
+        assert_eq!(
+            send_key_command("%3", PromptKey::AllowOnce),
+            CommandLine::new("tmux", ["send-keys", "-t", "%3", "1"])
+        );
+        assert_eq!(
+            send_key_command("%3", PromptKey::Deny),
+            CommandLine::new("tmux", ["send-keys", "-t", "%3", "Escape"])
+        );
+    }
 }

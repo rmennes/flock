@@ -288,4 +288,40 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn rex_commands_never_start_a_server() {
+        assert_eq!(
+            rex_command("/opt/rex", &["block", "focus", "b1"]),
+            CommandLine::new("/opt/rex", ["--autostart=false", "block", "focus", "b1"])
+        );
+    }
+
+    #[test]
+    fn send_key_command_presses_escape_to_deny() {
+        assert_eq!(
+            send_key_command("rex", "block:01a2", &placed_block(), PromptKey::Deny),
+            CommandLine::new(
+                "rex",
+                [
+                    "--autostart=false",
+                    "block",
+                    "send-key",
+                    "-b",
+                    "block:01a2",
+                    "-s",
+                    "session:01a1",
+                    "escape",
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn send_key_command_ignores_the_blocks_window() {
+        assert_eq!(
+            send_key_command("rex", "block:01a2", &unplaced_block(), PromptKey::AllowOnce),
+            send_key_command("rex", "block:01a2", &placed_block(), PromptKey::AllowOnce)
+        );
+    }
 }

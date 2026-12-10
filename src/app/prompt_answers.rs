@@ -471,4 +471,96 @@ mod tests {
 
         assert_eq!(app.approval_hints(Instant::now()), None);
     }
+
+    struct FailsAfterFirstRead {
+        first_read: Option<Vec<Session>>,
+    }
+
+    impl Provider for FailsAfterFirstRead {
+        fn name(&self) -> &'static str {
+            "fails-after-first-read"
+        }
+
+        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+            self.first_read
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("boom"))
+        }
+    }
+
+    #[test]
+    fn answering_without_any_session_row_is_refused() {
+        let mut app = app_showing(vec![vec![]]);
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "select a session row first");
+    }
+
+    #[test]
+    fn a_session_that_is_not_waiting_for_permission_is_not_answered() {
+        let working = Session {
+            attention: Attention::Working,
+            ..waiting_session(PendingRequests::None)
+        };
+        let mut app = app_with_session(working);
+
+        app.handle_key(press('D'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "not waiting for a permission prompt");
+    }
+
+    #[test]
+    fn a_session_that_ended_since_it_was_displayed_is_not_answered() {
+        let mut app = app_showing(vec![vec![waiting_session(pending("t1", false))], vec![]]);
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "request changed — review it");
+    }
+
+    #[test]
+    fn a_failed_reread_of_the_sessions_is_reported_and_nothing_is_sent() {
+        let provider = FailsAfterFirstRead {
+            first_read: Some(vec![waiting_session(pending("t1", false))]),
+        };
+        let mut app = App::new(vec![Box::new(provider)]).with_approval_from_dashboard(true);
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            app.action_status(Instant::now()).map(|status| status.kind),
+            Some(ActionStatusKind::Failed)
+        );
+        assert_eq!(
+            status_message(&app),
+            "can't re-read the session: collecting fails-after-first-read sessions: boom"
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_shown_as_a_failure() {
+        let mut app = app_with_session(waiting_session(PendingRequests::None));
+
+        app.handle_key(press('a'));
+
+        let status = app.action_status(Instant::now()).expect("a status");
+        assert_eq!(status.kind, ActionStatusKind::Failed);
+    }
+
+    #[test]
+    fn a_requested_answer_is_shown_as_running_until_it_finishes() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)));
+
+        app.handle_key(press('D'));
+
+        let status = app.action_status(Instant::now()).expect("a status");
+        assert_eq!(status.kind, ActionStatusKind::Running);
+        assert_eq!(status.message, "sending deny to web…");
+    }
 }

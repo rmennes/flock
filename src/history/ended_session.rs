@@ -426,4 +426,144 @@ mod tests {
 
         assert_eq!(session, EndedSession::default());
     }
+
+    #[test]
+    fn a_stop_sequence_reply_means_finished() {
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            assistant_reply("Done.", "stop_sequence", "2026-12-07T10:05:00.000Z"),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Finished));
+    }
+
+    #[test]
+    fn a_reply_cut_off_by_the_token_limit_means_interrupted() {
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            assistant_reply("Half a thou", "max_tokens", "2026-12-07T10:05:00.000Z"),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
+
+    #[test]
+    fn a_reply_without_a_stop_reason_means_interrupted() {
+        let session = summarize_lines(&[json!({
+            "type": "assistant",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "Hmm"}]},
+        })]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
+
+    #[test]
+    fn a_trailing_tool_result_that_succeeded_means_interrupted() {
+        let session = summarize_lines(&[
+            user_prompt("Run it", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
+
+    #[test]
+    fn a_failed_tool_result_followed_by_a_normal_reply_means_finished() {
+        let session = summarize_lines(&[
+            json!({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "boom", "is_error": true}]}}),
+            assistant_reply("Recovered.", "end_turn", "2026-12-07T10:05:00.000Z"),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Finished));
+    }
+
+    #[test]
+    fn bookkeeping_after_the_last_turn_does_not_decide_the_ending() {
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "ai-title", "aiTitle": "Form"}),
+            json!({"type": "attachment"}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
+
+    #[test]
+    fn a_transcript_without_any_turn_has_no_ending() {
+        let session = summarize_lines(&[json!({"type": "ai-title", "aiTitle": "Form"})]);
+
+        assert_eq!(session.ending, None);
+    }
+
+    #[test]
+    fn sidechain_entries_do_not_decide_the_ending() {
+        let mut subagent_reply =
+            assistant_reply("Sub done.", "end_turn", "2026-12-07T10:06:00.000Z");
+        subagent_reply["isSidechain"] = json!(true);
+        let session = summarize_lines(&[
+            user_prompt("Add a form", "2026-12-07T10:00:00.000Z"),
+            subagent_reply,
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+        assert_eq!(session.last_answer, None);
+    }
+
+    #[test]
+    fn unparseable_lines_in_the_middle_are_skipped() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("session.jsonl");
+        let reply = assistant_reply("Done.", "end_turn", "2026-12-07T10:05:00.000Z");
+        std::fs::write(&path, format!("not json\n{reply}\n[1,2]\n")).expect("write");
+
+        let session = read_ended_session(&path).expect("reads");
+
+        assert_eq!(session.ending, Some(Ending::Finished));
+        assert_eq!(session.last_answer.as_deref(), Some("Done."));
+    }
+
+    #[test]
+    fn the_latest_title_of_the_same_kind_wins() {
+        let session = summarize_lines(&[
+            json!({"type": "ai-title", "aiTitle": "First"}),
+            json!({"type": "ai-title", "aiTitle": "Second"}),
+        ]);
+
+        assert_eq!(session.title.as_deref(), Some("Second"));
+    }
+
+    #[test]
+    fn a_meta_prompt_is_not_the_first_prompt() {
+        let mut meta_prompt = user_prompt("Caveat: injected", "2026-12-07T10:00:00.000Z");
+        meta_prompt["isMeta"] = json!(true);
+        let session = summarize_lines(&[
+            meta_prompt,
+            user_prompt("The real prompt", "2026-12-07T10:00:01.000Z"),
+        ]);
+
+        assert_eq!(session.first_prompt.as_deref(), Some("The real prompt"));
+    }
+
+    #[test]
+    fn a_missing_transcript_is_an_error_naming_the_path() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("gone.jsonl");
+
+        let error = read_ended_session(&path).expect_err("transcript is missing");
+
+        assert!(format!("{error:#}").contains("gone.jsonl"));
+    }
+
+    #[test]
+    fn a_trailing_error_flag_on_something_other_than_a_tool_result_is_not_an_error_ending() {
+        let session = summarize_lines(&[
+            user_prompt("Run it", "2026-12-07T10:00:00.000Z"),
+            json!({"type": "user", "message": {"role": "user", "content": [
+                {"type": "text", "text": "hello", "is_error": true}]}}),
+        ]);
+
+        assert_eq!(session.ending, Some(Ending::Interrupted));
+    }
 }

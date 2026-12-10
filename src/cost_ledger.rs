@@ -597,4 +597,82 @@ mod tests {
         }
         assert!("2028-02-29".parse::<Day>().is_ok());
     }
+
+    #[test]
+    fn saving_replaces_the_previous_file_and_leaves_no_temporary_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+        ledger.record(&[priced("a", 1.0)], day(1));
+        ledger.save(day(1)).expect("first save");
+        ledger.record(&[priced("a", 3.0)], day(1));
+
+        ledger.save(day(1)).expect("second save");
+
+        let reloaded = fresh_ledger(&directory, day(1));
+        assert_eq!(total(&reloaded, day(1)), 2.0);
+        let file_names: Vec<_> = fs::read_dir(directory.path().join("flock"))
+            .expect("state dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(file_names, [FILE_NAME]);
+    }
+
+    #[test]
+    fn saving_creates_missing_state_directories() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory
+            .path()
+            .join("nested")
+            .join("state")
+            .join(FILE_NAME);
+        let mut ledger = CostLedger::load(path.clone(), day(1)).expect("ledger loads");
+
+        ledger.save(day(1)).expect("ledger saves");
+
+        assert!(path.is_file());
+    }
+
+    #[test]
+    fn a_cost_seen_on_a_later_day_reports_a_change_even_when_it_is_the_same() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+        ledger.record(&[priced("a", 5.0)], day(1));
+
+        assert!(ledger.record(&[priced("a", 5.0)], day(2)));
+    }
+
+    #[test]
+    fn a_new_priced_session_reports_a_change_so_its_starting_point_is_saved() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+
+        assert!(ledger.record(&[priced("a", 5.0)], day(1)));
+    }
+
+    #[test]
+    fn unpriced_usage_reports_a_change_only_the_first_time_that_day() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+
+        assert!(ledger.record(&[unpriced_with_tokens("a")], day(1)));
+        assert!(!ledger.record(&[unpriced_with_tokens("a")], day(1)));
+        assert!(ledger.record(&[unpriced_with_tokens("a")], day(2)));
+    }
+
+    #[test]
+    fn a_session_without_tokens_or_price_reports_no_change() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+
+        assert!(!ledger.record(&[Session::default()], day(1)));
+    }
+
+    #[test]
+    fn the_ledger_file_sits_next_to_the_seen_file() {
+        let seen_path = seen::state_path().expect("a home directory exists");
+
+        let ledger_path = state_path().expect("a home directory exists");
+
+        assert_eq!(ledger_path, seen_path.with_file_name(FILE_NAME));
+    }
 }

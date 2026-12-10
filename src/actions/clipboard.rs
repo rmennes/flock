@@ -152,4 +152,58 @@ mod tests {
 
         assert_eq!(error.to_string(), "running /nonexistent/flock-test-clip");
     }
+
+    #[test]
+    fn a_program_in_a_path_directory_is_on_the_path() {
+        assert!(is_on_path("sh"));
+    }
+
+    #[test]
+    fn a_program_in_no_path_directory_is_not_on_the_path() {
+        assert!(!is_on_path("flock-no-such-clipboard-tool"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_offers_only_pbcopy() {
+        assert_eq!(candidate_tools(), [tool("pbcopy")]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tries_wayland_before_the_x11_tools() {
+        assert_eq!(
+            candidate_tools(),
+            [
+                tool("wl-copy"),
+                CommandLine::new("xclip", ["-selection", "clipboard"]),
+                CommandLine::new("xsel", ["--clipboard", "--input"]),
+            ]
+        );
+    }
+
+    fn finished_child_writing_to_stderr(script: &str) -> Child {
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("sh starts");
+        child.wait().expect("sh exits");
+        child
+    }
+
+    #[test]
+    fn the_error_output_is_returned_without_surrounding_whitespace() {
+        let mut child = finished_child_writing_to_stderr("echo '  no display  ' >&2");
+
+        assert_eq!(read_stderr(&mut child), "no display");
+    }
+
+    #[test]
+    fn a_child_without_a_captured_error_output_has_an_empty_one() {
+        let mut child = Command::new("true").spawn().expect("true starts");
+        child.wait().expect("true exits");
+
+        assert_eq!(read_stderr(&mut child), "");
+    }
 }

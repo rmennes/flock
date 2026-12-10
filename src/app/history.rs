@@ -428,4 +428,124 @@ mod tests {
             "copied: cd /work/api && claude --resume ended-one"
         );
     }
+
+    #[test]
+    fn arrow_keys_move_the_history_selection() {
+        let mut app = app_with_demo_history();
+        press(&mut app, KeyCode::Char('H'));
+
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Up);
+
+        assert_eq!(app.history().expect("open").selected_index(), Some(1));
+    }
+
+    #[test]
+    fn g_and_home_jump_to_the_first_row_and_capital_g_and_end_to_the_last() {
+        let mut app = app_with_demo_history();
+        press(&mut app, KeyCode::Char('H'));
+        let last_index = app.history().expect("open").visible_count() - 1;
+
+        press(&mut app, KeyCode::Char('G'));
+        assert_eq!(
+            app.history().expect("open").selected_index(),
+            Some(last_index)
+        );
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(app.history().expect("open").selected_index(), Some(0));
+        press(&mut app, KeyCode::End);
+        assert_eq!(
+            app.history().expect("open").selected_index(),
+            Some(last_index)
+        );
+        press(&mut app, KeyCode::Home);
+
+        assert_eq!(app.history().expect("open").selected_index(), Some(0));
+    }
+
+    #[test]
+    fn question_mark_opens_help_without_leaving_the_history() {
+        let mut app = app_with_demo_history();
+        press(&mut app, KeyCode::Char('H'));
+
+        press(&mut app, KeyCode::Char('?'));
+
+        assert!(app.is_help_open());
+        assert!(app.history().is_some());
+    }
+
+    #[test]
+    fn arrow_and_page_keys_navigate_while_the_query_is_being_typed() {
+        let mut app = app_with_demo_history();
+        app.set_viewport(crate::app::Viewport {
+            page_height: 2,
+            max_scroll_offset: 0,
+        });
+        press(&mut app, KeyCode::Char('H'));
+        press(&mut app, KeyCode::Char('/'));
+
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Up);
+        assert_eq!(app.history().expect("open").selected_index(), Some(1));
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(app.history().expect("open").selected_index(), Some(3));
+        press(&mut app, KeyCode::PageUp);
+
+        let screen = app.history().expect("open");
+        assert_eq!(screen.selected_index(), Some(1));
+        assert!(screen.is_editing_query());
+    }
+
+    #[test]
+    fn escape_while_typing_the_query_clears_it_and_keeps_the_screen_open() {
+        let (mut app, _home) = app_with_home_containing(&["alpha-1", "beta-2"]);
+        app.open_history_with(None);
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "alpha");
+
+        press(&mut app, KeyCode::Esc);
+
+        let screen = app.history().expect("history is still open");
+        assert!(!screen.is_editing_query());
+        assert_eq!(screen.query().text(), "");
+        assert_eq!(screen.visible_count(), 2);
+    }
+
+    #[test]
+    fn opening_fails_with_a_status_when_the_home_directory_cannot_be_listed() {
+        let missing_home = tempfile::tempdir()
+            .expect("temp dir")
+            .path()
+            .join("no-such-home");
+        let mut app = App::new(Vec::new());
+        app.home = Some(missing_home);
+
+        app.open_history_with(None);
+
+        assert!(app.history().is_none());
+        assert!(app.take_history_load().is_none());
+        let status = app
+            .action_status(std::time::Instant::now())
+            .expect("status");
+        assert_eq!(status.kind, ActionStatusKind::Failed);
+        assert!(
+            status
+                .message
+                .starts_with("cannot open history: listing Claude config directories"),
+            "{}",
+            status.message
+        );
+    }
+
+    #[test]
+    fn keys_do_nothing_when_the_history_is_closed() {
+        let mut app = app_with_demo_history();
+
+        app.handle_history_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+
+        assert!(app.take_action_request().is_none());
+        assert!(app.action_status(std::time::Instant::now()).is_none());
+    }
 }

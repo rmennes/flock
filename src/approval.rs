@@ -382,4 +382,36 @@ mod tests {
 
         assert_eq!(hints, None);
     }
+
+    #[test]
+    fn hints_explain_why_deny_is_missing_while_allow_stays() {
+        let hints = footer_hints(Ok(displayed("t1")), Err(Refusal::RequestChanged));
+
+        assert_eq!(
+            hints.as_deref(),
+            Some("a allow  request changed — review it")
+        );
+    }
+
+    #[test]
+    fn only_rows_without_a_prompt_are_irrelevant_refusals() {
+        assert!(Refusal::NoSessionRowSelected.is_irrelevant());
+        assert!(Refusal::NotWaitingForPermission.is_irrelevant());
+        assert!(!Refusal::RequestCutOff.is_irrelevant());
+        assert!(!Refusal::UnsupportedTerminal.is_irrelevant());
+    }
+
+    #[test]
+    fn each_decision_maps_to_its_prompt_key_and_wording() {
+        assert_eq!(Decision::Allow.prompt_key(), PromptKey::AllowOnce);
+        assert_eq!(Decision::Deny.prompt_key(), PromptKey::Deny);
+        assert_eq!(
+            (Decision::Allow.verb(), Decision::Allow.past_tense()),
+            ("allow", "allowed")
+        );
+        assert_eq!(
+            (Decision::Deny.verb(), Decision::Deny.past_tense()),
+            ("deny", "denied")
+        );
+    }
 }

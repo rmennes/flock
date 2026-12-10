@@ -353,4 +353,180 @@ mod tests {
         assert_eq!(request.origin, RequestOrigin::MainThread);
         assert_eq!(request.tool_use_id, "toolu_1");
     }
+
+    fn capture_json(name: &str, input_json: Option<&str>, cwd: Option<&str>) -> PendingRequest {
+        capture_request(&ToolCall {
+            id: "toolu_1",
+            name,
+            input_json,
+            cwd,
+        })
+    }
+
+    #[test]
+    fn a_command_without_a_known_working_directory_shows_none() {
+        let request = capture_json("Bash", Some(r#"{"command": "ls"}"#), None);
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Command {
+                text: "ls".into(),
+                cwd: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_call_without_input_shows_an_empty_raw_detail() {
+        let request = capture_json("Bash", None, Some("/work/app"));
+
+        assert_eq!(request.detail, RequestDetail::Raw(String::new()));
+        assert!(!request.is_truncated);
+    }
+
+    #[test]
+    fn a_call_with_unparseable_input_shows_an_empty_raw_detail() {
+        let request = capture_json("mcp__db__query", Some("{cut off"), None);
+
+        assert_eq!(request.detail, RequestDetail::Raw(String::new()));
+    }
+
+    #[test]
+    fn raw_input_over_the_cap_is_cut_and_flagged() {
+        let request = capture(
+            "mcp__db__query",
+            json!({"sql": "x".repeat(REQUEST_MAX_BYTES * 2)}),
+        );
+
+        let RequestDetail::Raw(json) = request.detail else {
+            panic!("expected raw input");
+        };
+        assert!(json.len() <= REQUEST_MAX_BYTES);
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn an_edit_without_replaced_text_counts_no_lines() {
+        let request = capture("Edit", json!({"file_path": "/f"}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Path {
+                path: "/f".into(),
+                changes: Some(LineChanges {
+                    added: 0,
+                    removed: 0
+                })
+            }
+        );
+    }
+
+    #[test]
+    fn a_multi_edit_without_its_edit_list_shows_the_path_without_counts() {
+        let request = capture("MultiEdit", json!({"file_path": "/f"}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Path {
+                path: "/f".into(),
+                changes: None
+            }
+        );
+    }
+
+    #[test]
+    fn an_edit_without_a_path_falls_back_to_raw() {
+        let request = capture("Write", json!({"content": "a"}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Raw(r#"{"content":"a"}"#.into())
+        );
+    }
+
+    #[test]
+    fn a_path_over_the_cap_is_cut_and_flagged() {
+        let request = capture(
+            "Write",
+            json!({"file_path": "p".repeat(REQUEST_MAX_BYTES * 2)}),
+        );
+
+        let RequestDetail::Path { path, .. } = request.detail else {
+            panic!("expected a path");
+        };
+        assert!(path.len() <= REQUEST_MAX_BYTES);
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn a_url_over_the_cap_is_cut_and_flagged() {
+        let request = capture(
+            "WebFetch",
+            json!({"url": "u".repeat(REQUEST_MAX_BYTES * 2)}),
+        );
+
+        let RequestDetail::Url(url) = request.detail else {
+            panic!("expected a url");
+        };
+        assert!(url.len() <= REQUEST_MAX_BYTES);
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn a_question_shows_at_most_eight_options_and_flags_the_rest() {
+        let options: Vec<Value> = (1..=9)
+            .map(|n| json!({"label": format!("option {n}")}))
+            .collect();
+
+        let request = capture(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Which?", "options": options}]}),
+        );
+
+        let RequestDetail::Question { options, .. } = request.detail else {
+            panic!("expected a question");
+        };
+        assert_eq!(options.len(), 8);
+        assert_eq!(options.last().map(String::as_str), Some("option 8"));
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn a_question_without_options_shows_just_the_text() {
+        let request = capture(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Sure?"}]}),
+        );
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Question {
+                text: "Sure?".into(),
+                options: vec![]
+            }
+        );
+        assert!(!request.is_truncated);
+    }
+
+    #[test]
+    fn a_question_call_without_questions_falls_back_to_raw() {
+        let request = capture("AskUserQuestion", json!({"questions": []}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Raw(r#"{"questions":[]}"#.into())
+        );
+    }
+
+    #[test]
+    fn a_question_option_over_the_cap_flags_truncation() {
+        let request = capture(
+            "AskUserQuestion",
+            json!({"questions": [{"question": "Which?", "options": [
+                {"label": "l".repeat(REQUEST_MAX_BYTES * 2)}
+            ]}]}),
+        );
+
+        assert!(request.is_truncated);
+    }
 }

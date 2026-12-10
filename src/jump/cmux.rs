@@ -50,4 +50,12 @@ mod tests {
             ["cmux workspace select ws-1", "open -b com.cmuxterm.app"]
         );
     }
+
+    #[test]
+    fn send_key_command_types_the_allow_key_into_the_workspace() {
+        assert_eq!(
+            send_key_command("ws-1", PromptKey::AllowOnce),
+            CommandLine::new("cmux", ["send-key", "--workspace", "ws-1", "1"])
+        );
+    }
 }

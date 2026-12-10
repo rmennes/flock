@@ -881,4 +881,177 @@ mod tests {
         assert!(read(&mut tracker).is_empty());
         assert_eq!(tracker.totals().tokens().total(), 0);
     }
+
+    #[test]
+    fn files_that_are_not_subagent_transcripts_are_ignored() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        for ignored in ["notes.jsonl", "agent-a2.txt", "agent-a3.meta.json"] {
+            std::fs::write(fixture.path_of(ignored), "{}\n").expect("write file");
+        }
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(ids(&subagents), ["a1"]);
+    }
+
+    #[test]
+    fn a_missing_subagents_directory_means_no_subagents() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut tracker =
+            SessionSubagents::of_session_transcript(&directory.path().join("s-1.jsonl"));
+
+        assert!(read(&mut tracker).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_subagent_transcript_is_an_error_naming_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        std::fs::set_permissions(
+            fixture.path_of("agent-a1.jsonl"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .expect("make transcript unreadable");
+
+        let error = fixture
+            .tracker()
+            .read_appended()
+            .expect_err("transcript is unreadable");
+
+        assert!(
+            error
+                .to_string()
+                .starts_with("reading subagent transcript "),
+            "{error:#}"
+        );
+        assert!(error.to_string().ends_with("agent-a1.jsonl"), "{error:#}");
+    }
+
+    #[test]
+    fn the_model_of_the_latest_reply_is_the_one_shown() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append("a1", &[final_reply_at("2026-12-07T10:00:01Z")]);
+        let other_model_reply = jsonl(json!({
+            "type": "assistant", "timestamp": "2026-12-07T10:00:02Z",
+            "message": {
+                "id": "msg-other", "model": "claude-opus-5-5", "stop_reason": "tool_use",
+                "content": [{"type": "text", "text": "hm"}],
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        }));
+        fixture.append("a1", &[other_model_reply]);
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(subagents[0].model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn a_synthetic_reply_does_not_count_or_end_the_turn() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append(
+            "a1",
+            &[jsonl(json!({
+                "type": "assistant", "timestamp": "2026-12-07T10:00:01Z",
+                "message": {
+                    "id": "msg-synthetic", "model": "<synthetic>", "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "No response requested."}],
+                    "usage": {"input_tokens": 500, "output_tokens": 50},
+                },
+            }))],
+        );
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert_eq!(subagents[0].tokens.total(), 0);
+        assert!(subagents[0].is_running);
+    }
+
+    #[test]
+    fn a_reply_without_a_stop_reason_does_not_end_the_turn() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append("a1", &[final_reply_at("2026-12-07T10:00:01Z")]);
+        fixture.append(
+            "a1",
+            &[jsonl(json!({
+                "type": "assistant", "timestamp": "2026-12-07T10:00:02Z",
+                "message": {
+                    "id": "msg-streaming", "model": HAIKU,
+                    "content": [{"type": "text", "text": "more"}],
+                },
+            }))],
+        );
+
+        let subagents = read(&mut fixture.tracker());
+
+        assert!(subagents[0].is_running);
+    }
+
+    #[test]
+    fn a_tool_call_without_an_id_is_not_a_request() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append(
+            "a1",
+            &[reply_at(
+                "2026-12-07T10:00:01Z",
+                "tool_use",
+                json!({"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}),
+            )],
+        );
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        assert_eq!(tracker.pending_requests(EpochMillis(0)), vec![]);
+    }
+
+    #[test]
+    fn a_subagent_request_carries_the_working_directory_of_its_transcript() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append(
+            "a1",
+            &[jsonl(json!({
+                "type": "assistant", "cwd": "/work/app", "timestamp": "2026-12-07T10:00:01Z",
+                "message": {
+                    "id": "msg-1", "model": HAIKU, "stop_reason": "tool_use",
+                    "content": [{"type": "tool_use", "id": "toolu_x", "name": "Bash",
+                                 "input": {"command": "ls"}}],
+                },
+            }))],
+        );
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        let requests = tracker.pending_requests(EpochMillis(0));
+
+        assert_eq!(
+            requests[0].detail,
+            crate::pending_request::RequestDetail::Command {
+                text: "ls".into(),
+                cwd: Some("/work/app".into())
+            }
+        );
+    }
+
+    #[test]
+    fn a_subagent_without_an_agent_type_is_labelled_with_its_id() {
+        let fixture = SubagentsFixture::new();
+        fixture.append("a1", &[bash_call_at("2026-12-07T10:00:01Z", "toolu_x")]);
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        let requests = tracker.pending_requests(EpochMillis(0));
+
+        assert_eq!(
+            requests[0].origin,
+            RequestOrigin::Subagent { name: "a1".into() }
+        );
+    }
 }
