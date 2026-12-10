@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::{fs, io, process};
+use std::{fs, io};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::civil_date::{checked_days_from_civil, civil_from_days};
 use crate::model::{EpochMillis, Session};
 use crate::seen;
+use crate::state_file::write_atomically;
 
 const FORMAT_VERSION: u32 = 1;
 const FILE_NAME: &str = "observed_cost.json";
@@ -248,27 +249,18 @@ impl CostLedger {
         self.days.retain(|&day, _| day >= start);
         self.watermarks
             .retain(|_, watermark| watermark.last_seen >= start);
-        let text = serde_json::to_string(&LedgerFile {
+        let file = LedgerFile {
             version: FORMAT_VERSION,
             since: self.since,
             days: self.days.clone(),
             watermarks: self.watermarks.clone(),
-        })?;
-        write_atomically(path, &text).with_context(|| format!("writing {}", path.display()))
+        };
+        write_atomically(path, &file).with_context(|| format!("writing {}", path.display()))
     }
 }
 
 fn window_start(today: Day) -> Day {
     today.days_before(WINDOW_DAYS - 1)
-}
-
-fn write_atomically(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
-    let directory = path.parent().context("path has no parent directory")?;
-    fs::create_dir_all(directory).context("creating the state directory")?;
-    let temporary_path = path.with_extension(format!("json.{}.tmp", process::id()));
-    fs::write(&temporary_path, text)
-        .with_context(|| format!("writing {}", temporary_path.display()))?;
-    fs::rename(&temporary_path, path).context("replacing the observed cost file")
 }
 
 fn parse(text: &str) -> anyhow::Result<LedgerFile> {
@@ -639,6 +631,27 @@ mod tests {
         ledger.record(&[priced("a", 5.0)], day(1));
 
         assert!(ledger.record(&[priced("a", 5.0)], day(2)));
+    }
+
+    #[test]
+    fn a_failed_replace_leaves_no_temporary_file_behind() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+        let path = ledger_path(&directory);
+        fs::create_dir_all(&path).expect("directory in the way");
+
+        let error = ledger
+            .save(day(1))
+            .expect_err("rename onto a directory fails");
+
+        assert!(format!("{error:#}").contains(&path.display().to_string()));
+        let leftovers = fs::read_dir(path.parent().expect("parent"))
+            .expect("read state directory")
+            .filter(|entry| {
+                entry.as_ref().expect("entry").path().extension() == Some("tmp".as_ref())
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     #[test]
