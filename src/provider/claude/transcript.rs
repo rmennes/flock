@@ -7,7 +7,7 @@ use crate::pending_request::PendingRequest;
 
 use super::attention::TranscriptActivity;
 use super::capped_text::{CappedText, TRUNCATION_MARKER};
-use super::chat::ChatTail;
+use super::chat::{ChatTail, LAST_ANSWER_MAX_BYTES, REPLY_TEXT_SEPARATOR};
 use super::jsonl_follower::{JsonlFollower, LineSink};
 use super::request_capture::{ToolCall, capture_request};
 use super::subagents::is_spawn_tool;
@@ -18,10 +18,8 @@ use super::usage::{UsageLedger, UsageTotals};
 
 const PROMPT_MAX_CHARS: usize = 200;
 const TOOL_ARGUMENT_MAX_CHARS: usize = 60;
-const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 const RECENT_TURNS_KEPT: usize = 40;
 const COMPACT_BOUNDARY_SUBTYPE: &str = "compact_boundary";
-const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 
 /// Prefixes of user-role text that Claude Code or another harness wrote: local commands,
 /// shell escapes, interruptions, reminders and messages from other agents. None of it is text
@@ -81,6 +79,7 @@ pub struct TranscriptSummary {
     pending_tools: Vec<PendingTool>,
     background_task_ids: HashSet<String>,
     is_awaiting_reply: bool,
+    skipped_lines: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -150,11 +149,16 @@ impl TranscriptSummary {
 
     /// A title the user set wins over the generated one, which wins over the agent's name.
     pub fn title(&self) -> Option<&str> {
-        self.titles
-            .custom
-            .as_deref()
-            .or(self.titles.generated.as_deref())
-            .or(self.titles.agent_name.as_deref())
+        preferred_title(
+            self.titles.custom.as_deref(),
+            self.titles.generated.as_deref(),
+            self.titles.agent_name.as_deref(),
+        )
+    }
+
+    /// Lines that were not blank but could not be parsed as a transcript entry.
+    pub fn skipped_lines(&self) -> usize {
+        self.skipped_lines
     }
 
     /// Main-thread usage only; subagent transcripts are separate files.
@@ -292,12 +296,7 @@ impl TranscriptSummary {
     fn apply_reply_content(&mut self, message: &AssistantMessage, cwd: Option<&str>) {
         let reply_id = message.id.as_deref();
         let blocks = message.blocks();
-        let answer_texts: Vec<&str> = blocks
-            .iter()
-            .filter(|block| block.kind == "text")
-            .filter_map(|block| block.text.as_deref())
-            .filter(|text| !text.trim().is_empty())
-            .collect();
+        let answer_texts = answer_texts(&blocks);
         if !answer_texts.is_empty() {
             self.last_answer.add_reply_text(reply_id, &answer_texts);
         }
@@ -352,8 +351,12 @@ impl TranscriptSummary {
 
 impl LineSink for TranscriptSummary {
     fn apply_line(&mut self, line: &[u8]) {
-        if let Some(line) = TranscriptLine::parse(line) {
-            self.apply(line);
+        if line.trim_ascii().is_empty() {
+            return;
+        }
+        match TranscriptLine::parse(line) {
+            Some(line) => self.apply(line),
+            None => self.skipped_lines += 1,
         }
     }
 
@@ -380,6 +383,25 @@ impl LastAnswer {
             self.text.push_str(text);
         }
     }
+}
+
+/// A title the user set wins over the generated one, which wins over the agent's name.
+pub(crate) fn preferred_title<'a>(
+    custom: Option<&'a str>,
+    generated: Option<&'a str>,
+    agent_name: Option<&'a str>,
+) -> Option<&'a str> {
+    custom.or(generated).or(agent_name)
+}
+
+/// The non-blank text blocks of a reply.
+pub(crate) fn answer_texts<'a>(blocks: &'a [AssistantBlock<'_>]) -> Vec<&'a str> {
+    blocks
+        .iter()
+        .filter(|block| block.kind == "text")
+        .filter_map(|block| block.text.as_deref())
+        .filter(|text| !text.trim().is_empty())
+        .collect()
 }
 
 fn replace_if_changed(field: &mut Option<String>, value: &str) {
@@ -952,6 +974,44 @@ mod tests {
         assert_eq!(summary.model.as_deref(), Some(MODEL));
         assert_eq!(summary.context_tokens(), Some(453));
         assert_eq!(summary.last_answer(), Some("b"));
+    }
+
+    #[test]
+    fn unparseable_lines_are_counted_but_blank_lines_are_not() {
+        let transcript = [
+            user_prompt("hello"),
+            "\n".to_owned(),
+            "   \n".to_owned(),
+            "{not json\n".to_owned(),
+            "[1, 2]\n".to_owned(),
+        ]
+        .concat();
+
+        let summary = summary_of(&transcript);
+
+        assert_eq!(summary.skipped_lines(), 2);
+        assert_eq!(summary.last_prompt.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn a_partial_last_line_is_not_counted_as_skipped_until_it_completes() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = transcript_in(&directory);
+        let line = user_prompt("first question");
+        let (head, rest) = line.split_at(line.len() / 2);
+        append(&path, head);
+        let mut tail = TranscriptTail::new(path.clone());
+
+        tail.read_appended().expect("read half a line");
+        assert_eq!(tail.summary().skipped_lines(), 0);
+
+        append(&path, rest);
+        tail.read_appended().expect("read the rest");
+        assert_eq!(tail.summary().skipped_lines(), 0);
+        assert_eq!(
+            tail.summary().last_prompt.as_deref(),
+            Some("first question")
+        );
     }
 
     #[test]

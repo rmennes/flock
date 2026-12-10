@@ -1,4 +1,4 @@
-use crate::civil_date::days_from_civil;
+use crate::civil_date::checked_days_from_civil;
 use crate::model::EpochMillis;
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -19,10 +19,7 @@ fn parse_days_since_epoch(date: &str) -> Option<i64> {
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
     let day: i64 = parts.next()?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    Some(days_from_civil(year, month, day))
+    checked_days_from_civil(year, month, day)
 }
 
 fn parse_seconds_of_day(clock: &str) -> Option<i64> {
@@ -84,6 +81,9 @@ mod tests {
             "2026-12-07T14:48:13.568",
             "2026-12-07T14:48:13+01:00",
             "2026-13-07T14:48:13Z",
+            "2026-02-31T14:48:13Z",
+            "2026-02-29T14:48:13Z",
+            "2026-04-31T14:48:13Z",
             "2026-12-07T25:48:13Z",
             "2026-12-07T14:48:13.5xZ",
             "1969-12-31T23:59:59Z",

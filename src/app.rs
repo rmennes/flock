@@ -115,7 +115,7 @@ pub struct KillRequest {
     pub pid: u32,
     pub process_start_time: String,
     /// Set when the kill was asked from a subagent row; the whole session still dies.
-    pub subagent_name: Option<String>,
+    pub subagent_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +144,23 @@ pub struct ActionStatus {
     pub kind: ActionStatusKind,
     pub message: String,
     shown_at: Instant,
+}
+
+/// What the footer line shows instead of the key hints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterMessage<'a> {
+    KillConfirmation(&'a KillRequest),
+    ActionStatus(&'a ActionStatus),
+    Error {
+        text: &'a str,
+        severity: ErrorSeverity,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorSeverity {
+    Error,
+    Warning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,6 +470,41 @@ impl App {
         })
     }
 
+    /// A kill waiting for confirmation wins over everything. A fresh jump or kill outcome
+    /// wins over the standing errors, which return once it expires.
+    pub fn footer_message(&self, now: Instant) -> Option<FooterMessage<'_>> {
+        if let Some(request) = self.kill_confirmation() {
+            return Some(FooterMessage::KillConfirmation(request));
+        }
+        if let Some(status) = self.action_status(now) {
+            return Some(FooterMessage::ActionStatus(status));
+        }
+        let notification_error = self.notifier.as_ref().and_then(Notifier::delivery_error);
+        let standing_errors = [
+            self.refresh_error.as_deref(),
+            self.seen_error.as_deref(),
+            self.marks_error.as_deref(),
+            self.cost_error.as_deref(),
+            notification_error,
+        ];
+        let error = standing_errors
+            .into_iter()
+            .flatten()
+            .next()
+            .map(|text| FooterMessage::Error {
+                text,
+                severity: ErrorSeverity::Error,
+            });
+        error.or_else(|| {
+            self.watch_error
+                .as_deref()
+                .map(|text| FooterMessage::Error {
+                    text,
+                    severity: ErrorSeverity::Warning,
+                })
+        })
+    }
+
     pub fn sessions(&self) -> &[Session] {
         &self.sessions
     }
@@ -564,22 +616,9 @@ impl App {
         self.refresh_error.as_deref()
     }
 
-    pub fn notification_error(&self) -> Option<&str> {
-        self.notifier.as_ref()?.delivery_error()
-    }
-
-    pub fn watch_error(&self) -> Option<&str> {
-        self.watch_error.as_deref()
-    }
-
     /// Why unread tracking is off or its marks could not be saved.
     pub fn seen_error(&self) -> Option<&str> {
         self.seen_error.as_deref()
-    }
-
-    /// Why the observed cost is off or could not be saved.
-    pub fn cost_error(&self) -> Option<&str> {
-        self.cost_error.as_deref()
     }
 
     pub fn observed_cost(&self) -> Option<CostSummary> {
@@ -681,9 +720,10 @@ impl App {
 
     /// A subagent runs inside its session's process, so killing one means killing its session.
     fn ask_to_kill_selected(&mut self) {
+        if !self.can_kill_selected() {
+            return self.explain_refused_kill();
+        }
         let Some(session) = self.session_to_kill() else {
-            let message = "select a single session to kill".to_owned();
-            self.show_action_status(ActionStatusKind::Failed, message);
             return;
         };
         let Some(process_start_time) = session.process_start_time.clone() else {
@@ -698,10 +738,18 @@ impl App {
             session_name: session.name.clone(),
             pid: session.pid,
             process_start_time,
-            subagent_name: self
+            subagent_type: self
                 .selected_subagent()
                 .map(|subagent| subagent.agent_type.clone()),
         });
+    }
+
+    fn explain_refused_kill(&mut self) {
+        let message = match self.session_to_kill() {
+            Some(session) => format!("{} has ended, so there is nothing to kill", session.name),
+            None => "select a single session to kill".to_owned(),
+        };
+        self.show_action_status(ActionStatusKind::Failed, message);
     }
 
     fn session_to_kill(&self) -> Option<&Session> {
@@ -3016,7 +3064,7 @@ mod tests {
             session_name: session_name.into(),
             pid,
             process_start_time: START_TIME.into(),
-            subagent_name: None,
+            subagent_type: None,
         }
     }
 
@@ -3082,7 +3130,7 @@ mod tests {
         app.handle_key(press(KeyCode::Char('x')));
 
         let expected = KillRequest {
-            subagent_name: Some("Explore".into()),
+            subagent_type: Some("Explore".into()),
             ..kill_request("busy", 33)
         };
         assert_eq!(app.kill_confirmation(), Some(&expected));
@@ -3116,6 +3164,22 @@ mod tests {
         assert_eq!(
             status_message(&app).as_deref(),
             Some("select a single session to kill")
+        );
+    }
+
+    #[test]
+    fn x_on_an_ended_session_explains_there_is_nothing_to_kill() {
+        let mut app = app_with(vec![Session {
+            attention: Attention::Ended,
+            ..killable("a", 11)
+        }]);
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("a has ended, so there is nothing to kill")
         );
     }
 
@@ -3255,7 +3319,7 @@ mod tests {
             session_name: "s1".into(),
             pid: 1,
             process_start_time: "t".into(),
-            subagent_name: None,
+            subagent_type: None,
         });
 
         app.handle_key(press(KeyCode::Char('3')));
@@ -3540,5 +3604,70 @@ mod tests {
             status_message(&app).as_deref(),
             Some("couldn't copy: no clipboard tool found")
         );
+    }
+
+    fn app_showing_every_footer_message() -> App {
+        let mut app = app_with(vec![Session {
+            pid: 4242,
+            process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+            ..session("a")
+        }]);
+        app.report_watch_error(&anyhow::anyhow!("watch broke"));
+        app.refresh_error = Some("refresh broke".into());
+        app.handle_key(press(KeyCode::Char('x')));
+        app.show_action_status(ActionStatusKind::Failed, "jump broke".into());
+        app
+    }
+
+    #[test]
+    fn a_kill_confirmation_beats_every_other_footer_message() {
+        let app = app_showing_every_footer_message();
+
+        assert!(matches!(
+            app.footer_message(Instant::now()),
+            Some(FooterMessage::KillConfirmation(_))
+        ));
+    }
+
+    #[test]
+    fn an_action_status_beats_a_refresh_error() {
+        let mut app = app_showing_every_footer_message();
+        app.kill_confirmation = None;
+
+        assert!(matches!(
+            app.footer_message(Instant::now()),
+            Some(FooterMessage::ActionStatus(_))
+        ));
+    }
+
+    #[test]
+    fn a_refresh_error_beats_the_watch_warning_and_is_an_error() {
+        let mut app = app_showing_every_footer_message();
+        app.kill_confirmation = None;
+        app.action_status = None;
+
+        assert!(matches!(
+            app.footer_message(Instant::now()),
+            Some(FooterMessage::Error {
+                text: "refresh broke",
+                severity: ErrorSeverity::Error,
+            })
+        ));
+    }
+
+    #[test]
+    fn the_watch_warning_shows_alone_with_warning_severity() {
+        let mut app = app_showing_every_footer_message();
+        app.kill_confirmation = None;
+        app.action_status = None;
+        app.refresh_error = None;
+
+        assert!(matches!(
+            app.footer_message(Instant::now()),
+            Some(FooterMessage::Error {
+                text: "file watcher: watch broke",
+                severity: ErrorSeverity::Warning,
+            })
+        ));
     }
 }

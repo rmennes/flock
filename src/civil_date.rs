@@ -12,6 +12,27 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// Like [`days_from_civil`], but `None` for a date that does not exist, such as 2026-02-29.
+pub fn checked_days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    if !(1..=12).contains(&month) || !(1..=days_in_month(year, month)).contains(&day) {
+        return None;
+    }
+    Some(days_from_civil(year, month, day))
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn is_leap_year(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
 /// The inverse of [`days_from_civil`], returning `(year, month, day)`.
 pub fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
     let days_since_march_epoch = days_since_epoch + 719_468;
@@ -47,6 +68,30 @@ mod tests {
 
         assert_eq!(civil_from_days(days), (2028, 2, 29));
         assert_eq!(civil_from_days(days + 1), (2028, 3, 1));
+    }
+
+    #[test]
+    fn february_has_a_29th_only_in_leap_years() {
+        assert!(checked_days_from_civil(2028, 2, 29).is_some());
+        assert!(checked_days_from_civil(2000, 2, 29).is_some());
+        assert_eq!(checked_days_from_civil(2026, 2, 29), None);
+        assert_eq!(checked_days_from_civil(1900, 2, 29), None);
+        assert_eq!(checked_days_from_civil(2028, 2, 30), None);
+        assert_eq!(checked_days_from_civil(2026, 2, 31), None);
+    }
+
+    #[test]
+    fn thirty_day_months_have_no_31st() {
+        assert_eq!(checked_days_from_civil(2026, 4, 31), None);
+        assert!(checked_days_from_civil(2026, 4, 30).is_some());
+        assert!(checked_days_from_civil(2026, 12, 31).is_some());
+    }
+
+    #[test]
+    fn month_zero_month_thirteen_and_day_zero_are_rejected() {
+        assert_eq!(checked_days_from_civil(2026, 0, 1), None);
+        assert_eq!(checked_days_from_civil(2026, 13, 1), None);
+        assert_eq!(checked_days_from_civil(2026, 1, 0), None);
     }
 
     #[test]

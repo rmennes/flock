@@ -5,13 +5,14 @@ use anyhow::Context;
 use super::transcript_ends::TranscriptEnds;
 use crate::model::EpochMillis;
 use crate::provider::claude::capped_text::CappedText;
+use crate::provider::claude::chat::{LAST_ANSWER_MAX_BYTES, REPLY_TEXT_SEPARATOR};
 use crate::provider::claude::timestamp::parse_utc_timestamp;
-use crate::provider::claude::transcript::{single_line_excerpt, typed_text};
+use crate::provider::claude::transcript::{
+    answer_texts, preferred_title, single_line_excerpt, typed_text,
+};
 use crate::provider::claude::transcript_line::{TranscriptLine, UserContent};
 
 const FIRST_PROMPT_MAX_CHARS: usize = 600;
-const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
-const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 
 /// How a session's transcript ends. Guessed from the last entries, never known: the
 /// transcript does not say why a session stopped.
@@ -73,19 +74,21 @@ fn summarize(ends: &TranscriptEnds) -> EndedSession {
     session
 }
 
-/// A title the user set beats one Claude generated; among equals the latest wins.
+/// Among titles of the same kind the latest wins.
 fn latest_title(head_lines: &[TranscriptLine], tail_lines: &[TranscriptLine]) -> Option<String> {
     let mut custom_title = None;
     let mut ai_title = None;
+    let mut agent_name = None;
     for line in head_lines.iter().chain(tail_lines) {
-        custom_title = non_empty(line.custom_title.as_ref()).or(custom_title);
-        ai_title = non_empty(line.ai_title.as_ref()).or(ai_title);
+        custom_title = non_empty(line.custom_title.as_deref()).or(custom_title);
+        ai_title = non_empty(line.ai_title.as_deref()).or(ai_title);
+        agent_name = non_empty(line.agent_name.as_deref()).or(agent_name);
     }
-    custom_title.or(ai_title).cloned()
+    preferred_title(custom_title, ai_title, agent_name).map(str::to_owned)
 }
 
-fn non_empty(title: Option<&String>) -> Option<&String> {
-    title.filter(|title| !title.is_empty())
+fn non_empty(title: Option<&str>) -> Option<&str> {
+    title.filter(|title| !title.trim().is_empty())
 }
 
 fn parse_lines(lines: Vec<&[u8]>) -> Vec<TranscriptLine<'_>> {
@@ -153,11 +156,7 @@ fn answer_text(line: &TranscriptLine) -> Option<String> {
     }
     let message = line.assistant_message()?;
     let blocks = message.blocks();
-    let texts: Vec<&str> = blocks
-        .iter()
-        .filter(|block| block.kind == "text")
-        .filter_map(|block| block.text.as_deref())
-        .collect();
+    let texts = answer_texts(&blocks);
     if texts.is_empty() {
         return None;
     }
@@ -342,6 +341,41 @@ mod tests {
         ]);
 
         assert_eq!(session.title.as_deref(), Some("Mine"));
+    }
+
+    #[test]
+    fn a_whitespace_only_custom_title_yields_to_the_generated_title() {
+        let session = summarize_lines(&[
+            json!({"type": "ai-title", "aiTitle": "Generated"}),
+            json!({"type": "custom-title", "customTitle": "   "}),
+        ]);
+
+        assert_eq!(session.title.as_deref(), Some("Generated"));
+    }
+
+    #[test]
+    fn an_agent_name_is_the_title_when_nothing_else_is_set() {
+        let session = summarize_lines(&[json!({"type": "agent-name", "agentName": "worker"})]);
+
+        assert_eq!(session.title.as_deref(), Some("worker"));
+    }
+
+    #[test]
+    fn whitespace_only_text_blocks_are_not_part_of_the_last_answer() {
+        let reply = json!({
+            "type": "assistant",
+            "message": {
+                "role": "assistant", "stop_reason": "end_turn",
+                "content": [
+                    {"type": "text", "text": "  \n"},
+                    {"type": "text", "text": "Done."},
+                ],
+            },
+        });
+
+        let session = summarize_lines(&[reply]);
+
+        assert_eq!(session.last_answer.as_deref(), Some("Done."));
     }
 
     #[test]

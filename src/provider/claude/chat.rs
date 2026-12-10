@@ -6,7 +6,8 @@ use super::capped_text::CappedText;
 
 pub const CHAT_ENTRIES_KEPT: usize = 20;
 pub const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
-const REPLY_TEXT_SEPARATOR: &str = "\n\n";
+pub(crate) const REPLY_TEXT_SEPARATOR: &str = "\n\n";
+pub(crate) const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 
 /// The latest prompts, reply texts and tool calls of a conversation, in transcript order.
 #[derive(Debug, Default, Clone, PartialEq)]

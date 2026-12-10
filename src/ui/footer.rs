@@ -6,7 +6,9 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
 use super::pending_request_view;
-use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest, Panel, TableRow};
+use crate::app::{
+    ActionStatus, ActionStatusKind, App, ErrorSeverity, FooterMessage, KillRequest, Panel, TableRow,
+};
 use crate::history::HistoryScreen;
 
 /// `s` is typed into the query, so the sort order cannot change while searching.
@@ -21,25 +23,9 @@ const HISTORY_FILTERED_KEY_HINTS: &str =
 const HISTORY_SEARCH_KEY_HINTS: &str =
     "esc clear  enter keep filter  ↑/↓ move  pgup/pgdn page  matches title, project, branch, id";
 
-/// A kill waiting for confirmation wins over everything. A fresh jump or kill outcome wins
-/// over the standing errors, which return once it expires.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let footer = if let Some(request) = app.kill_confirmation() {
-        Line::from(kill_prompt(request).yellow().bold())
-    } else if let Some(status) = app.action_status(Instant::now()) {
-        Line::from(action_status_span(status))
-    } else if let Some(error) = app.refresh_error() {
-        Line::from(error.to_owned().red())
-    } else if let Some(error) = app.seen_error() {
-        Line::from(error.to_owned().red())
-    } else if let Some(error) = app.marks_error() {
-        Line::from(error.to_owned().red())
-    } else if let Some(error) = app.cost_error() {
-        Line::from(error.to_owned().red())
-    } else if let Some(error) = app.notification_error() {
-        Line::from(error.to_owned().red())
-    } else if let Some(error) = app.watch_error() {
-        Line::from(error.to_owned().yellow())
+    let footer = if let Some(message) = app.footer_message(Instant::now()) {
+        footer_message_line(message)
     } else if let Some(request_summary) = hidden_panel_request_summary(app) {
         Line::from(request_summary.yellow())
     } else {
@@ -47,6 +33,22 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
     frame.render_widget(footer, area);
+}
+
+fn footer_message_line(message: FooterMessage) -> Line<'static> {
+    match message {
+        FooterMessage::KillConfirmation(request) => {
+            Line::from(kill_prompt(request).yellow().bold())
+        }
+        FooterMessage::ActionStatus(status) => Line::from(action_status_span(status)),
+        FooterMessage::Error { text, severity } => {
+            let text = text.to_owned();
+            match severity {
+                ErrorSeverity::Error => Line::from(text.red()),
+                ErrorSeverity::Warning => Line::from(text.yellow()),
+            }
+        }
+    }
 }
 
 fn hidden_panel_request_summary(app: &App) -> Option<String> {
@@ -166,7 +168,7 @@ fn session_action_hints(app: &App) -> Vec<&'static str> {
 
 fn kill_prompt(request: &KillRequest) -> String {
     let session = format!("{} (pid {})", request.session_name, request.pid);
-    match &request.subagent_name {
+    match &request.subagent_type {
         Some(subagent) => format!("kill {session}, which runs subagent {subagent}? y/n"),
         None => format!("kill {session}? y/n"),
     }

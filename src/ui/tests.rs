@@ -379,6 +379,33 @@ fn kill_confirmation_replaces_the_key_hints() {
 }
 
 #[test]
+fn a_watch_warning_replaces_the_key_hints() {
+    let mut app = app_with(vec![named("one")]);
+    app.report_watch_error(&anyhow::anyhow!("too many open files"));
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["file watcher: too many open files"]);
+    assert!(!screen.contains("j/k move"), "{screen}");
+}
+
+#[test]
+fn a_kill_confirmation_hides_a_watch_warning() {
+    let mut app = app_with(vec![Session {
+        pid: 4242,
+        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+        ..named("one")
+    }]);
+    app.report_watch_error(&anyhow::anyhow!("too many open files"));
+    press(&mut app, KeyCode::Char('x'));
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(&screen, &["kill one (pid 4242)? y/n"]);
+    assert!(!screen.contains("file watcher"), "{screen}");
+}
+
+#[test]
 fn footer_shows_kill_for_a_live_session_in_browse_and_detail_view() {
     let mut app = app_with(vec![named("one")]);
     let browsing = render_to_text(&mut app, MEDIUM);
