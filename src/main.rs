@@ -6,6 +6,7 @@ use clap::Parser;
 use flock::app::{App, ViewMode};
 use flock::config::{self, Config};
 use flock::cost_ledger;
+use flock::notify::Notifier;
 use flock::provider::{self, Provider};
 use flock::seen;
 use flock::tui;
@@ -44,6 +45,9 @@ fn main() -> anyhow::Result<()> {
     }
     if config.track_cost {
         app = app.track_cost(cost_ledger::state_path());
+    }
+    if config.notify.enabled {
+        app = app.with_notifier(Notifier::new(&config.notify).context("setting up notifications")?);
     }
     if cli.exit_on_jump {
         app = app.exit_on_jump();

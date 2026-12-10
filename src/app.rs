@@ -24,6 +24,7 @@ pub use view_mode::ViewMode;
 use crate::cost_ledger::{CostLedger, CostSummary, Day};
 use crate::jump::JumpOutcome;
 use crate::model::{Attention, Location, Session, Subagent};
+use crate::notify::{Notifier, PendingNotification};
 use crate::provider::{self, Provider};
 use crate::search::{QueryInput, Searcher, SessionMatch};
 use crate::seen::SeenStore;
@@ -64,6 +65,7 @@ pub struct App {
     seen_error: Option<String>,
     cost_ledger: Option<CostLedger>,
     cost_error: Option<String>,
+    notifier: Option<Notifier>,
     requested_jump: Option<JumpRequest>,
     running_jump_target: Option<String>,
     /// `Some` while the footer asks the user to confirm killing a session.
@@ -155,6 +157,7 @@ impl App {
             seen_error: None,
             cost_ledger: None,
             cost_error: None,
+            notifier: None,
             requested_jump: None,
             running_jump_target: None,
             kill_confirmation: None,
@@ -199,6 +202,11 @@ impl App {
         self
     }
 
+    pub fn with_notifier(mut self, notifier: Notifier) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
     /// Turns on the observed cost ledger kept at `ledger_path`. When the file cannot be
     /// used, the ledger stays off and the footer says why.
     pub fn track_cost(mut self, ledger_path: Option<PathBuf>) -> Self {
@@ -239,6 +247,9 @@ impl App {
                 self.resolve_repositories();
                 self.refresh_error = None;
                 self.token_rates.record(&self.sessions, Instant::now());
+                if let Some(notifier) = self.notifier.as_mut() {
+                    notifier.observe(&self.sessions, Instant::now());
+                }
             }
             Err(error) => self.refresh_error = Some(format!("{error:#}")),
         }
@@ -287,6 +298,27 @@ impl App {
         self.detail_viewport = viewport;
         if let Some(view) = self.detail_view.as_mut() {
             view.scroll_offset = view.scroll_offset.min(viewport.max_scroll_offset);
+        }
+    }
+
+    pub fn set_terminal_focus(&mut self, is_focused: bool) {
+        if let Some(notifier) = self.notifier.as_mut() {
+            notifier.set_focused(is_focused);
+        }
+    }
+
+    pub fn is_notifying(&self) -> bool {
+        self.notifier.is_some()
+    }
+
+    /// Hands the event loop the notification to deliver off the UI thread, if any.
+    pub fn take_pending_notification(&mut self) -> Option<PendingNotification> {
+        self.notifier.as_mut()?.take_pending()
+    }
+
+    pub fn finish_notification(&mut self, result: anyhow::Result<()>) {
+        if let Some(notifier) = self.notifier.as_mut() {
+            notifier.finish_delivery(result);
         }
     }
 
@@ -465,6 +497,10 @@ impl App {
 
     pub fn refresh_error(&self) -> Option<&str> {
         self.refresh_error.as_deref()
+    }
+
+    pub fn notification_error(&self) -> Option<&str> {
+        self.notifier.as_ref()?.delivery_error()
     }
 
     pub fn watch_error(&self) -> Option<&str> {

@@ -6,12 +6,14 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fs, io};
 
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
+use crate::notify::{NotifyConfig, NotifyState, split_command};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -19,6 +21,7 @@ pub struct Config {
     pub sort: SortColumn,
     pub columns: EnabledColumns,
     pub panels: PanelVisibility,
+    pub notify: NotifyConfig,
     pub track_unread: bool,
     pub track_cost: bool,
 }
@@ -39,6 +42,8 @@ struct ConfigFile {
     #[serde(default)]
     panels: PanelsTable,
     #[serde(default)]
+    notify: NotifyTable,
+    #[serde(default)]
     track_unread: bool,
     #[serde(default)]
     track_cost: bool,
@@ -58,6 +63,19 @@ struct ColumnsTable {
 struct PanelsTable {
     #[serde(default)]
     hide: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotifyTable {
+    #[serde(default)]
+    enabled: bool,
+    on: Option<Vec<String>>,
+    after_secs: Option<u64>,
+    #[serde(default)]
+    bell: bool,
+    #[serde(default)]
+    command: String,
 }
 
 /// Reads the config file. A missing file means the defaults; an unreadable or invalid one
@@ -92,6 +110,7 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         sort: sort.unwrap_or_default(),
         columns: parse_columns(&file.columns)?,
         panels: parse_panels(&file.panels)?,
+        notify: parse_notify(file.notify)?,
         track_unread: file.track_unread,
         track_cost: file.track_cost,
     })
@@ -126,6 +145,33 @@ fn parse_panels(table: &PanelsTable) -> anyhow::Result<PanelVisibility> {
         })
         .collect::<anyhow::Result<_>>()?;
     Ok(PanelVisibility::with_hidden(&hidden))
+}
+
+fn parse_notify(table: NotifyTable) -> anyhow::Result<NotifyConfig> {
+    let defaults = NotifyConfig::default();
+    let on = match &table.on {
+        Some(names) => parse_notify_states(names)?,
+        None => defaults.on,
+    };
+    split_command(&table.command).context("invalid `notify.command`")?;
+    Ok(NotifyConfig {
+        enabled: table.enabled,
+        on,
+        after: table.after_secs.map_or(defaults.after, Duration::from_secs),
+        bell: table.bell,
+        command: table.command,
+    })
+}
+
+fn parse_notify_states(names: &[String]) -> anyhow::Result<Vec<NotifyState>> {
+    names
+        .iter()
+        .map(|name| {
+            NotifyState::from_name(name).with_context(|| {
+                invalid_value_message("notify.on", name, &NotifyState::ALL.map(NotifyState::name))
+            })
+        })
+        .collect()
 }
 
 fn parse_column_names(key: &str, names: &[String]) -> anyhow::Result<Vec<Column>> {
@@ -293,6 +339,66 @@ mod tests {
         let message = error_message("[panels]\nshow = [\"usage\"]");
 
         assert!(message.contains("show"), "{message}");
+    }
+
+    #[test]
+    fn notifications_are_off_by_default_and_cover_the_states_that_need_you() {
+        let config = parse("").expect("empty config parses");
+
+        assert_eq!(config.notify, NotifyConfig::default());
+        assert!(!config.notify.enabled);
+        assert_eq!(
+            config.notify.on,
+            [
+                NotifyState::Permission,
+                NotifyState::Answer,
+                NotifyState::Error
+            ]
+        );
+    }
+
+    #[test]
+    fn the_notify_table_sets_every_option() {
+        let config = parse(
+            "[notify]\nenabled = true\non = [\"finished\"]\nafter_secs = 3\nbell = true\ncommand = \"say {name}\"",
+        )
+        .expect("config parses");
+
+        assert_eq!(
+            config.notify,
+            NotifyConfig {
+                enabled: true,
+                on: vec![NotifyState::Finished],
+                after: Duration::from_secs(3),
+                bell: true,
+                command: "say {name}".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_notify_state_names_the_key_and_the_choices() {
+        let message = error_message("[notify]\non = [\"sound\"]");
+
+        assert!(message.contains("`notify.on`"), "{message}");
+        assert!(
+            message.contains("permission, answer, error, finished"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_notify_command_with_an_unterminated_quote_names_the_key() {
+        let message = error_message("[notify]\ncommand = \"say 'oops\"");
+
+        assert!(message.contains("`notify.command`"), "{message}");
+    }
+
+    #[test]
+    fn an_unknown_key_under_notify_is_named() {
+        let message = error_message("[notify]\nsound = true");
+
+        assert!(message.contains("sound"), "{message}");
     }
 
     #[test]

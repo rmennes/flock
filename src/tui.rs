@@ -3,13 +3,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use crossterm::event::{self, Event};
+use crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event};
+use crossterm::execute;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
 use crate::app::{App, JumpRequest};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
+use crate::notify::PendingNotification;
 use crate::ui;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -22,6 +24,7 @@ enum LoopEvent {
     SessionsChanged,
     WatchFailed(notify::Error),
     JumpFinished(anyhow::Result<JumpOutcome>),
+    NotificationFinished(anyhow::Result<()>),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -34,9 +37,32 @@ pub fn run(app: &mut App) -> anyhow::Result<()> {
             return Err(error).context("initializing terminal");
         }
     };
+    let is_reporting_focus = app.is_notifying() && enable_focus_reporting().is_ok();
+    if is_reporting_focus {
+        disable_focus_reporting_on_panic();
+    }
     let result = run_event_loop(&mut terminal, app);
+    if is_reporting_focus {
+        disable_focus_reporting().ok();
+    }
     ratatui::restore();
     result
+}
+
+fn enable_focus_reporting() -> std::io::Result<()> {
+    execute!(std::io::stdout(), EnableFocusChange)
+}
+
+fn disable_focus_reporting() -> std::io::Result<()> {
+    execute!(std::io::stdout(), DisableFocusChange)
+}
+
+fn disable_focus_reporting_on_panic() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        disable_focus_reporting().ok();
+        previous_hook(info);
+    }));
 }
 
 fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Result<()> {
@@ -64,6 +90,9 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
         if let Some(request) = app.take_jump_request() {
             run_jump_in_background(request, sender.clone());
         }
+        if let Some(pending) = app.take_pending_notification() {
+            deliver_in_background(pending, sender.clone());
+        }
         if let Some(request) = app.take_kill_request() {
             let result = kill::terminate(request.pid, &request.process_start_time);
             app.finish_kill(&request, result);
@@ -80,6 +109,14 @@ fn run_jump_in_background(request: JumpRequest, sender: Sender<LoopEvent>) {
     });
 }
 
+/// The command may take a while to start, so the UI keeps drawing meanwhile.
+fn deliver_in_background(pending: PendingNotification, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        let result = pending.delivery.deliver(&pending.notification);
+        sender.send(LoopEvent::NotificationFinished(result)).ok();
+    });
+}
+
 /// Waits for one event or the refresh deadline, and returns the possibly earlier deadline.
 fn handle_next_event(
     app: &mut App,
@@ -88,6 +125,8 @@ fn handle_next_event(
 ) -> anyhow::Result<Instant> {
     match events.recv_timeout(next_refresh.saturating_duration_since(Instant::now())) {
         Ok(LoopEvent::Terminal(Event::Key(key))) => app.handle_key(key),
+        Ok(LoopEvent::Terminal(Event::FocusGained)) => app.set_terminal_focus(true),
+        Ok(LoopEvent::Terminal(Event::FocusLost)) => app.set_terminal_focus(false),
         Ok(LoopEvent::Terminal(_)) | Err(RecvTimeoutError::Timeout) => {}
         Ok(LoopEvent::TerminalFailed(error)) => {
             return Err(error).context("reading terminal event");
@@ -97,6 +136,7 @@ fn handle_next_event(
         }
         Ok(LoopEvent::WatchFailed(error)) => app.report_watch_error(&error.into()),
         Ok(LoopEvent::JumpFinished(outcome)) => app.finish_jump(outcome),
+        Ok(LoopEvent::NotificationFinished(result)) => app.finish_notification(result),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)
