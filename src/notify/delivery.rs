@@ -229,4 +229,112 @@ mod tests {
             "{error:#}"
         );
     }
+
+    fn written_by(directory: &std::path::Path) -> (String, std::path::PathBuf) {
+        let target = directory.join("delivered");
+        let command = format!(
+            "sh -c 'printf \"%s|%s\" \"$0\" \"$1\" > {}' {{name}} {{state}}",
+            target.display()
+        );
+        (command, target)
+    }
+
+    #[test]
+    fn delivering_runs_the_command_with_each_placeholder_in_its_own_argument() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (command, target) = written_by(directory.path());
+        let delivery = Delivery::new(false, &command).expect("valid");
+
+        delivery
+            .deliver(&notification("web app"))
+            .expect("delivers");
+
+        assert_eq!(
+            std::fs::read_to_string(target).expect("read"),
+            "web app|needs permission"
+        );
+    }
+
+    #[test]
+    fn delivering_with_the_bell_still_runs_the_command() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (command, target) = written_by(directory.path());
+        let delivery = Delivery::new(true, &command).expect("valid");
+
+        delivery.deliver(&notification("web")).expect("delivers");
+
+        assert!(target.is_file());
+    }
+
+    #[test]
+    fn delivering_surfaces_the_failure_of_the_command() {
+        let delivery = Delivery::new(false, "sh -c 'echo no display >&2; exit 4'").expect("valid");
+
+        let error = delivery
+            .deliver(&notification("web"))
+            .expect_err("command fails");
+
+        let message = format!("{error:#}");
+        assert!(message.contains("`sh` failed"), "{message}");
+        assert!(message.contains("no display"), "{message}");
+    }
+
+    #[test]
+    fn delivering_surfaces_a_command_that_does_not_exist() {
+        let delivery = Delivery::new(false, "flock-no-such-program {name}").expect("valid");
+
+        let error = delivery
+            .deliver(&notification("web"))
+            .expect_err("program is missing");
+
+        assert!(
+            format!("{error:#}").contains("flock-no-such-program"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn running_without_a_program_is_an_error() {
+        let error = run(&[]).expect_err("nothing to run");
+
+        assert_eq!(error.to_string(), "the notification command is empty");
+    }
+
+    #[test]
+    fn a_succeeding_command_is_ok() {
+        assert!(run(&["true".to_owned()]).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_default_notifier_on_macos_passes_title_and_body_after_the_script() {
+        let argv = default_argv(&notification("web")).expect("argv");
+
+        assert_eq!(
+            argv,
+            [
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 2 of argv) with title (item 1 of argv)",
+                "-e",
+                "end run",
+                "--",
+                "flock: x",
+                "x needs permission",
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_default_notifier_on_linux_passes_title_and_body_after_a_separator() {
+        let argv = default_argv(&notification("web")).expect("argv");
+
+        assert_eq!(
+            argv,
+            ["notify-send", "--", "flock: x", "x needs permission"]
+        );
+    }
 }

@@ -978,4 +978,279 @@ mod tests {
             )
         );
     }
+
+    fn make_unreadable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000))
+            .expect("make file unreadable");
+    }
+
+    fn transcript_path(config: &ConfigRoot, session_id: &str) -> PathBuf {
+        config
+            .root()
+            .join("projects")
+            .join(encode_project_dir_name(Path::new(&config.cwd())))
+            .join(format!("{session_id}.jsonl"))
+    }
+
+    #[test]
+    fn watch_paths_lists_the_sessions_directory_of_every_config_root_that_has_one() {
+        let config = ConfigRoot::new();
+        let override_root = tempfile::tempdir().expect("override root");
+        std::fs::create_dir(override_root.path().join("sessions")).expect("sessions dir");
+        let provider = ClaudeProvider::with_locations(
+            Some(config.home.path().to_path_buf()),
+            Some(override_root.path().to_path_buf()),
+        );
+
+        let paths = provider.watch_paths().expect("watch paths");
+
+        assert_eq!(
+            paths,
+            [
+                config.root().join("sessions"),
+                override_root.path().join("sessions")
+            ]
+        );
+    }
+
+    #[test]
+    fn watch_paths_skips_a_config_root_without_a_sessions_directory() {
+        let config = ConfigRoot::new();
+        let override_root = tempfile::tempdir().expect("override root");
+        let provider = ClaudeProvider::with_locations(
+            Some(config.home.path().to_path_buf()),
+            Some(override_root.path().to_path_buf()),
+        );
+
+        let paths = provider.watch_paths().expect("watch paths");
+
+        assert_eq!(paths, [config.root().join("sessions")]);
+    }
+
+    #[test]
+    fn watch_paths_reports_a_home_directory_that_cannot_be_listed() {
+        let missing_home = tempfile::tempdir()
+            .expect("temp dir")
+            .path()
+            .join("no-such-home");
+        let provider = ClaudeProvider::with_locations(Some(missing_home), None);
+
+        let error = provider.watch_paths().expect_err("home is missing");
+
+        assert_eq!(error.to_string(), "listing Claude config directories");
+    }
+
+    #[test]
+    fn sessions_of_the_override_config_directory_are_found_beside_the_home_ones() {
+        let config = ConfigRoot::new();
+        config.write_live_session("s-home", "");
+        let override_root = tempfile::tempdir().expect("override root");
+        std::fs::create_dir(override_root.path().join("sessions")).expect("sessions dir");
+        std::fs::write(
+            override_root.path().join("sessions/s-override.json"),
+            json!({"pid": own_pid(), "sessionId": "s-override", "cwd": "/tmp/other"}).to_string(),
+        )
+        .expect("write session file");
+        let mut provider = ClaudeProvider::with_locations(
+            Some(config.home.path().to_path_buf()),
+            Some(override_root.path().to_path_buf()),
+        );
+
+        let mut session_ids: Vec<String> = provider
+            .collect()
+            .expect("collect")
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect();
+
+        session_ids.sort();
+        assert_eq!(session_ids, ["s-home", "s-override"]);
+    }
+
+    #[test]
+    fn a_sessions_path_that_is_not_a_directory_fails_the_collection() {
+        let config = ConfigRoot::new();
+        std::fs::remove_dir(config.root().join("sessions")).expect("remove sessions dir");
+        std::fs::write(config.root().join("sessions"), "").expect("sessions file");
+
+        let error = config.provider().collect().expect_err("cannot list");
+
+        assert!(format!("{error:#}").contains("listing"), "{error:#}");
+    }
+
+    #[test]
+    fn a_session_whose_transcript_does_not_exist_is_reported_without_errors() {
+        let config = ConfigRoot::new();
+        config.write_session(
+            "1.json",
+            json!({"pid": own_pid(), "sessionId": "s-1", "cwd": config.cwd()}),
+        );
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert!(
+            session.collect_errors.is_empty(),
+            "{:?}",
+            session.collect_errors
+        );
+        assert_eq!(session.tokens.total(), 0);
+        assert_eq!(session.context, None);
+    }
+
+    #[test]
+    fn a_transcript_deleted_after_it_was_read_resets_the_session_without_an_error() {
+        let config = ConfigRoot::new();
+        config.write_live_session(
+            "s-1",
+            &reply_with_usage(
+                "msg_1",
+                "claude-opus-5-5",
+                ReplyTokens {
+                    input: 100,
+                    output: 10,
+                    ..ReplyTokens::default()
+                },
+            ),
+        );
+        let mut provider = config.provider();
+        assert_eq!(provider.collect().expect("collect")[0].tokens.total(), 110);
+        std::fs::remove_file(transcript_path(&config, "s-1")).expect("delete transcript");
+
+        let session = provider.collect().expect("collect").remove(0);
+
+        assert_eq!(session.tokens.total(), 0);
+        assert!(
+            session.collect_errors.is_empty(),
+            "{:?}",
+            session.collect_errors
+        );
+    }
+
+    #[test]
+    fn a_transcript_that_becomes_unreadable_keeps_the_last_known_totals_and_reports_why() {
+        let config = ConfigRoot::new();
+        config.write_live_session(
+            "s-1",
+            &reply_with_usage(
+                "msg_1",
+                "claude-opus-5-5",
+                ReplyTokens {
+                    input: 100,
+                    output: 10,
+                    ..ReplyTokens::default()
+                },
+            ),
+        );
+        let mut provider = config.provider();
+        provider.collect().expect("collect");
+        make_unreadable(&transcript_path(&config, "s-1"));
+
+        let session = provider.collect().expect("collect").remove(0);
+
+        assert_eq!(session.tokens.total(), 110);
+        assert_eq!(
+            session.collect_errors.len(),
+            1,
+            "{:?}",
+            session.collect_errors
+        );
+        assert!(
+            session.collect_errors[0].starts_with("reading transcript "),
+            "{:?}",
+            session.collect_errors
+        );
+    }
+
+    #[test]
+    fn malformed_settings_are_reported_on_the_session_without_hiding_its_transcript() {
+        let config = ConfigRoot::new();
+        config.write_live_session(
+            "s-1",
+            &reply_with_usage(
+                "msg_1",
+                "claude-opus-5-5",
+                ReplyTokens {
+                    input: 100,
+                    output: 10,
+                    ..ReplyTokens::default()
+                },
+            ),
+        );
+        std::fs::write(config.root().join("settings.json"), "{not json").expect("settings");
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(session.tokens.total(), 110);
+        assert_eq!(
+            session.collect_errors.len(),
+            1,
+            "{:?}",
+            session.collect_errors
+        );
+        assert!(
+            session.collect_errors[0].starts_with("reading Claude Code settings: "),
+            "{:?}",
+            session.collect_errors
+        );
+    }
+
+    #[test]
+    fn an_unreadable_subagent_transcript_is_reported_on_its_session() {
+        let config = ConfigRoot::new();
+        config.write_live_session("s-1", "");
+        config.write_subagent_transcript(&config.cwd(), "s-1", "");
+        let subagent_transcript = transcript_path(&config, "s-1")
+            .with_extension("")
+            .join("subagents/agent-a1.jsonl");
+        make_unreadable(&subagent_transcript);
+
+        let session = config.provider().collect().expect("collect").remove(0);
+
+        assert_eq!(
+            session.collect_errors.len(),
+            1,
+            "{:?}",
+            session.collect_errors
+        );
+        assert!(
+            session.collect_errors[0].starts_with("reading subagent transcript "),
+            "{:?}",
+            session.collect_errors
+        );
+    }
+
+    #[test]
+    fn subagents_are_not_read_for_a_session_without_a_located_transcript() {
+        let config = ConfigRoot::new();
+        let mut provider = config.provider();
+
+        provider
+            .read_subagents("s-unknown")
+            .expect("nothing to read");
+
+        assert!(provider.subagents_by_session_id.is_empty());
+    }
+
+    #[test]
+    fn state_of_a_session_that_ended_is_forgotten_while_live_ones_keep_theirs() {
+        let config = ConfigRoot::new();
+        for session_id in ["s-ended", "s-live"] {
+            config.write_live_session(session_id, "");
+            config.write_subagent_transcript(&config.cwd(), session_id, "");
+        }
+        let mut provider = config.provider();
+        provider.collect().expect("collect");
+        assert_eq!(provider.transcripts_by_session_id.len(), 2);
+        std::fs::remove_file(config.root().join("sessions/s-ended.json")).expect("end session");
+
+        provider.collect().expect("collect");
+
+        let remaining_transcripts: Vec<&String> =
+            provider.transcripts_by_session_id.keys().collect();
+        let remaining_subagents: Vec<&String> = provider.subagents_by_session_id.keys().collect();
+        assert_eq!(remaining_transcripts, ["s-live"]);
+        assert_eq!(remaining_subagents, ["s-live"]);
+    }
 }

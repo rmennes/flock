@@ -115,4 +115,25 @@ mod tests {
         let exit_status = sleeper.wait().expect("the sleeper exits");
         assert_eq!(exit_status.signal(), Some(SIGTERM));
     }
+
+    #[test]
+    fn sigterm_stops_the_given_process() {
+        let mut sleeper = spawn_sleeper();
+
+        send_sigterm(sleeper.id()).expect("kill succeeds");
+
+        let exit_status = sleeper.wait().expect("the sleeper exits");
+        assert_eq!(exit_status.signal(), Some(SIGTERM));
+    }
+
+    #[test]
+    fn sigterm_to_a_process_that_already_exited_reports_the_failure() {
+        let mut finished = Command::new("true").spawn().expect("true starts");
+        let pid = finished.id();
+        finished.wait().expect("true exits");
+
+        let error = send_sigterm(pid).expect_err("no such process");
+
+        assert!(error.to_string().starts_with("kill failed: "), "{error:#}");
+    }
 }

@@ -272,4 +272,86 @@ mod tests {
             Some(500_000)
         );
     }
+
+    fn write_file(directory: &tempfile::TempDir, content: &str) -> PathBuf {
+        let path = directory.path().join("settings.json");
+        std::fs::write(&path, content).expect("write settings");
+        path
+    }
+
+    #[test]
+    fn a_missing_settings_file_is_not_an_error() {
+        let directory = tempfile::tempdir().expect("temp dir");
+
+        let file = read_settings_file(&directory.path().join("settings.json"));
+
+        assert!(matches!(file, Ok(None)));
+    }
+
+    #[test]
+    fn a_settings_file_with_only_unrelated_keys_is_read_with_nothing_set() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = write_file(&directory, r#"{"theme": "dark"}"#);
+
+        let file = read_settings_file(&path)
+            .expect("readable")
+            .expect("file exists");
+
+        assert_eq!(file.model, None);
+        assert_eq!(file.auto_compact_window, None);
+        assert!(file.model_settings.is_empty());
+    }
+
+    #[test]
+    fn a_settings_file_with_only_some_known_keys_keeps_those() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = write_file(
+            &directory,
+            r#"{"model": "opus", "modelSettings": {"claude-opus-5-5": {}}}"#,
+        );
+
+        let file = read_settings_file(&path)
+            .expect("readable")
+            .expect("file exists");
+
+        assert_eq!(file.model.as_deref(), Some("opus"));
+        assert_eq!(file.auto_compact_window, None);
+        assert!(file.model_settings.contains_key(OPUS));
+    }
+
+    #[test]
+    fn a_malformed_settings_file_is_an_error_naming_the_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = write_file(&directory, "{not json");
+
+        let error = read_settings_file(&path).err().expect("malformed");
+
+        assert!(
+            error.to_string().starts_with("parsing ")
+                && error.to_string().ends_with("settings.json"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_settings_file_of_the_wrong_shape_is_an_error() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = write_file(&directory, r#"{"model": 5}"#);
+
+        assert!(read_settings_file(&path).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_an_error_naming_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = write_file(&directory, "{}");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
+            .expect("make settings unreadable");
+
+        let error = read_settings_file(&path).err().expect("unreadable");
+
+        assert!(error.to_string().starts_with("reading "), "{error:#}");
+    }
 }
