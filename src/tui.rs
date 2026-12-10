@@ -101,6 +101,10 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
             let result = kill::terminate(request.pid, &request.process_start_time);
             app.finish_kill(&request, result);
         }
+        if let Some(request) = app.take_action_request() {
+            let result = request.task.run();
+            app.finish_action(&request, result);
+        }
     }
     Ok(())
 }

@@ -168,6 +168,10 @@ Besides jumping, flock can act on the selected session, the way abtop can. Actio
 
 Before signalling, flock checks that the process ID still belongs to the process it discovered. A process that exited in the meantime may have had its ID reused, and flock must never signal an unrelated process. The result appears on the status line, and the session drops out of the table on the next refresh.
 
+**Open and copy** hand the selected live session's details to the rest of your desktop without leaving flock. Opening the directory runs a command you configure, and opening the pull request uses the platform's default browser opener; both start detached and flock keeps running, which is why terminal programs are out of scope. Copying goes through the platform's native clipboard tool and reports a failure on the status line rather than dropping it.
+
+Nothing runs through a shell. The configured command is split into arguments before the directory is substituted, so a path with spaces or shell syntax stays inside one argument, and the copied `cd` command is quoted for the shell it will be pasted into.
+
 ### Answering permission prompts
 
 Jumping to a window just to press "yes" is the most common reason to leave the dashboard, so an opt-in setting lets the user allow or deny the selected session's prompt in place. It is the only case where flock writes to an agent's input, which is why it is off by default and why it has no confirmation step but several guards instead.

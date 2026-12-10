@@ -25,6 +25,9 @@ pub use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 
 use crate::approval::Decision;
+use crate::actions::{
+    ActionRequest, ActionTask, CopyTarget, OpenCommandTemplate, open_in_browser_command,
+};
 use crate::cost_ledger::{CostLedger, CostSummary, Day};
 use crate::jump::JumpOutcome;
 use crate::marks::MarksStore;
@@ -64,6 +67,9 @@ pub struct App {
     detail_view: Option<DetailView>,
     detail_viewport: DetailViewport,
     is_help_open: bool,
+    is_copy_menu_open: bool,
+    open_command: Option<OpenCommandTemplate>,
+    requested_action: Option<ActionRequest>,
     refresh_error: Option<String>,
     watch_error: Option<String>,
     /// `Some` while unread tracking is on and its file loaded.
@@ -164,6 +170,9 @@ impl App {
             token_rates: TokenRateHistory::default(),
             detail_view: None,
             is_help_open: false,
+            is_copy_menu_open: false,
+            open_command: None,
+            requested_action: None,
             detail_viewport: DetailViewport::default(),
             refresh_error: None,
             watch_error: None,
@@ -206,6 +215,11 @@ impl App {
 
     pub fn with_enabled_columns(mut self, enabled_columns: EnabledColumns) -> Self {
         self.enabled_columns = enabled_columns;
+        self
+    }
+
+    pub fn with_open_command(mut self, open_command: Option<OpenCommandTemplate>) -> Self {
+        self.open_command = open_command;
         self
     }
 
@@ -309,6 +323,8 @@ impl App {
         }
         if self.kill_confirmation.is_some() {
             self.answer_kill_confirmation(key);
+        } else if self.is_copy_menu_open {
+            self.handle_copy_menu_key(key);
         } else if self.is_help_open {
             self.handle_help_key(key);
         } else if self.detail_view.is_some() {
@@ -560,6 +576,24 @@ impl App {
         self.is_help_open
     }
 
+    pub fn is_copy_menu_open(&self) -> bool {
+        self.is_copy_menu_open
+    }
+
+    pub fn has_live_selection(&self) -> bool {
+        self.selected_live_session().is_some()
+    }
+
+    pub fn can_open_selected_pull_request(&self) -> bool {
+        self.selected_live_session()
+            .is_some_and(|session| session.pr_url.is_some())
+    }
+
+    pub fn can_copy(&self, target: CopyTarget) -> bool {
+        self.selected_live_session()
+            .is_some_and(|session| target.text_for(session).is_some())
+    }
+
     pub fn can_dismiss_selected(&self) -> bool {
         self.is_tracking_unread()
             && self
@@ -606,6 +640,9 @@ impl App {
             KeyCode::Char('x') => self.ask_to_kill_selected(),
             KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
             KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
+            KeyCode::Char('o') => self.open_selected_directory(),
+            KeyCode::Char('O') => self.open_selected_pull_request(),
+            KeyCode::Char('y') => self.open_copy_menu(),
             KeyCode::Char(typed) => {
                 if let Some(panel) = Panel::from_digit(typed) {
                     self.toggle_panel(panel);
@@ -642,6 +679,108 @@ impl App {
             return None;
         }
         self.selected_session()
+    }
+
+    fn selected_live_session(&self) -> Option<&Session> {
+        self.selected_session()
+            .filter(|session| session.attention != Attention::Ended)
+    }
+
+    fn open_selected_directory(&mut self) {
+        let Some(session) = self.selected_live_session() else {
+            return self.report_no_live_session();
+        };
+        let Some(template) = &self.open_command else {
+            let message = "set [actions] open_command in the config to open directories".to_owned();
+            return self.show_action_status(ActionStatusKind::Failed, message);
+        };
+        let request = ActionRequest {
+            task: ActionTask::Launch(template.command_for(&session.cwd)),
+            success_message: format!("opened {}", session.cwd.display()),
+        };
+        self.requested_action = Some(request);
+    }
+
+    fn open_selected_pull_request(&mut self) {
+        let Some(session) = self.selected_live_session() else {
+            return self.report_no_live_session();
+        };
+        let Some(url) = &session.pr_url else {
+            let message = format!("{} has no pull request", session.name);
+            return self.show_action_status(ActionStatusKind::Failed, message);
+        };
+        match open_in_browser_command(url) {
+            Ok(command) => {
+                self.requested_action = Some(ActionRequest {
+                    task: ActionTask::Launch(command),
+                    success_message: format!("opened {url}"),
+                });
+            }
+            Err(error) => {
+                let message = format!("couldn't open the pull request: {error:#}");
+                self.show_action_status(ActionStatusKind::Failed, message);
+            }
+        }
+    }
+
+    fn open_copy_menu(&mut self) {
+        if self.selected_live_session().is_none() {
+            return self.report_no_live_session();
+        }
+        self.is_copy_menu_open = true;
+    }
+
+    fn handle_copy_menu_key(&mut self, key: KeyEvent) {
+        let KeyCode::Char(typed) = key.code else {
+            if key.code == KeyCode::Esc {
+                self.is_copy_menu_open = false;
+            }
+            return;
+        };
+        if typed == 'q' || typed == 'y' {
+            self.is_copy_menu_open = false;
+        } else if let Some(target) = CopyTarget::from_key(typed) {
+            self.copy_selected(target);
+        }
+    }
+
+    fn copy_selected(&mut self, target: CopyTarget) {
+        let Some(text) = self
+            .selected_live_session()
+            .and_then(|session| target.text_for(session))
+        else {
+            return;
+        };
+        self.is_copy_menu_open = false;
+        self.requested_action = Some(ActionRequest {
+            task: ActionTask::Copy(text),
+            success_message: "copied".to_owned(),
+        });
+    }
+
+    fn report_no_live_session(&mut self) {
+        let message = "select a live session first".to_owned();
+        self.show_action_status(ActionStatusKind::Failed, message);
+    }
+
+    /// Hands the event loop the open or copy the user asked for, if any.
+    pub fn take_action_request(&mut self) -> Option<ActionRequest> {
+        self.requested_action.take()
+    }
+
+    pub fn finish_action(&mut self, request: &ActionRequest, result: anyhow::Result<()>) {
+        match result {
+            Ok(()) => {
+                self.show_action_status(
+                    ActionStatusKind::Succeeded,
+                    request.success_message.clone(),
+                );
+            }
+            Err(error) => {
+                let message = format!("{}: {error:#}", request.task.failure_prefix());
+                self.show_action_status(ActionStatusKind::Failed, message);
+            }
+        }
     }
 
     fn handle_help_key(&mut self, key: KeyEvent) {
@@ -778,6 +917,9 @@ impl App {
             KeyCode::Char('x') => self.ask_to_kill_selected(),
             KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
             KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
+            KeyCode::Char('o') => self.open_selected_directory(),
+            KeyCode::Char('O') => self.open_selected_pull_request(),
+            KeyCode::Char('y') => self.open_copy_menu(),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
             KeyCode::PageDown => self.scroll_detail_view_by(page_height),
@@ -1192,6 +1334,7 @@ mod tests {
     use super::*;
     use std::fs;
 
+    use crate::jump::CommandLine;
     use crate::model::{Attention, AttentionSource, EpochMillis};
     use crate::provider::FixedProvider;
 
@@ -3010,5 +3153,164 @@ mod tests {
 
         assert!(!app.panel_visibility().is_visible(Panel::Usage));
         assert!(app.panel_visibility().is_visible(Panel::Detail));
+    }
+
+    fn with_open_command(app: App, template: &str) -> App {
+        app.with_open_command(Some(OpenCommandTemplate::parse(template).expect("valid")))
+    }
+
+    fn live_at(session_id: &str, cwd: &str) -> Session {
+        Session {
+            cwd: PathBuf::from(cwd),
+            ..session(session_id)
+        }
+    }
+
+    #[test]
+    fn o_requests_launching_the_open_command_on_the_selected_directory() {
+        let mut app = with_open_command(app_with(vec![live_at("a", "/work/a")]), "goland {dir}");
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        let request = app.take_action_request().expect("an action is requested");
+        assert_eq!(
+            request.task,
+            ActionTask::Launch(CommandLine::new("goland", ["/work/a"]))
+        );
+    }
+
+    #[test]
+    fn o_without_an_open_command_points_at_the_config_key() {
+        let mut app = app_with(vec![live_at("a", "/work/a")]);
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        assert_eq!(app.take_action_request(), None);
+        let message = status_message(&app).expect("a message is shown");
+        assert!(message.contains("[actions] open_command"), "{message}");
+    }
+
+    #[test]
+    fn o_on_an_ended_session_does_nothing_but_say_so() {
+        let ended = Session {
+            attention: Attention::Ended,
+            ..live_at("a", "/work/a")
+        };
+        let mut app = with_open_command(app_with(vec![ended]), "goland {dir}");
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        assert_eq!(app.take_action_request(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("select a live session first")
+        );
+    }
+
+    #[test]
+    fn capital_o_requests_opening_the_pull_request_in_the_browser() {
+        let mut app = app_with(vec![Session {
+            pr_url: Some("https://github.com/acme/app/pull/7".into()),
+            ..session("a")
+        }]);
+
+        app.handle_key(press(KeyCode::Char('O')));
+
+        let request = app.take_action_request().expect("an action is requested");
+        let ActionTask::Launch(command) = request.task else {
+            panic!("expected a launch");
+        };
+        assert_eq!(command.args, ["https://github.com/acme/app/pull/7"]);
+    }
+
+    #[test]
+    fn capital_o_without_a_pull_request_says_so() {
+        let mut app = app_with(vec![session("a")]);
+
+        app.handle_key(press(KeyCode::Char('O')));
+
+        assert_eq!(app.take_action_request(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("a has no pull request")
+        );
+    }
+
+    #[test]
+    fn y_opens_the_copy_menu_and_a_target_key_requests_the_copy() {
+        let mut app = app_with(vec![live_at("a", "/work/a")]);
+
+        app.handle_key(press(KeyCode::Char('y')));
+        assert!(app.is_copy_menu_open());
+        app.handle_key(press(KeyCode::Char('c')));
+
+        assert!(!app.is_copy_menu_open());
+        let request = app.take_action_request().expect("an action is requested");
+        assert_eq!(request.task, ActionTask::Copy("cd /work/a".into()));
+    }
+
+    #[test]
+    fn a_copy_target_without_data_keeps_the_menu_open_and_requests_nothing() {
+        let mut app = app_with(vec![session("a")]);
+        app.handle_key(press(KeyCode::Char('y')));
+
+        app.handle_key(press(KeyCode::Char('b')));
+
+        assert!(app.is_copy_menu_open());
+        assert_eq!(app.take_action_request(), None);
+        assert!(!app.can_copy(CopyTarget::Branch));
+    }
+
+    #[test]
+    fn esc_closes_the_copy_menu_without_quitting() {
+        let mut app = app_with(vec![session("a")]);
+        app.handle_key(press(KeyCode::Char('y')));
+
+        app.handle_key(press(KeyCode::Esc));
+        app.handle_key(press(KeyCode::Char('q')));
+
+        assert!(!app.is_copy_menu_open());
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn the_detail_view_opens_and_copies_too() {
+        let mut app = app_with(vec![live_at("a", "/work/a")]);
+        app.handle_key(press(KeyCode::Tab));
+
+        app.handle_key(press(KeyCode::Char('y')));
+        app.handle_key(press(KeyCode::Char('p')));
+
+        let request = app.take_action_request().expect("an action is requested");
+        assert_eq!(request.task, ActionTask::Copy("/work/a".into()));
+    }
+
+    #[test]
+    fn finishing_a_copy_shows_the_success_message() {
+        let mut app = app_with(vec![session("a")]);
+        let request = ActionRequest {
+            task: ActionTask::Copy("text".into()),
+            success_message: "copied".into(),
+        };
+
+        app.finish_action(&request, Ok(()));
+
+        assert_eq!(status_message(&app).as_deref(), Some("copied"));
+    }
+
+    #[test]
+    fn a_failed_copy_is_reported_with_its_reason() {
+        let mut app = app_with(vec![session("a")]);
+        let request = ActionRequest {
+            task: ActionTask::Copy("text".into()),
+            success_message: "copied".into(),
+        };
+
+        app.finish_action(&request, Err(anyhow::anyhow!("no clipboard tool found")));
+
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("couldn't copy: no clipboard tool found")
+        );
     }
 }

@@ -1674,3 +1674,64 @@ fn footer_summarises_the_request_when_the_detail_panel_is_hidden() {
     );
     assert!(!screen.contains("Waiting for approval"), "{screen}");
 }
+
+#[test]
+fn copy_menu_lists_every_target_and_dims_the_ones_without_data() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('y'));
+
+    let terminal = render_to_terminal(&mut app, MEDIUM);
+    let screen = screen_text(&terminal);
+
+    assert_shows(
+        &screen,
+        &[
+            "p  copy path",
+            "b  copy branch",
+            "u  copy PR URL",
+            "c  copy cd command",
+        ],
+    );
+    let branch_position = position_in_row(&screen, "copy branch", "copy branch");
+    let cell = &terminal.backend().buffer()[(branch_position.x, branch_position.y)];
+    assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
+}
+
+#[test]
+fn footer_offers_open_and_copy_for_a_live_session() {
+    let mut app = app_with(vec![named("one")]);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(&screen, &["o open", "y copy"]);
+    assert!(!screen.contains("O PR"), "{screen}");
+}
+
+#[test]
+fn footer_offers_the_pull_request_only_when_the_session_has_one() {
+    let mut app = app_with(vec![Session {
+        pr_url: Some("https://github.com/acme/app/pull/1".into()),
+        ..named("one")
+    }]);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(&screen, &["O PR"]);
+}
+
+#[test]
+fn help_popup_lists_the_open_and_copy_keys() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('?'));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(
+        &screen,
+        &[
+            "open its directory",
+            "open its pull request",
+            "copy its path",
+        ],
+    );
+}

@@ -64,6 +64,9 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
             binding("x", "kill the selected session"),
             binding("p", "pin or unpin a top-level row (this view only)"),
             binding("r", "set a nickname for the session; empty clears it"),
+            binding("o", "open its directory with [actions] open_command"),
+            binding("O", "open its pull request in the browser"),
+            binding("y", "copy its path, branch, PR URL or cd command"),
         ],
     },
     KeyGroup {
@@ -99,6 +102,9 @@ const DETAIL_KEY_GROUPS: &[KeyGroup] = &[
             prompt_answer_binding("a", "allow a permission prompt once"),
             prompt_answer_binding("D", "deny a permission prompt"),
             binding("x", "kill the session"),
+            binding("o", "open its directory with [actions] open_command"),
+            binding("O", "open its pull request in the browser"),
+            binding("y", "copy its path, branch, PR URL or cd command"),
         ],
     },
     KeyGroup {

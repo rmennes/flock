@@ -86,6 +86,9 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `x` | Kill the selected session, after confirmation |
 | `p` | Pin or unpin the selected top-level row (a session in the flat and tree views, a group in the project and host views) |
 | `r` | Set a nickname for the selected session; an empty one clears it |
+| `o` | Open the selected session's directory with `[actions] open_command` |
+| `O` | Open the selected session's pull request in the browser |
+| `y` | Copy the path, branch, PR URL or a `cd` command, from a small menu |
 | `?` | Show every key |
 | `q` | Quit |
 
@@ -115,6 +118,7 @@ command = ""             # custom command; empty uses the platform default
 
 [actions]
 allow_from_dashboard = false  # let a and D answer a permission prompt from the dashboard
+open_command = "goland {dir}"  # what `o` runs; empty by default
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
@@ -144,6 +148,12 @@ With `allow_from_dashboard = true`, `a` allows and `D` denies the permission pro
 - Just before sending, flock reads the session again. If it no longer waits on the request you saw, nothing is sent and the footer says `request changed — review it`.
 
 The `a allow  D deny` hints appear in the footer only while every guard passes.
+
+#### Open and copy
+
+`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. The command is split on whitespace into a program and arguments, and `{dir}` is replaced inside each argument; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
+
+`y` opens a menu to copy the path, branch, PR URL or a shell-quoted `cd <path>`; entries the session has no data for are dimmed. Copying uses `pbcopy` on macOS and the first of `wl-copy`, `xclip` and `xsel` found on Linux. The footer reports `copied`, or why it couldn't.
 
 #### Unread sessions
 

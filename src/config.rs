@@ -12,6 +12,7 @@ use std::{env, fs, io};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
+use crate::actions::OpenCommandTemplate;
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
 use crate::notify::{NotifyConfig, NotifyState, split_command};
 
@@ -25,6 +26,7 @@ pub struct Config {
     pub track_unread: bool,
     pub track_cost: bool,
     pub allow_from_dashboard: bool,
+    pub open_command: Option<OpenCommandTemplate>,
 }
 
 impl Config {
@@ -57,6 +59,7 @@ struct ConfigFile {
 struct ActionsTable {
     #[serde(default)]
     allow_from_dashboard: bool,
+    open_command: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -124,7 +127,21 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         track_unread: file.track_unread,
         track_cost: file.track_cost,
         allow_from_dashboard: file.actions.allow_from_dashboard,
+        open_command: parse_open_command(&file.actions)?,
     })
+}
+
+fn parse_open_command(table: &ActionsTable) -> anyhow::Result<Option<OpenCommandTemplate>> {
+    let Some(template) = table
+        .open_command
+        .as_deref()
+        .filter(|template| !template.is_empty())
+    else {
+        return Ok(None);
+    };
+    let parsed =
+        OpenCommandTemplate::parse(template).context("invalid value for `actions.open_command`")?;
+    Ok(Some(parsed))
 }
 
 fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
@@ -310,6 +327,32 @@ mod tests {
             message.contains("both `columns.show` and `columns.hide`"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn open_command_is_unset_by_default_and_when_empty() {
+        assert_eq!(parse("").expect("parses").open_command, None);
+        let config = parse("[actions]\nopen_command = \"\"").expect("parses");
+
+        assert_eq!(config.open_command, None);
+    }
+
+    #[test]
+    fn open_command_is_parsed_from_the_actions_table() {
+        let config = parse("[actions]\nopen_command = \"goland {dir}\"").expect("parses");
+
+        assert_eq!(
+            config.open_command,
+            Some(OpenCommandTemplate::parse("goland {dir}").expect("valid"))
+        );
+    }
+
+    #[test]
+    fn an_open_command_without_the_placeholder_names_the_key() {
+        let message = error_message("[actions]\nopen_command = \"goland\"");
+
+        assert!(message.contains("`actions.open_command`"), "{message}");
+        assert!(message.contains("{dir}"), "{message}");
     }
 
     #[test]

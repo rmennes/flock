@@ -13,11 +13,11 @@ use std::path::Path;
 
 use anyhow::bail;
 
+pub use command::CommandLine;
 pub use locate::{Environment, LiveProcessTable, ProcessTable, locate_in};
 pub use prompt_key::{PromptKey, send_prompt_key, supports_prompt_keys};
 
 use crate::model::Location;
-use command::CommandLine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpOutcome {
