@@ -34,26 +34,10 @@ mod tests {
 
     use super::*;
 
-    struct TempDirectory(PathBuf);
-
-    impl TempDirectory {
-        fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("flock-{name}-{}", std::process::id()));
-            fs::create_dir_all(&path).expect("create temp dir");
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDirectory {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).expect("remove temp dir");
-        }
-    }
-
     #[test]
     fn find_project_root_climbs_to_the_directory_holding_idea() {
-        let temp = TempDirectory::new("project-root");
-        let project = temp.0.join("project");
+        let temp = tempfile::tempdir().expect("temp dir");
+        let project = temp.path().join("project");
         let cwd = project.join("internal/service");
         fs::create_dir_all(project.join(".idea")).expect("create .idea");
         fs::create_dir_all(&cwd).expect("create cwd");
@@ -63,9 +47,9 @@ mod tests {
 
     #[test]
     fn find_project_root_prefers_the_nearest_project() {
-        let temp = TempDirectory::new("nearest-project");
-        let inner = temp.0.join("outer/inner");
-        fs::create_dir_all(temp.0.join("outer/.idea")).expect("create outer .idea");
+        let temp = tempfile::tempdir().expect("temp dir");
+        let inner = temp.path().join("outer/inner");
+        fs::create_dir_all(temp.path().join("outer/.idea")).expect("create outer .idea");
         fs::create_dir_all(inner.join(".idea")).expect("create inner .idea");
 
         assert_eq!(find_project_root(&inner), Some(inner.clone()));
@@ -73,8 +57,8 @@ mod tests {
 
     #[test]
     fn find_project_root_ignores_an_idea_file() {
-        let temp = TempDirectory::new("idea-file");
-        let cwd = temp.0.join("project");
+        let temp = tempfile::tempdir().expect("temp dir");
+        let cwd = temp.path().join("project");
         fs::create_dir_all(&cwd).expect("create cwd");
         fs::write(cwd.join(".idea"), "").expect("write .idea file");
 

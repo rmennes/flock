@@ -2,38 +2,35 @@ use std::path::Path;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
+use super::fields::{self, LABEL_WIDTH};
 use super::format::{self, MISSING};
-use super::{FOOTER_ROWS, HEADER_ROWS, detail, footer, panel, search_bar};
+use super::{FOOTER_ROWS, HEADER_ROWS, footer, panel, search_bar, theme};
 use crate::app::{App, Viewport};
 use crate::history::{EndedSession, Ending, HistoryRow, HistoryScreen, RowState};
 use crate::model::EpochMillis;
 
-const BORDER_COLOUR: Color = Color::Blue;
-const DETAIL_BORDER_COLOUR: Color = Color::Gray;
 const DETAIL_ROWS: u16 = 12;
 const FIRST_PROMPT_MAX_LINES: usize = 3;
 const LAST_ANSWER_MAX_LINES: usize = 5;
-const COLUMN_SPACING: u16 = 1;
 const PROJECT_WIDTH: u16 = 16;
 const BRANCH_WIDTH: u16 = 18;
 const DURATION_WIDTH: u16 = 8;
 const ENDING_WIDTH: u16 = 16;
 const AGE_WIDTH: u16 = 5;
 const WIDTH_FOR_PROJECT_AND_BRANCH: u16 = 80;
-const TABLE_HEADER_ROWS: u16 = 1;
 const TABLE_TITLE: &str = " ended sessions ";
 const LOADING: &str = "loading…";
 const INFERRED_NOTE: &str = "inferred from the transcript's last entry";
 
 pub(super) fn viewport(frame_area: Rect) -> Viewport {
     let [_, table_area, ..] = split_screen(frame_area, 0);
-    let inner = panel(TABLE_TITLE, BORDER_COLOUR).inner(table_area);
+    let inner = panel(TABLE_TITLE, theme::TABLE_BORDER).inner(table_area);
     Viewport {
-        page_height: inner.height.saturating_sub(TABLE_HEADER_ROWS),
+        page_height: inner.height.saturating_sub(theme::TABLE_HEADER_ROWS),
         max_scroll_offset: 0,
     }
 }
@@ -84,7 +81,7 @@ fn title_line(screen: &HistoryScreen) -> Line<'static> {
 }
 
 fn render_table(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
-    let block = panel(TABLE_TITLE, BORDER_COLOUR);
+    let block = panel(TABLE_TITLE, theme::TABLE_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if screen.rows().is_empty() {
@@ -108,7 +105,7 @@ fn render_table(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
         .map(|row| table_row(row, has_project_and_branch, now));
     let table = Table::new(rows, column_widths(has_project_and_branch))
         .header(header_row(has_project_and_branch).bold())
-        .column_spacing(COLUMN_SPACING)
+        .column_spacing(theme::COLUMN_SPACING)
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
     let mut state = TableState::new().with_selected(screen.selected_index());
     frame.render_stateful_widget(table, inner, &mut state);
@@ -215,7 +212,7 @@ fn ending_span(ending: Option<Ending>) -> Span<'static> {
 }
 
 fn render_detail(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
-    let block = panel(" details ", DETAIL_BORDER_COLOUR);
+    let block = panel(" details ", theme::DETAIL_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(row) = screen.selected_row() else {
@@ -230,7 +227,7 @@ fn render_detail(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
 }
 
 fn detail_lines(session: &EndedSession, width: usize) -> Vec<Line<'static>> {
-    let text_width = width.saturating_sub(detail::LABEL_WIDTH);
+    let text_width = width.saturating_sub(LABEL_WIDTH);
     let mut lines = wrapped_field(
         "prompt",
         session.first_prompt.as_deref(),
@@ -244,22 +241,18 @@ fn detail_lines(session: &EndedSession, width: usize) -> Vec<Line<'static>> {
         LAST_ANSWER_MAX_LINES,
     ));
     let directory = session.directory.as_deref().map(format::home_relative);
-    lines.push(single_line_field("dir", directory.as_deref()));
-    lines.push(single_line_field("branch", session.branch.as_deref()));
-    lines.push(single_line_field("PR", session.pr_url.as_deref()));
+    lines.push(fields::single_line_field("dir", directory.as_deref()));
+    lines.push(fields::single_line_field(
+        "branch",
+        session.branch.as_deref(),
+    ));
+    lines.push(fields::single_line_field("PR", session.pr_url.as_deref()));
     lines.push(Line::from(vec![
-        detail::label("ended"),
+        fields::label("ended"),
         ending_span(session.ending),
         format!("  ({INFERRED_NOTE})").dim(),
     ]));
     lines
-}
-
-fn single_line_field(label: &str, value: Option<&str>) -> Line<'static> {
-    Line::from(vec![
-        detail::label(label),
-        value.unwrap_or(MISSING).to_owned().into(),
-    ])
 }
 
 fn wrapped_field(
@@ -268,21 +261,10 @@ fn wrapped_field(
     text_width: usize,
     max_lines: usize,
 ) -> Vec<Line<'static>> {
-    let wrapped = format::wrap(value.unwrap_or(MISSING), text_width);
-    let hanging_indent = " ".repeat(detail::LABEL_WIDTH);
-    wrapped
-        .into_iter()
-        .take(max_lines)
-        .enumerate()
-        .map(|(index, text)| {
-            let prefix = if index == 0 {
-                detail::label(label)
-            } else {
-                Span::raw(hanging_indent.clone())
-            };
-            Line::from(vec![prefix, text.into()])
-        })
-        .collect()
+    let mut lines =
+        format::hanging_indent_lines(fields::label(label), value.unwrap_or(MISSING), text_width);
+    lines.truncate(max_lines);
+    lines
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::rows::{GroupRow, SessionRow, TableRow};
-use super::{ActionStatusKind, App, ViewMode};
+use super::{App, ViewMode};
 use crate::marks::{self, MarksStore};
 use crate::search::QueryInput;
 
@@ -49,7 +49,6 @@ impl App {
         self.marks_error.as_deref()
     }
 
-    /// `Some` while the nickname input is open.
     pub fn rename_input(&self) -> Option<&QueryInput> {
         self.rename.as_ref().map(|rename| &rename.input)
     }
@@ -77,7 +76,7 @@ impl App {
 
     pub(super) fn handle_pin_key(&mut self) {
         let Some(pin_key) = self.selected_pin_key() else {
-            self.show_action_status(ActionStatusKind::Failed, NOT_PINNABLE_MESSAGE.to_owned());
+            self.fail(NOT_PINNABLE_MESSAGE);
             return;
         };
         let Some(store) = self.marks_store.as_mut() else {
@@ -87,19 +86,18 @@ impl App {
         let is_pinned = store.toggle_pin(&pin_key);
         self.save_marks();
         let selected = self.selected_row_identity();
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
         let message = if is_pinned {
             "pinned; pins count only in this view"
         } else {
             "unpinned"
         };
-        self.show_action_status(ActionStatusKind::Succeeded, message.to_owned());
+        self.succeed(message);
     }
 
     pub(super) fn start_rename(&mut self) {
         let Some(TableRow::Session(row)) = self.selected_row() else {
-            self.show_action_status(ActionStatusKind::Failed, NOT_RENAMABLE_MESSAGE.to_owned());
+            self.fail(NOT_RENAMABLE_MESSAGE);
             return;
         };
         let Some(store) = self.marks_store.as_ref() else {
@@ -107,12 +105,7 @@ impl App {
             return;
         };
         let session = &self.sessions[row.session_index];
-        let mut input = QueryInput::default();
-        store
-            .nickname(&session.session_id)
-            .unwrap_or_default()
-            .chars()
-            .for_each(|typed| input.insert(typed));
+        let input = QueryInput::with_text(store.nickname(&session.session_id).unwrap_or_default());
         self.rename = Some(RenameInput {
             session_id: session.session_id.clone(),
             input,
@@ -166,17 +159,16 @@ impl App {
         self.save_marks();
         self.apply_nicknames();
         let selected = self.selected_row_identity();
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
         if rename.input.text().trim().is_empty() {
-            self.show_action_status(ActionStatusKind::Succeeded, "nickname cleared".to_owned());
+            self.succeed("nickname cleared");
         } else if let Some(session) = self
             .sessions
             .iter()
             .find(|session| session.session_id == rename.session_id)
         {
             let message = format!("renamed to {}", session.display_name());
-            self.show_action_status(ActionStatusKind::Succeeded, message);
+            self.succeed(message);
         }
     }
 
@@ -201,7 +193,7 @@ impl App {
             .marks_error
             .clone()
             .unwrap_or_else(|| MARKS_OFF_MESSAGE.to_owned());
-        self.show_action_status(ActionStatusKind::Failed, message);
+        self.fail(message);
     }
 
     fn save_marks(&mut self) {

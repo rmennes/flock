@@ -7,22 +7,21 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
 use super::charts::{self, GraphLayer};
-use super::format::{self, MISSING};
-use super::numbered_panel;
+use super::format;
+use super::{numbered_panel, theme};
 use crate::app::{App, GRAPH_WINDOW, Panel};
 use crate::model::TokenUsage;
 
 const TOTALS_WIDTH: u16 = 16;
 const ONE_MINUTE: Duration = Duration::from_secs(60);
 const LABEL_WIDTH: usize = 9;
-const BORDER_COLOUR: Color = Color::Cyan;
 const INPUT_COLOUR: Color = Color::Cyan;
 const OUTPUT_COLOUR: Color = Color::Green;
 const CACHE_READ_COLOUR: Color = Color::Blue;
 const CACHE_WRITE_COLOUR: Color = Color::Magenta;
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let block = numbered_panel(Panel::Usage, " usage ", BORDER_COLOUR);
+    let block = numbered_panel(Panel::Usage, " usage ", theme::USAGE_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let tokens = summed_tokens(app);
@@ -71,7 +70,7 @@ fn render_rate(frame: &mut Frame, area: Rect, app: &App, total_tokens: u64) {
             Some(window) => token_rates.average_total(window),
             None => token_rates.latest_total(),
         };
-        rate.map_or_else(|| MISSING.to_owned(), format::compact_count)
+        format::tokens_or_missing(rate)
     };
     let mut lines = vec![Line::from(vec![
         "Σ ".dim(),

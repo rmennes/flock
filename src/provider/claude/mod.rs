@@ -6,6 +6,7 @@ pub(crate) mod config_roots;
 mod jsonl_follower;
 pub(crate) mod liveness;
 mod locations;
+mod pending_tool_calls;
 mod pricing;
 mod request_capture;
 mod session_file;
@@ -64,16 +65,15 @@ struct LiveSession {
 
 impl ClaudeProvider {
     pub(crate) fn new() -> Self {
-        Self {
-            auto_compact_window_override: std::env::var(auto_compact::WINDOW_ENV_VAR)
-                .ok()
-                .as_deref()
-                .and_then(auto_compact::parse_window_env),
-            ..Self::with_locations(
-                dirs::home_dir(),
-                std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
-            )
-        }
+        let mut provider = Self::with_locations(
+            dirs::home_dir(),
+            std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
+        );
+        provider.auto_compact_window_override = std::env::var(auto_compact::WINDOW_ENV_VAR)
+            .ok()
+            .as_deref()
+            .and_then(auto_compact::parse_window_env);
+        provider
     }
 
     fn with_locations(home: Option<PathBuf>, config_dir_override: Option<PathBuf>) -> Self {
@@ -157,21 +157,21 @@ impl ClaudeProvider {
     /// Failures are recorded on the session, so one unreadable session never hides the others.
     fn read_session(&mut self, live: &LiveSession, processes: &mut impl ProcessTable) -> Session {
         let session_id = &live.discovered.file.session_id;
-        let mut collect_errors = Vec::new();
+        let mut problems = Vec::new();
         let transcript = self
             .summarize_transcript(&live.discovered)
             .unwrap_or_else(|error| {
-                collect_errors.push(format!("{error:#}"));
+                problems.push(format!("{error:#}"));
                 self.last_known_summary(session_id)
             });
         if transcript.skipped_lines() > 0 {
-            collect_errors.push(format!(
+            problems.push(format!(
                 "{} transcript lines could not be read",
                 transcript.skipped_lines()
             ));
         }
         if let Err(error) = self.read_subagents(session_id) {
-            collect_errors.push(format!("{error:#}"));
+            problems.push(format!("{error:#}"));
         }
         let known_subagents = self.subagents_by_session_id.get(session_id);
         let mut usage = transcript.usage().clone();
@@ -186,7 +186,7 @@ impl ClaudeProvider {
         if let Some(known_subagents) = known_subagents {
             pending_candidates.extend(known_subagents.pending_requests(process_started_at));
         }
-        collect_errors.extend(usage.unpriced_models().iter().map(|model| {
+        problems.extend(usage.unpriced_models().iter().map(|model| {
             format!("no list price known for model {model}, so the cost is not estimated")
         }));
         let settings = recorded_or(
@@ -196,13 +196,13 @@ impl ClaudeProvider {
             ),
             SessionSettings::default(),
             "reading Claude Code settings",
-            &mut collect_errors,
+            &mut problems,
         );
         let location = recorded_or(
             self.locations.locate(&live.process, processes),
             Location::Unknown,
             "locating the window",
-            &mut collect_errors,
+            &mut problems,
         );
         Session {
             process_start_time: Some(live.process.start_time.clone()),
@@ -212,7 +212,7 @@ impl ClaudeProvider {
             subagents,
             pending_requests: PendingRequests::from_candidates(pending_candidates),
             location,
-            collect_errors,
+            problems,
             ..build_session(&live.discovered.file, &transcript)
         }
     }
@@ -385,7 +385,7 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         last_answer: transcript.last_answer().map(str::to_owned),
         recent_chat: transcript.recent_chat(),
         location: Location::Unknown,
-        collect_errors: Vec::new(),
+        problems: Vec::new(),
         ..Session::default()
     }
 }
@@ -430,10 +430,10 @@ fn recorded_or<T>(
     result: anyhow::Result<T>,
     fallback: T,
     action: &str,
-    collect_errors: &mut Vec<String>,
+    problems: &mut Vec<String>,
 ) -> T {
     result.unwrap_or_else(|error| {
-        collect_errors.push(format!("{action}: {error:#}"));
+        problems.push(format!("{action}: {error:#}"));
         fallback
     })
 }
@@ -798,13 +798,8 @@ mod tests {
 
         assert_eq!(session.estimated_cost_usd, None);
         assert_eq!(session.tokens.total(), 33);
-        assert_eq!(
-            session.collect_errors.len(),
-            1,
-            "{:?}",
-            session.collect_errors
-        );
-        assert!(session.collect_errors[0].contains("claude-unreleased"));
+        assert_eq!(session.problems.len(), 1, "{:?}", session.problems);
+        assert!(session.problems[0].contains("claude-unreleased"));
     }
 
     #[test]
@@ -868,12 +863,12 @@ mod tests {
 
         sessions.sort_by(|left, right| left.session_id.cmp(&right.session_id));
         assert_eq!(sessions.len(), 2);
-        assert!(sessions[0].collect_errors.is_empty());
-        assert_eq!(sessions[1].collect_errors.len(), 1);
+        assert!(sessions[0].problems.is_empty());
+        assert_eq!(sessions[1].problems.len(), 1);
         assert!(
-            sessions[1].collect_errors[0].contains("reading transcript"),
+            sessions[1].problems[0].contains("reading transcript"),
             "{:?}",
-            sessions[1].collect_errors
+            sessions[1].problems
         );
     }
 
@@ -889,7 +884,7 @@ mod tests {
         let sessions = config.provider().collect().expect("collect");
 
         assert_eq!(
-            sessions[0].collect_errors,
+            sessions[0].problems,
             ["2 transcript lines could not be read"]
         );
     }
@@ -1090,11 +1085,7 @@ mod tests {
 
         let session = config.provider().collect().expect("collect").remove(0);
 
-        assert!(
-            session.collect_errors.is_empty(),
-            "{:?}",
-            session.collect_errors
-        );
+        assert!(session.problems.is_empty(), "{:?}", session.problems);
         assert_eq!(session.tokens.total(), 0);
         assert_eq!(session.context, None);
     }
@@ -1121,11 +1112,7 @@ mod tests {
         let session = provider.collect().expect("collect").remove(0);
 
         assert_eq!(session.tokens.total(), 0);
-        assert!(
-            session.collect_errors.is_empty(),
-            "{:?}",
-            session.collect_errors
-        );
+        assert!(session.problems.is_empty(), "{:?}", session.problems);
     }
 
     #[test]
@@ -1150,16 +1137,11 @@ mod tests {
         let session = provider.collect().expect("collect").remove(0);
 
         assert_eq!(session.tokens.total(), 110);
-        assert_eq!(
-            session.collect_errors.len(),
-            1,
-            "{:?}",
-            session.collect_errors
-        );
+        assert_eq!(session.problems.len(), 1, "{:?}", session.problems);
         assert!(
-            session.collect_errors[0].starts_with("reading transcript "),
+            session.problems[0].starts_with("reading transcript "),
             "{:?}",
-            session.collect_errors
+            session.problems
         );
     }
 
@@ -1183,16 +1165,11 @@ mod tests {
         let session = config.provider().collect().expect("collect").remove(0);
 
         assert_eq!(session.tokens.total(), 110);
-        assert_eq!(
-            session.collect_errors.len(),
-            1,
-            "{:?}",
-            session.collect_errors
-        );
+        assert_eq!(session.problems.len(), 1, "{:?}", session.problems);
         assert!(
-            session.collect_errors[0].starts_with("reading Claude Code settings: "),
+            session.problems[0].starts_with("reading Claude Code settings: "),
             "{:?}",
-            session.collect_errors
+            session.problems
         );
     }
 
@@ -1208,16 +1185,11 @@ mod tests {
 
         let session = config.provider().collect().expect("collect").remove(0);
 
-        assert_eq!(
-            session.collect_errors.len(),
-            1,
-            "{:?}",
-            session.collect_errors
-        );
+        assert_eq!(session.problems.len(), 1, "{:?}", session.problems);
         assert!(
-            session.collect_errors[0].starts_with("reading subagent transcript "),
+            session.problems[0].starts_with("reading subagent transcript "),
             "{:?}",
-            session.collect_errors
+            session.problems
         );
     }
 

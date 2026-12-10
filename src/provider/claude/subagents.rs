@@ -9,6 +9,7 @@ use crate::model::{EpochMillis, Subagent};
 use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::pending_tool_calls::PendingToolCalls;
 use super::request_capture::{ToolCall, capture_request};
 use super::subagent_meta::SubagentMetaFile;
 use super::timestamp::parse_utc_timestamp;
@@ -47,7 +48,7 @@ struct SubagentActivity {
     last_activity_at: Option<EpochMillis>,
     has_ended_turn: bool,
     spawn_tool_use_ids: Vec<String>,
-    pending_calls: Vec<PendingRequest>,
+    pending_calls: PendingToolCalls,
 }
 
 pub(super) fn is_spawn_tool(tool_name: &str) -> bool {
@@ -114,12 +115,7 @@ impl SessionSubagents {
                 tracked
                     .activity
                     .pending_calls
-                    .iter()
-                    .filter(|call| !is_spawn_tool(&call.tool_name))
-                    .map(|call| PendingRequest {
-                        origin: RequestOrigin::Subagent { name: name.clone() },
-                        ..call.clone()
-                    }),
+                    .requests(&RequestOrigin::Subagent { name }),
             );
         }
         requests
@@ -259,12 +255,13 @@ impl SubagentActivity {
             if is_spawn_tool(name) {
                 self.spawn_tool_use_ids.push(id.to_owned());
             }
-            self.pending_calls.push(capture_request(&ToolCall {
+            let request = capture_request(&ToolCall {
                 id,
                 name,
                 input_json: block.input_json(),
                 cwd,
-            }));
+            });
+            self.pending_calls.record_call(request, None);
         }
     }
 
@@ -276,8 +273,7 @@ impl SubagentActivity {
             return;
         };
         for answered_id in tool_result_ids(&blocks) {
-            self.pending_calls
-                .retain(|call| call.tool_use_id != answered_id);
+            self.pending_calls.answer(answered_id);
         }
     }
 }

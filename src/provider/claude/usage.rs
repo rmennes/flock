@@ -1,6 +1,7 @@
 use crate::model::TokenUsage;
 
 use super::pricing;
+use super::transcript_line::is_same_reply;
 
 /// The tokens one reply consumed, as its transcript line records them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,7 +57,7 @@ impl UsageTotals {
     }
 
     pub(crate) fn add(&mut self, other: &UsageTotals) {
-        self.tokens = sum_tokens(self.tokens, other.tokens);
+        self.tokens = self.tokens + other.tokens;
         self.priced_cost_usd += other.priced_cost_usd;
         for model in &other.unpriced_models {
             self.remember_unpriced_model(model);
@@ -64,7 +65,7 @@ impl UsageTotals {
     }
 
     fn add_reply(&mut self, model: &str, tokens: ReplyTokens, cost_usd: Option<f64>) {
-        self.tokens = sum_tokens(self.tokens, tokens.as_token_usage());
+        self.tokens = self.tokens + tokens.as_token_usage();
         match cost_usd {
             Some(cost_usd) => self.priced_cost_usd += cost_usd,
             None => self.remember_unpriced_model(model),
@@ -72,7 +73,7 @@ impl UsageTotals {
     }
 
     fn remove_reply(&mut self, tokens: ReplyTokens, cost_usd: Option<f64>) {
-        self.tokens = subtract_tokens(self.tokens, tokens.as_token_usage());
+        self.tokens = self.tokens.saturating_sub(tokens.as_token_usage());
         if let Some(cost_usd) = cost_usd {
             self.priced_cost_usd -= cost_usd;
         }
@@ -110,7 +111,7 @@ impl UsageLedger {
         let repeated_reply = self
             .last_reply
             .take()
-            .filter(|previous| Some(previous.id.as_str()) == reply_id);
+            .filter(|previous| is_same_reply(Some(previous.id.as_str()), reply_id));
         if let Some(previous) = repeated_reply {
             self.totals.remove_reply(previous.tokens, previous.cost_usd);
         }
@@ -121,24 +122,6 @@ impl UsageLedger {
             tokens,
             cost_usd,
         });
-    }
-}
-
-fn sum_tokens(left: TokenUsage, right: TokenUsage) -> TokenUsage {
-    TokenUsage {
-        input: left.input + right.input,
-        output: left.output + right.output,
-        cache_read: left.cache_read + right.cache_read,
-        cache_write: left.cache_write + right.cache_write,
-    }
-}
-
-fn subtract_tokens(left: TokenUsage, right: TokenUsage) -> TokenUsage {
-    TokenUsage {
-        input: left.input.saturating_sub(right.input),
-        output: left.output.saturating_sub(right.output),
-        cache_read: left.cache_read.saturating_sub(right.cache_read),
-        cache_write: left.cache_write.saturating_sub(right.cache_write),
     }
 }
 

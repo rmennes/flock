@@ -66,10 +66,11 @@ pub struct Session {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<Subagent>,
     pub location: Location,
-    /// Failures while reading this session; the fields they would have filled may be stale
-    /// or missing.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub collect_errors: Vec<String>,
+    /// Failures and caveats while reading this session (such as an unknown price); the
+    /// fields affected may be stale or missing.
+    // The JSON key predates the rename and stays for existing consumers.
+    #[serde(rename = "collect_errors", skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

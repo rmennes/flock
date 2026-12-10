@@ -1,11 +1,12 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Stylize};
+use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
 use unicode_width::UnicodeWidthStr;
 
 use super::format::{self, COST_PREFIX, MISSING};
+use super::theme;
 use crate::app::App;
 use crate::cost_ledger::{CostSummary, WINDOW_DAYS};
 use crate::model::Session;
@@ -13,31 +14,17 @@ use crate::model::Session;
 const SEPARATOR: &str = " · ";
 /// A tiny V formation of birds, flock's mark.
 pub(super) const MARK: &str = "ᵛᵥᵛ";
-const ACCENT_COLOUR: Color = Color::Cyan;
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let inbox_count = app.inbox_count();
-    let inbox = format!("{inbox_count} need you");
-    let inbox = if inbox_count > 0 {
-        inbox.bold().red()
-    } else {
-        inbox.dim()
-    };
-    let session_count = app.sessions().len();
-    let session_noun = if session_count == 1 {
-        "session"
-    } else {
-        "sessions"
-    };
     let all_sessions: Vec<&Session> = app.sessions().iter().collect();
     let spans = vec![
-        MARK.fg(ACCENT_COLOUR).bold(),
+        MARK.fg(theme::ACCENT).bold(),
         " ".into(),
         "flock".bold(),
         SEPARATOR.dim(),
-        format!("{session_count} {session_noun}").into(),
+        format::count_noun(app.sessions().len(), "session").into(),
         SEPARATOR.dim(),
-        inbox,
+        format::need_you_span(app.inbox_count()),
         SEPARATOR.dim(),
         total_cost(&all_sessions).into(),
         SEPARATOR.dim(),
@@ -67,7 +54,7 @@ fn fits_beside(left: &Line, right: &Line, area: Rect) -> bool {
 fn observed_cost_line(summary: CostSummary) -> Line<'static> {
     let mut spans = vec![
         format!("{WINDOW_DAYS}d ").dim(),
-        format_cost(summary.total_usd, summary.has_unpriced_usage).into(),
+        format_cost(summary.total_usd, cost_bound(summary.has_unpriced_usage)).into(),
     ];
     if let Some(since) = summary.tracking_since {
         spans.push(SEPARATOR.dim());
@@ -76,25 +63,38 @@ fn observed_cost_line(summary: CostSummary) -> Line<'static> {
     Line::from(spans)
 }
 
-fn format_cost(total_usd: f64, is_lower_bound: bool) -> String {
-    let lower_bound_marker = if is_lower_bound { "+" } else { "" };
-    format!("{COST_PREFIX}{total_usd:.2}{lower_bound_marker}")
+#[derive(Clone, Copy)]
+enum CostBound {
+    Exact,
+    AtLeast,
 }
 
-/// Sums the costs that are known. A `+` marks the sum as a lower bound when a session has
-/// used tokens at a price flock does not know.
-pub(super) fn total_cost(sessions: &[&Session]) -> String {
-    let known_costs: Vec<f64> = sessions
-        .iter()
-        .filter_map(|session| session.estimated_cost_usd)
-        .collect();
-    if known_costs.is_empty() {
-        return format!("{COST_PREFIX}{MISSING}");
+fn cost_bound(has_unpriced_usage: bool) -> CostBound {
+    if has_unpriced_usage {
+        CostBound::AtLeast
+    } else {
+        CostBound::Exact
     }
+}
+
+fn format_cost(total_usd: f64, bound: CostBound) -> String {
+    let bound_marker = match bound {
+        CostBound::Exact => "",
+        CostBound::AtLeast => "+",
+    };
+    format!("{COST_PREFIX}{total_usd:.2}{bound_marker}")
+}
+
+/// A `+` marks the sum as a lower bound when a session has used tokens at a price flock does
+/// not know.
+pub(super) fn total_cost(sessions: &[&Session]) -> String {
+    let Some(total_usd) = format::total_known_cost(sessions) else {
+        return format!("{COST_PREFIX}{MISSING}");
+    };
     let has_unpriced_usage = sessions.iter().any(|session| {
         session.estimated_cost_usd.is_none() && session.known_total_tokens().is_some()
     });
-    format_cost(known_costs.iter().sum(), has_unpriced_usage)
+    format_cost(total_usd, cost_bound(has_unpriced_usage))
 }
 
 fn sort_hint(app: &App) -> Span<'static> {

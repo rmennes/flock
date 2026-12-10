@@ -1,17 +1,17 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Stylize};
-use ratatui::text::{Line, Span};
+use ratatui::style::Stylize;
+use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
+use super::fields;
 use super::format::{self, MISSING};
 use super::{
-    FOOTER_ROWS, HEADER_ROWS, detail, footer, header, panel, pending_request_view, session_table,
+    FOOTER_ROWS, HEADER_ROWS, detail_panel, footer, header, panel, pending_request_view,
+    session_table, theme,
 };
 use crate::app::{App, Viewport};
 use crate::model::{ChatEntry, EpochMillis, Session};
-
-const BORDER_COLOUR: Color = Color::Gray;
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
     let [header_area, body_area, footer_area] = split_screen(frame.area());
@@ -20,7 +20,7 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
     let (Some(session), Some(view)) = (app.selected_session(), app.detail_view()) else {
         return;
     };
-    let block = panel(detail::title(session), BORDER_COLOUR);
+    let block = panel(detail_panel::title(session), theme::DETAIL_BORDER);
     let inner = block.inner(body_area);
     let lines = content_lines(app, session, inner.width);
     let block = block.title_bottom(scroll_position(
@@ -62,7 +62,7 @@ fn split_screen(area: Rect) -> [Rect; 3] {
 fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
     let mut lines =
         pending_request_view::block_lines(session, EpochMillis::now(), width, usize::MAX);
-    lines.extend(detail::stat_lines(
+    lines.extend(detail_panel::stat_lines(
         session,
         app.repository_of(session),
         width,
@@ -75,7 +75,7 @@ fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>>
 fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
     let state_colour = session_table::attention_colour(session.attention);
     let mut state = vec![
-        detail::label("state"),
+        fields::label("state"),
         session_table::state_label(session).fg(state_colour).bold(),
     ];
     if let Some(reason) = &session.waiting_reason {
@@ -89,16 +89,16 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
     vec![
         Line::from(state),
         Line::from(vec![
-            detail::label("task"),
+            fields::label("task"),
             session
                 .current_task
                 .clone()
                 .unwrap_or_else(|| MISSING.to_owned())
                 .into(),
         ]),
-        Line::from(vec![detail::label("started"), started.into()]),
+        Line::from(vec![fields::label("started"), started.into()]),
         Line::from(vec![
-            detail::label("session"),
+            fields::label("session"),
             session.session_id.clone().dim(),
         ]),
     ]
@@ -106,12 +106,12 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
 
 /// The whole chat tail, each message wrapped under its label and set apart by a blank line.
 fn chat_section(session: &Session, width: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::default(), detail::chat_heading(session)];
+    let mut lines = vec![Line::default(), fields::chat_heading(session)];
     if session.recent_chat.is_empty() {
         lines.push(Line::from(MISSING));
         return lines;
     }
-    let text_width = usize::from(width).saturating_sub(detail::CHAT_LABEL_WIDTH);
+    let text_width = usize::from(width).saturating_sub(fields::CHAT_LABEL_WIDTH);
     for (position, entry) in session.recent_chat.iter().enumerate() {
         if position > 0 {
             lines.push(Line::default());
@@ -122,19 +122,7 @@ fn chat_section(session: &Session, width: u16) -> Vec<Line<'static>> {
 }
 
 fn message_lines(entry: &ChatEntry, text_width: usize) -> Vec<Line<'static>> {
-    let hanging_indent = " ".repeat(detail::CHAT_LABEL_WIDTH);
-    format::wrap(&entry.text, text_width)
-        .into_iter()
-        .enumerate()
-        .map(|(index, text)| {
-            let prefix = if index == 0 {
-                detail::chat_label(entry.role)
-            } else {
-                Span::raw(hanging_indent.clone())
-            };
-            Line::from(vec![prefix, text.into()])
-        })
-        .collect()
+    format::hanging_indent_lines(fields::chat_label(entry.role), &entry.text, text_width)
 }
 
 fn scroll_position(scroll_offset: u16, page_height: u16, line_count: usize) -> Line<'static> {

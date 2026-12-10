@@ -24,12 +24,13 @@ const HISTORY_SEARCH_KEY_HINTS: &str =
     "esc clear  enter keep filter  ↑/↓ move  pgup/pgdn page  matches title, project, branch, id";
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let footer = if let Some(message) = app.footer_message(Instant::now()) {
+    let now = Instant::now();
+    let footer = if let Some(message) = app.footer_message(now) {
         footer_message_line(message)
-    } else if let Some(request_summary) = hidden_panel_request_summary(app) {
+    } else if let Some(request_summary) = hidden_panel_request_summary(app, now) {
         Line::from(request_summary.yellow())
     } else {
-        render_key_hints(frame, area, app);
+        render_key_hints(frame, area, app, now);
         return;
     };
     frame.render_widget(footer, area);
@@ -51,23 +52,23 @@ fn footer_message_line(message: FooterMessage) -> Line<'static> {
     }
 }
 
-fn hidden_panel_request_summary(app: &App) -> Option<String> {
+fn hidden_panel_request_summary(app: &App, now: Instant) -> Option<String> {
     if app.panel_visibility().is_visible(Panel::Detail) || app.detail_view().is_some() {
         return None;
     }
     let summary = pending_request_view::summary(app.selected_session()?)?;
-    match app.approval_hints(Instant::now()) {
+    match app.approval_hints(now) {
         Some(hints) => Some(format!("{hints}  {summary}")),
         None => Some(summary),
     }
 }
 
-fn render_key_hints(frame: &mut Frame, area: Rect, app: &App) {
-    frame.render_widget(Line::from(key_hints(app).dim()), area);
+fn render_key_hints(frame: &mut Frame, area: Rect, app: &App, now: Instant) {
+    frame.render_widget(Line::from(key_hints(app, now).dim()), area);
 }
 
 /// Ordered so the hints that clip first on an 80-column terminal are the least needed.
-fn key_hints(app: &App) -> String {
+fn key_hints(app: &App, now: Instant) -> String {
     if app.rename_input().is_some() {
         return RENAME_KEY_HINTS.to_owned();
     }
@@ -77,7 +78,7 @@ fn key_hints(app: &App) -> String {
     if app.detail_view().is_none() && app.search_query().is_some() {
         return SEARCH_KEY_HINTS.to_owned();
     }
-    let approval_hints = app.approval_hints(Instant::now());
+    let approval_hints = app.approval_hints(now);
     let mut hints: Vec<&str> = approval_hints.as_deref().into_iter().collect();
     if app.detail_view().is_some() {
         hints.extend(detail_view_hints(app));

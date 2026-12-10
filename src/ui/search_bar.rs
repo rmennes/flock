@@ -17,7 +17,7 @@ pub(super) fn render(
     let match_count = format!(" {shown}/{total} ");
     let [query_area, count_area] = Layout::horizontal([
         Constraint::Fill(1),
-        Constraint::Length(match_count.len() as u16),
+        Constraint::Length(u16::try_from(match_count.len()).unwrap_or(u16::MAX)),
     ])
     .areas(area);
     frame.render_widget(
@@ -38,7 +38,8 @@ pub(super) fn render_rename(frame: &mut Frame, area: Rect, nickname: &QueryInput
 
 fn cursor_position(query_area: Rect, prompt: &str, query: &QueryInput) -> Position {
     let text_before_cursor: String = query.text().chars().take(query.cursor()).collect();
-    let cursor_column = Line::from(format!("{prompt}{text_before_cursor}")).width() as u16;
+    let cursor_column = u16::try_from(Line::from(format!("{prompt}{text_before_cursor}")).width())
+        .unwrap_or(u16::MAX);
     Position::new(
         (query_area.x + cursor_column).min(query_area.right().saturating_sub(1)),
         query_area.y,

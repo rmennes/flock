@@ -1,8 +1,9 @@
 mod charts;
 mod context_panel;
 mod copy_menu;
-mod detail;
-mod detail_view;
+mod detail_panel;
+mod detail_screen;
+mod fields;
 mod footer;
 mod format;
 mod header;
@@ -10,8 +11,10 @@ mod help_popup;
 mod history_view;
 mod layout;
 mod pending_request_view;
+mod popup;
 mod search_bar;
 mod session_table;
+mod theme;
 mod usage_panel;
 
 use ratatui::Frame;
@@ -29,7 +32,7 @@ pub(crate) fn render(frame: &mut Frame, app: &App) {
     if app.history().is_some() {
         history_view::render(frame, app);
     } else if app.detail_view().is_some() {
-        detail_view::render(frame, app);
+        detail_screen::render(frame, app);
     } else {
         render_dashboard(frame, app);
     }
@@ -48,7 +51,7 @@ pub(crate) fn viewport(app: &App, frame_area: Rect) -> Viewport {
         return history_view::viewport(frame_area);
     }
     if app.detail_view().is_some() {
-        return detail_view::viewport(app, frame_area);
+        return detail_screen::viewport(app, frame_area);
     }
     session_table::viewport(dashboard_areas(app, frame_area).table)
 }
@@ -103,7 +106,7 @@ fn render_dashboard(frame: &mut Frame, app: &App) {
         let match_count = (app.visible_sessions().count(), app.sessions().len());
         search_bar::render(frame, areas.search_bar, query, match_count);
     }
-    detail::render(frame, areas.detail, app);
+    detail_panel::render(frame, areas.detail, app);
     footer::render(frame, areas.footer, app);
 }
 
@@ -134,7 +137,6 @@ fn panel<'a>(title: impl Into<Line<'a>>, border_colour: Color) -> Block<'a> {
         .title(title.into().bold())
 }
 
-/// A [`panel`] whose title leads with the digit that toggles it.
 fn numbered_panel<'a>(
     toggled_panel: Panel,
     title: impl Into<Line<'a>>,
@@ -144,9 +146,10 @@ fn numbered_panel<'a>(
     if let Some(first_span) = title.spans.first_mut() {
         first_span.content = first_span.content.trim_start().to_owned().into();
     }
-    let digit = Span::raw(toggled_panel.superscript_digit().to_string())
-        .yellow()
-        .not_bold();
+    let digit = Span::styled(
+        toggled_panel.superscript_digit().to_string(),
+        theme::panel_digit(),
+    );
     title.spans.splice(0..0, [Span::raw(" "), digit]);
     panel(title, border_colour)
 }
