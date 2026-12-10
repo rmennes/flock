@@ -12,6 +12,23 @@ pub struct CommandLine {
     pub args: Vec<String>,
 }
 
+/// The host platform, an input so both branches of platform-specific steps are testable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    MacOs,
+    Other,
+}
+
+impl Platform {
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Other
+        }
+    }
+}
+
 impl CommandLine {
     pub fn new<I, S>(program: impl Into<String>, args: I) -> Self
     where
@@ -27,6 +44,15 @@ impl CommandLine {
     /// `open -b <bundle_id>`: brings the app to the front, launching it if needed.
     pub fn activate_app(bundle_id: &str) -> Self {
         Self::new("open", ["-b", bundle_id])
+    }
+
+    /// Activates the app on macOS. Elsewhere there is no `open -b`, and the CLI focus
+    /// commands that precede it have already done the useful work, so the step is skipped.
+    pub fn activate_app_on(bundle_id: &str, platform: Platform) -> Option<Self> {
+        match platform {
+            Platform::MacOs => Some(Self::activate_app(bundle_id)),
+            Platform::Other => None,
+        }
     }
 
     /// `open -b <bundle_id> <path>`: hands `path` to the app, which brings its window forward.
@@ -116,6 +142,22 @@ mod tests {
             .expect_err("program is missing");
 
         assert_eq!(error.to_string(), "running flock-test-program");
+    }
+
+    #[test]
+    fn activate_app_on_macos_runs_open() {
+        assert_eq!(
+            CommandLine::activate_app_on("com.example.app", Platform::MacOs),
+            Some(CommandLine::new("open", ["-b", "com.example.app"]))
+        );
+    }
+
+    #[test]
+    fn activate_app_on_other_platforms_is_skipped() {
+        assert_eq!(
+            CommandLine::activate_app_on("com.example.app", Platform::Other),
+            None
+        );
     }
 
     #[test]

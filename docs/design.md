@@ -97,7 +97,7 @@ Jumping is two steps. First, flock **locates** the agent once: it reads the proc
 - **iTerm2**: matched on the controlling TTY.
 - **Desktop apps** (Claude Desktop, SDK hosts): the owning app is activated as a best effort.
 
-Bringing an app to the front uses the macOS `open` command. That step is part of the Rex and cmux jumps too, so those two work fully on macOS only. tmux uses its own commands and works wherever tmux does.
+Bringing an app to the front uses the macOS `open` command. The Rex and cmux jumps end with that step on macOS and skip it elsewhere, since their own CLIs have already focused the pane, so they work on Linux too. JetBrains, iTerm2 and desktop-app jumps need macOS. tmux uses its own commands and works wherever tmux does.
 
 Sessions with no reachable window, such as headless SDK workers, are marked as non-jumpable instead of failing silently.
 
