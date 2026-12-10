@@ -7,6 +7,7 @@ mod footer;
 mod format;
 mod header;
 mod help_popup;
+mod history_view;
 mod layout;
 mod search_bar;
 mod session_table;
@@ -24,7 +25,9 @@ const HEADER_ROWS: u16 = 1;
 const FOOTER_ROWS: u16 = 1;
 
 pub fn render(frame: &mut Frame, app: &App) {
-    if app.detail_view().is_some() {
+    if app.history().is_some() {
+        history_view::render(frame, app);
+    } else if app.detail_view().is_some() {
         detail_view::render(frame, app);
     } else {
         render_dashboard(frame, app);

@@ -8,6 +8,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
 use crate::app::{App, JumpRequest};
+use crate::history::{self, ResolvedTranscript};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
 use crate::ui;
@@ -22,6 +23,7 @@ enum LoopEvent {
     SessionsChanged,
     WatchFailed(notify::Error),
     JumpFinished(anyhow::Result<JumpOutcome>),
+    HistoryResolved(Vec<ResolvedTranscript>),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -64,6 +66,12 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
         if let Some(request) = app.take_jump_request() {
             run_jump_in_background(request, sender.clone());
         }
+        if let Some(load) = app.take_history_load() {
+            let sender = sender.clone();
+            history::loader::spawn(load, move |chunk| {
+                sender.send(LoopEvent::HistoryResolved(chunk)).is_ok()
+            });
+        }
         if let Some(request) = app.take_kill_request() {
             let result = kill::terminate(request.pid, &request.process_start_time);
             app.finish_kill(&request, result);
@@ -101,6 +109,7 @@ fn handle_next_event(
         }
         Ok(LoopEvent::WatchFailed(error)) => app.report_watch_error(&error.into()),
         Ok(LoopEvent::JumpFinished(outcome)) => app.finish_jump(outcome),
+        Ok(LoopEvent::HistoryResolved(chunk)) => app.apply_history_chunk(chunk),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)

@@ -1,6 +1,7 @@
 mod columns;
 mod folding;
 mod grouping;
+mod history;
 mod panel_visibility;
 mod rows;
 mod sorting;
@@ -32,6 +33,7 @@ use crate::search::{QueryInput, Searcher, SessionMatch};
 use crate::seen::SeenStore;
 use folding::{FoldKey, FoldState};
 use grouping::RepositoryResolver;
+use history::HistoryState;
 use rows::RowSource;
 
 const ACTION_STATUS_LIFETIME: Duration = Duration::from_secs(5);
@@ -63,6 +65,7 @@ pub struct App {
     is_copy_menu_open: bool,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
+    history: HistoryState,
     refresh_error: Option<String>,
     watch_error: Option<String>,
     /// `Some` while unread tracking is on and its file loaded.
@@ -157,6 +160,7 @@ impl App {
             is_copy_menu_open: false,
             open_command: None,
             requested_action: None,
+            history: HistoryState::default(),
             detail_viewport: DetailViewport::default(),
             refresh_error: None,
             watch_error: None,
@@ -289,6 +293,8 @@ impl App {
             self.handle_copy_menu_key(key);
         } else if self.is_help_open {
             self.handle_help_key(key);
+        } else if self.history.screen.is_some() {
+            self.handle_history_key(key);
         } else if self.detail_view.is_some() {
             self.handle_detail_view_key(key);
         } else if self.search_query.is_some() {
@@ -574,6 +580,7 @@ impl App {
             KeyCode::Char('o') => self.open_selected_directory(),
             KeyCode::Char('O') => self.open_selected_pull_request(),
             KeyCode::Char('y') => self.open_copy_menu(),
+            KeyCode::Char('H') => self.open_history(),
             KeyCode::Char(typed) => {
                 if let Some(panel) = Panel::from_digit(typed) {
                     self.toggle_panel(panel);

@@ -3,6 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cost_ledger::{CostLedger, Day};
+use crate::history::{EndedSession, Ending, HistoryRow, RowState, TranscriptFile};
 use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
     ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
@@ -252,6 +253,76 @@ pub fn observed_cost_ledger() -> CostLedger {
         })
         .collect();
     CostLedger::in_memory(today.days_before(11), &daily_costs)
+}
+
+/// Five ended sessions covering each way a transcript can end, plus one still loading.
+pub fn history_rows() -> Vec<HistoryRow> {
+    const HOUR_MILLIS: u64 = 60 * MINUTE_MILLIS;
+    let now = now_millis();
+    let ended_session = |hours_ago: u64, minutes_long: u64, ending: Ending| EndedSession {
+        started_at: Some(EpochMillis(
+            now - hours_ago * HOUR_MILLIS - minutes_long * MINUTE_MILLIS,
+        )),
+        ended_at: Some(EpochMillis(now - hours_ago * HOUR_MILLIS)),
+        ending: Some(ending),
+        ..EndedSession::default()
+    };
+    let row = |session_id: &str, hours_ago: u64, state: RowState| HistoryRow {
+        file: TranscriptFile {
+            path: format!("/demo/{session_id}.jsonl").into(),
+            session_id: session_id.into(),
+            modified_at: EpochMillis(now - hours_ago * HOUR_MILLIS),
+        },
+        state,
+    };
+    vec![
+        row(
+            "5e1f0a62-webapp",
+            2,
+            RowState::Loaded(EndedSession {
+                title: Some("Add rate limiting to the API".into()),
+                first_prompt: Some("Our public endpoints have no rate limiting, add it".into()),
+                last_answer: Some(
+                    "Rate limiting is in place: 100 requests per minute per API key, with a \
+                     429 and a Retry-After header beyond that."
+                        .into(),
+                ),
+                directory: Some("/work/acme/webapp".into()),
+                branch: Some("feat/rate-limit".into()),
+                pr_url: Some("https://github.com/acme/webapp/pull/491".into()),
+                ..ended_session(2, 48, Ending::Finished)
+            }),
+        ),
+        row(
+            "b7c3d915-flock",
+            5,
+            RowState::Loaded(EndedSession {
+                first_prompt: Some("Why does the table flicker when I resize the window?".into()),
+                last_answer: Some("The redraw clears the area before the layout settles.".into()),
+                directory: Some("/work/rmennes/flock".into()),
+                branch: Some("main".into()),
+                ..ended_session(5, 12, Ending::Interrupted)
+            }),
+        ),
+        row(
+            "91ad44e0-pipeline",
+            27,
+            RowState::Loaded(EndedSession {
+                title: Some("Backfill the events table".into()),
+                first_prompt: Some("Backfill events from the last quarter".into()),
+                last_answer: Some("Starting the backfill for October.".into()),
+                directory: Some("/work/acme/pipeline".into()),
+                branch: Some("fix/backfill".into()),
+                ..ended_session(27, 95, Ending::Errored)
+            }),
+        ),
+        row(
+            "0f2a8b37-docs",
+            50,
+            RowState::Unreadable("permission denied (os error 13)".into()),
+        ),
+        row("c4d6e1f8-loading", 71, RowState::Loading),
+    ]
 }
 
 fn webapp_subagents(now: u64) -> Vec<Subagent> {

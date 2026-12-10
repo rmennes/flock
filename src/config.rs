@@ -1,8 +1,8 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
 //! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
 //! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
-//! whether to `track_unread` and `track_cost`, and under `[panels]` which dashboard panels to `hide`. flock
-//! only reads it.
+//! whether to `track_unread` and `track_cost`, and under `[panels]` which dashboard panels to `hide`, and how far back the
+//! `history_days` and `history_limit` of the history screen reach. flock only reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -13,9 +13,11 @@ use serde::Deserialize;
 
 use crate::actions::OpenCommandTemplate;
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
+use crate::history::HistoryWindow;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
+    pub history: HistoryWindow,
     pub view: ViewMode,
     pub sort: SortColumn,
     pub columns: EnabledColumns,
@@ -46,6 +48,8 @@ struct ConfigFile {
     track_cost: bool,
     #[serde(default)]
     actions: ActionsTable,
+    history_days: Option<u64>,
+    history_limit: Option<usize>,
 }
 
 #[derive(Default, Deserialize)]
@@ -105,6 +109,7 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         track_unread: file.track_unread,
         track_cost: file.track_cost,
         open_command: parse_open_command(&file.actions)?,
+        history: parse_history_window(&file)?,
     })
 }
 
@@ -119,6 +124,19 @@ fn parse_open_command(table: &ActionsTable) -> anyhow::Result<Option<OpenCommand
     let parsed =
         OpenCommandTemplate::parse(template).context("invalid value for `actions.open_command`")?;
     Ok(Some(parsed))
+}
+
+fn parse_history_window(file: &ConfigFile) -> anyhow::Result<HistoryWindow> {
+    let defaults = HistoryWindow::default();
+    let days = file.history_days.unwrap_or(defaults.days);
+    let limit = file.history_limit.unwrap_or(defaults.limit);
+    if days == 0 {
+        bail!("`history_days` must be at least 1");
+    }
+    if limit == 0 {
+        bail!("`history_limit` must be at least 1");
+    }
+    Ok(HistoryWindow { days, limit })
 }
 
 fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
@@ -190,6 +208,41 @@ mod tests {
 
     fn error_message(text: &str) -> String {
         format!("{:#}", parse(text).expect_err("config is rejected"))
+    }
+
+    #[test]
+    fn history_defaults_to_seven_days_and_a_hundred_sessions() {
+        let config = parse("").expect("empty config parses");
+
+        assert_eq!(
+            config.history,
+            HistoryWindow {
+                days: 7,
+                limit: 100
+            }
+        );
+    }
+
+    #[test]
+    fn history_days_and_limit_can_be_set() {
+        let config = parse("history_days = 30\nhistory_limit = 20\n").expect("config parses");
+
+        assert_eq!(
+            config.history,
+            HistoryWindow {
+                days: 30,
+                limit: 20
+            }
+        );
+    }
+
+    #[test]
+    fn a_zero_history_window_names_the_key() {
+        for key in ["history_days", "history_limit"] {
+            let message = error_message(&format!("{key} = 0"));
+
+            assert!(message.contains(&format!("`{key}`")), "{message}");
+        }
     }
 
     #[test]

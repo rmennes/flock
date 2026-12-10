@@ -53,6 +53,7 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
             binding("o", "open its directory with [actions] open_command"),
             binding("O", "open its pull request in the browser"),
             binding("y", "copy its path, branch, PR URL or cd command"),
+            binding("H", "browse sessions that have ended"),
         ],
     },
     KeyGroup {
@@ -100,6 +101,27 @@ const DETAIL_KEY_GROUPS: &[KeyGroup] = &[
     },
 ];
 
+const HISTORY_KEY_GROUPS: &[KeyGroup] = &[
+    KeyGroup {
+        title: "Navigate",
+        bindings: &[
+            binding("j/k  ↑/↓", "move the selection"),
+            binding("g/G", "jump to the first / last session"),
+        ],
+    },
+    KeyGroup {
+        title: "Sessions",
+        bindings: &[binding("y", "copy the command that resumes the session")],
+    },
+    KeyGroup {
+        title: "Other",
+        bindings: &[
+            binding("esc  q  H", "back to the dashboard"),
+            binding("?", "close this help"),
+        ],
+    },
+];
+
 pub fn render(frame: &mut Frame, app: &App) {
     let lines = help_lines(app);
     let content_width = lines.iter().map(Line::width).max().unwrap_or(0);
@@ -117,7 +139,9 @@ pub fn render(frame: &mut Frame, app: &App) {
 }
 
 fn help_lines(app: &App) -> Vec<Line<'static>> {
-    let groups = if app.detail_view().is_some() {
+    let groups = if app.history().is_some() {
+        HISTORY_KEY_GROUPS
+    } else if app.detail_view().is_some() {
         DETAIL_KEY_GROUPS
     } else {
         BROWSE_KEY_GROUPS
