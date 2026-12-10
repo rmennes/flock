@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 const READ_BUFFER_BYTES: usize = 256 * 1024;
 
 /// Receives the lines of a JSONL file as a [`JsonlFollower`] reads them.
-pub trait LineSink {
+pub(super) trait LineSink {
     fn apply_line(&mut self, line: &[u8]);
 
     /// Forgets everything applied so far, because the file was rewritten.
@@ -14,14 +14,14 @@ pub trait LineSink {
 
 /// Follows an append-only JSONL file, reading only what was appended since the previous call.
 #[derive(Debug)]
-pub struct JsonlFollower {
+pub(super) struct JsonlFollower {
     path: PathBuf,
     offset: u64,
     partial_line: Vec<u8>,
 }
 
 impl JsonlFollower {
-    pub fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf) -> Self {
         Self {
             path,
             offset: 0,
@@ -29,14 +29,14 @@ impl JsonlFollower {
         }
     }
 
-    pub fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.path
     }
 
     /// Streams each complete line appended since the last call into `sink`, one line in
     /// memory at a time. A trailing line without its newline waits for the next call. A file
     /// that shrank was rewritten, so the sink is reset and the file is read from the start.
-    pub fn read_appended(&mut self, sink: &mut impl LineSink) -> io::Result<()> {
+    pub(super) fn read_appended(&mut self, sink: &mut impl LineSink) -> io::Result<()> {
         let file = File::open(&self.path)?;
         let file_length = file.metadata()?.len();
         if file_length < self.offset {

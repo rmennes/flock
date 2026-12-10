@@ -8,7 +8,12 @@ use crate::search::QueryInput;
 const PROMPT: &str = "/";
 const RENAME_PROMPT: &str = "nickname: ";
 
-pub fn render(frame: &mut Frame, area: Rect, query: &QueryInput, (shown, total): (usize, usize)) {
+pub(super) fn render(
+    frame: &mut Frame,
+    area: Rect,
+    query: &QueryInput,
+    (shown, total): (usize, usize),
+) {
     let match_count = format!(" {shown}/{total} ");
     let [query_area, count_area] = Layout::horizontal([
         Constraint::Fill(1),
@@ -23,7 +28,7 @@ pub fn render(frame: &mut Frame, area: Rect, query: &QueryInput, (shown, total):
     frame.set_cursor_position(cursor_position(query_area, PROMPT, query));
 }
 
-pub fn render_rename(frame: &mut Frame, area: Rect, nickname: &QueryInput) {
+pub(super) fn render_rename(frame: &mut Frame, area: Rect, nickname: &QueryInput) {
     frame.render_widget(
         Line::from(vec![RENAME_PROMPT.bold(), nickname.text().into()]),
         area,

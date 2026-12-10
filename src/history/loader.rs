@@ -4,7 +4,7 @@ use std::thread;
 use super::ended_session::{EndedSession, read_ended_session};
 use super::listing::TranscriptFile;
 
-pub const CHUNK_SIZE: usize = 20;
+pub(crate) const CHUNK_SIZE: usize = 20;
 
 /// What the background worker needs: the transcripts to read, newest first, and the
 /// number of rows the screen has asked to see resolved.
@@ -23,7 +23,7 @@ pub struct ResolvedTranscript {
 /// Reads transcripts in chunks of [`CHUNK_SIZE`], newest first, and pauses once the demanded
 /// rows are done until more are demanded. `deliver` returns false when nobody listens any
 /// more, which ends the worker, as does the screen dropping its demand sender.
-pub fn spawn(
+pub(crate) fn spawn(
     load: HistoryLoad,
     mut deliver: impl FnMut(Vec<ResolvedTranscript>) -> bool + Send + 'static,
 ) {

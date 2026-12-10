@@ -60,7 +60,7 @@ const TOOL_ARGUMENT_KEYS: [&str; 9] = [
 
 /// What flock needs from a session transcript, kept current as lines are appended.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct TranscriptSummary {
+pub(crate) struct TranscriptSummary {
     pub git_branch: Option<String>,
     pub version: Option<String>,
     pub first_prompt: Option<String>,
@@ -112,7 +112,7 @@ impl Default for LastAnswer {
 
 impl TranscriptSummary {
     /// The most recent tool call that has no result yet, e.g. `Edit src/main.rs`.
-    pub fn current_task(&self) -> Option<&str> {
+    pub(crate) fn current_task(&self) -> Option<&str> {
         self.pending_tools
             .last()
             .map(|tool| tool.description.as_str())
@@ -120,7 +120,7 @@ impl TranscriptSummary {
 
     /// Main-thread tool calls with no result yet, except those that spawn a subagent: the
     /// spawning call stays open while the subagent runs, and no prompt is waiting on it.
-    pub fn pending_requests(&self) -> Vec<PendingRequest> {
+    pub(crate) fn pending_requests(&self) -> Vec<PendingRequest> {
         self.pending_tools
             .iter()
             .map(|tool| &tool.request)
@@ -130,11 +130,11 @@ impl TranscriptSummary {
     }
 
     /// Whether a background command or async agent has started and not yet reported back.
-    pub fn has_background_work(&self) -> bool {
+    pub(crate) fn has_background_work(&self) -> bool {
         !self.background_task_ids.is_empty()
     }
 
-    pub fn activity(&self) -> TranscriptActivity {
+    pub(crate) fn activity(&self) -> TranscriptActivity {
         if !self.pending_tools.is_empty() {
             return TranscriptActivity::ToolPending;
         }
@@ -148,7 +148,7 @@ impl TranscriptSummary {
     }
 
     /// A title the user set wins over the generated one, which wins over the agent's name.
-    pub fn title(&self) -> Option<&str> {
+    pub(crate) fn title(&self) -> Option<&str> {
         preferred_title(
             self.titles.custom.as_deref(),
             self.titles.generated.as_deref(),
@@ -157,33 +157,33 @@ impl TranscriptSummary {
     }
 
     /// Lines that were not blank but could not be parsed as a transcript entry.
-    pub fn skipped_lines(&self) -> usize {
+    pub(crate) fn skipped_lines(&self) -> usize {
         self.skipped_lines
     }
 
     /// Main-thread usage only; subagent transcripts are separate files.
-    pub fn usage(&self) -> &UsageTotals {
+    pub(crate) fn usage(&self) -> &UsageTotals {
         self.usage.totals()
     }
 
     /// How many tokens the model read for the latest main-thread reply, or the size the
     /// context was compacted to since.
-    pub fn context_tokens(&self) -> Option<u64> {
+    pub(crate) fn context_tokens(&self) -> Option<u64> {
         self.context_tokens
     }
 
     /// Total tokens of each recent main-thread reply, oldest first.
-    pub fn recent_turn_tokens(&self) -> Vec<u64> {
+    pub(crate) fn recent_turn_tokens(&self) -> Vec<u64> {
         self.recent_turn_tokens.iter().copied().collect()
     }
 
     /// The text of the latest main-thread reply that had any, truncated to a few KB.
-    pub fn last_answer(&self) -> Option<&str> {
+    pub(crate) fn last_answer(&self) -> Option<&str> {
         Some(self.last_answer.text.as_str()).filter(|text| !text.is_empty())
     }
 
     /// The tail of the main-thread conversation, oldest first.
-    pub fn recent_chat(&self) -> Vec<ChatEntry> {
+    pub(crate) fn recent_chat(&self) -> Vec<ChatEntry> {
         self.chat.entries()
     }
 
@@ -505,28 +505,28 @@ pub(crate) fn single_line_excerpt(text: &str, max_chars: usize) -> String {
 /// Follows one transcript file. The first read streams the whole file once, so cumulative
 /// totals are complete; later reads parse only what was appended.
 #[derive(Debug)]
-pub struct TranscriptTail {
+pub(crate) struct TranscriptTail {
     follower: JsonlFollower,
     summary: TranscriptSummary,
 }
 
 impl TranscriptTail {
-    pub fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         Self {
             follower: JsonlFollower::new(path),
             summary: TranscriptSummary::default(),
         }
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.follower.path()
     }
 
-    pub fn summary(&self) -> &TranscriptSummary {
+    pub(crate) fn summary(&self) -> &TranscriptSummary {
         &self.summary
     }
 
-    pub fn read_appended(&mut self) -> io::Result<()> {
+    pub(crate) fn read_appended(&mut self) -> io::Result<()> {
         self.follower.read_appended(&mut self.summary)
     }
 }

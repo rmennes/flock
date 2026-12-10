@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use crate::model::Attention;
 
-pub use delivery::{Delivery, split_command};
+pub(crate) use delivery::{Delivery, split_command};
 pub use notifier::{Notifier, PendingNotification};
-pub use planner::{Notification, NotificationPlanner};
+pub(crate) use planner::{Notification, NotificationPlanner};
 
 /// The states a session can be notified about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

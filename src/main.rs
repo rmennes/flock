@@ -3,14 +3,9 @@ use std::io::{self, Write};
 use anyhow::Context;
 use clap::Parser;
 
-use flock::app::{App, ViewMode};
-use flock::config::{self, Config};
-use flock::cost_ledger;
-use flock::marks::{self, MarksStore};
-use flock::notify::Notifier;
-use flock::provider::{self, Provider};
-use flock::seen;
-use flock::tui;
+use flock::api::config::{self, Config};
+use flock::api::{App, MarksStore, Notifier, Provider, ViewMode};
+use flock::api::{cost_ledger, marks, provider, seen, tui};
 
 /// See which AI coding agents are running, what they are doing, and which are waiting for you.
 #[derive(Parser)]

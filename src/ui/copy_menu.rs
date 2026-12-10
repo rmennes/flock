@@ -11,7 +11,7 @@ use crate::app::App;
 const BORDER_COLOUR: Color = Color::Cyan;
 const POPUP_PADDING: u16 = 4;
 
-pub fn render(frame: &mut Frame, app: &App) {
+pub(super) fn render(frame: &mut Frame, app: &App) {
     let lines: Vec<Line> = CopyTarget::ALL
         .into_iter()
         .map(|target| entry_line(target, app.can_copy(target)))

@@ -5,11 +5,11 @@ use anyhow::Context;
 
 /// Start times of running processes, keyed by PID, as `ps -o lstart=` prints them in UTC.
 #[derive(Debug, Default)]
-pub struct ProcessStartTimes(HashMap<u32, String>);
+pub(crate) struct ProcessStartTimes(HashMap<u32, String>);
 
 /// A running process told apart from later processes that reuse its PID.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ProcessIdentity {
+pub(crate) struct ProcessIdentity {
     pub pid: u32,
     pub start_time: String,
 }
@@ -17,7 +17,7 @@ pub struct ProcessIdentity {
 impl ProcessStartTimes {
     /// Lists every running process with one `ps` call. Selecting PIDs with `ps -p` instead
     /// would make a single out-of-range PID in a stale session file fail the whole call.
-    pub fn of_running_processes() -> anyhow::Result<Self> {
+    pub(crate) fn of_running_processes() -> anyhow::Result<Self> {
         // Claude Code records procStart in UTC with the C locale's day and month names.
         let output = Command::new("ps")
             .args(["-A", "-o", "pid=,lstart="])
@@ -48,7 +48,11 @@ impl ProcessStartTimes {
 
     /// Identifies the running process `pid`, or `None` when it is gone or, if the session
     /// file recorded a start time, a later process reused the PID.
-    pub fn identify(&self, pid: u32, recorded_start: Option<&str>) -> Option<ProcessIdentity> {
+    pub(crate) fn identify(
+        &self,
+        pid: u32,
+        recorded_start: Option<&str>,
+    ) -> Option<ProcessIdentity> {
         let observed_start = self.0.get(&pid)?;
         if recorded_start.is_some_and(|recorded| normalize_whitespace(recorded) != *observed_start)
         {

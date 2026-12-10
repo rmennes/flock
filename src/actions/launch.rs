@@ -40,7 +40,7 @@ impl OpenCommandTemplate {
 
 /// Only web URLs are handed to the opener, so a value starting with `-` can never act as an
 /// option.
-pub fn open_in_browser_command(url: &str) -> anyhow::Result<CommandLine> {
+pub(crate) fn open_in_browser_command(url: &str) -> anyhow::Result<CommandLine> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         bail!("not a web URL: {url}");
     }
@@ -54,7 +54,7 @@ pub fn open_in_browser_command(url: &str) -> anyhow::Result<CommandLine> {
 
 /// Starts the command without a shell and without waiting for it, with no access to the
 /// terminal flock draws on.
-pub fn launch_detached(command: &CommandLine) -> anyhow::Result<()> {
+pub(super) fn launch_detached(command: &CommandLine) -> anyhow::Result<()> {
     let mut child = Command::new(&command.program)
         .args(&command.args)
         .stdin(Stdio::null())

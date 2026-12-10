@@ -29,7 +29,7 @@ const TABLE_TITLE: &str = " ended sessions ";
 const LOADING: &str = "loading…";
 const INFERRED_NOTE: &str = "inferred from the transcript's last entry";
 
-pub fn viewport(frame_area: Rect) -> Viewport {
+pub(super) fn viewport(frame_area: Rect) -> Viewport {
     let [_, table_area, ..] = split_screen(frame_area, 0);
     let inner = panel(TABLE_TITLE, BORDER_COLOUR).inner(table_area);
     Viewport {
@@ -49,7 +49,7 @@ fn split_screen(area: Rect, query_bar_height: u16) -> [Rect; 5] {
     .areas(area)
 }
 
-pub fn render(frame: &mut Frame, app: &App) {
+pub(super) fn render(frame: &mut Frame, app: &App) {
     let Some(screen) = app.history() else {
         return;
     };

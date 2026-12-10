@@ -22,8 +22,8 @@ struct MarksFile {
     nicknames: BTreeMap<String, String>,
 }
 
-/// Pins are keyed by [`session_key`] or by the key of a project or host group; nicknames by
-/// [`session_key`].
+/// Pins are keyed by `session_key` or by the key of a project or host group; nicknames by
+/// `session_key`.
 #[derive(Debug, Default)]
 pub struct MarksStore {
     path: Option<PathBuf>,
@@ -31,7 +31,7 @@ pub struct MarksStore {
     nicknames: BTreeMap<String, String>,
 }
 
-pub fn session_key(session_id: &str) -> String {
+pub(crate) fn session_key(session_id: &str) -> String {
     format!("{SESSION_KEY_PREFIX}{session_id}")
 }
 

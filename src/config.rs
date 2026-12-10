@@ -105,7 +105,7 @@ pub fn load() -> anyhow::Result<Config> {
     }
 }
 
-pub fn load_from(path: &Path) -> anyhow::Result<Config> {
+pub(crate) fn load_from(path: &Path) -> anyhow::Result<Config> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),

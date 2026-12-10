@@ -1,16 +1,16 @@
-pub const TRUNCATION_MARKER: char = '…';
+pub(crate) const TRUNCATION_MARKER: char = '…';
 
 /// Display text that stops growing at a byte limit and then ends in [`TRUNCATION_MARKER`].
 /// Control characters are dropped, except newlines; a tab becomes a space.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CappedText {
+pub(crate) struct CappedText {
     text: String,
     max_bytes: usize,
     is_truncated: bool,
 }
 
 impl CappedText {
-    pub fn new(max_bytes: usize) -> Self {
+    pub(crate) fn new(max_bytes: usize) -> Self {
         Self {
             text: String::new(),
             max_bytes,
@@ -18,15 +18,15 @@ impl CappedText {
         }
     }
 
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.text
     }
 
-    pub fn is_truncated(&self) -> bool {
+    pub(crate) fn is_truncated(&self) -> bool {
         self.is_truncated
     }
 
-    pub fn push_str(&mut self, addition: &str) {
+    pub(crate) fn push_str(&mut self, addition: &str) {
         if self.is_truncated {
             return;
         }

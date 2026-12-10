@@ -5,7 +5,7 @@ const SECONDS_PER_DAY: i64 = 86_400;
 
 /// Parses the UTC timestamps Claude Code writes on transcript lines, such as
 /// `2026-12-07T14:48:13.568Z`.
-pub fn parse_utc_timestamp(text: &str) -> Option<EpochMillis> {
+pub(crate) fn parse_utc_timestamp(text: &str) -> Option<EpochMillis> {
     let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
     let days = parse_days_since_epoch(date)?;
     let (clock, fraction) = time.split_once('.').unwrap_or((time, ""));

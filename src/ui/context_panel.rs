@@ -13,7 +13,7 @@ const NAME_WIDTH: usize = 14;
 const PERCENT_WIDTH: usize = 5;
 const BORDER_COLOUR: Color = Color::Magenta;
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let block = numbered_panel(Panel::Context, " context · cmp% ctx% ", BORDER_COLOUR);
     let inner = block.inner(area);
     frame.render_widget(block, area);

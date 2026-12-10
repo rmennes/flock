@@ -5,7 +5,7 @@ use serde::Deserialize;
 /// The per-process file Claude Code keeps at `<config root>/sessions/<pid>.json`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionFile {
+pub(super) struct SessionFile {
     pub pid: u32,
     pub session_id: String,
     pub cwd: PathBuf,
@@ -21,7 +21,7 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
-    pub fn parse(json: &str) -> serde_json::Result<Self> {
+    pub(super) fn parse(json: &str) -> serde_json::Result<Self> {
         serde_json::from_str(json)
     }
 }

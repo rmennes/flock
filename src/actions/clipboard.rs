@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 
 use crate::jump::CommandLine;
 
-pub fn copy(text: &str) -> anyhow::Result<()> {
+pub(super) fn copy(text: &str) -> anyhow::Result<()> {
     let tool = find_tool(&candidate_tools(), is_on_path)?;
     copy_with(&tool, text)
 }

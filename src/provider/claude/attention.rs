@@ -3,7 +3,7 @@ use crate::model::{Attention, AttentionSource};
 /// What the transcript says the session was last doing, for sessions that do not report
 /// their own status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TranscriptActivity {
+pub(crate) enum TranscriptActivity {
     ToolPending,
     AwaitingReply,
     /// The turn is over, but a background command or async agent has not reported back.
@@ -12,7 +12,7 @@ pub enum TranscriptActivity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Assessment {
+pub(super) struct Assessment {
     pub attention: Attention,
     pub source: AttentionSource,
     pub waiting_reason: Option<String>,
@@ -25,7 +25,7 @@ const PERMISSION_REASONS: [&str; 3] = ["permission prompt", "sandbox request", "
 /// A recognised reported status wins, except that `idle` is overridden while background work
 /// is still running: Claude Code reports `idle` as soon as the turn ends and has no field for
 /// the tasks it is still waiting on. The transcript is otherwise only a fallback.
-pub fn assess_attention(
+pub(super) fn assess_attention(
     status: Option<&str>,
     waiting_for: Option<&str>,
     activity: TranscriptActivity,

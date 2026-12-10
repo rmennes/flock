@@ -11,14 +11,14 @@ use std::{fs, io, process};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::civil_date::{checked_days_from_civil, civil_from_days, days_from_civil};
+use crate::civil_date::{checked_days_from_civil, civil_from_days};
 use crate::model::{EpochMillis, Session};
 use crate::seen;
 
 const FORMAT_VERSION: u32 = 1;
 const FILE_NAME: &str = "observed_cost.json";
 const MILLIS_PER_DAY: u64 = 86_400_000;
-pub const WINDOW_DAYS: i64 = 30;
+pub(crate) const WINDOW_DAYS: i64 = 30;
 const MONTH_NAMES: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -32,8 +32,9 @@ impl Day {
         Self((EpochMillis::now().0 / MILLIS_PER_DAY) as i64)
     }
 
+    #[cfg(test)]
     pub fn from_ymd(year: i64, month: i64, day: i64) -> Self {
-        Self(days_from_civil(year, month, day))
+        Self(crate::civil_date::days_from_civil(year, month, day))
     }
 
     pub fn days_before(self, days: i64) -> Self {
@@ -123,7 +124,7 @@ pub struct CostSummary {
 }
 
 #[derive(Debug)]
-pub struct CostLedger {
+pub(crate) struct CostLedger {
     path: Option<PathBuf>,
     since: Day,
     days: BTreeMap<Day, DayCost>,
@@ -133,7 +134,7 @@ pub struct CostLedger {
 impl CostLedger {
     /// A missing file starts an empty ledger today; an unreadable or invalid one is an
     /// error, so a damaged file is never overwritten unnoticed.
-    pub fn load(path: PathBuf, today: Day) -> anyhow::Result<Self> {
+    pub(crate) fn load(path: PathBuf, today: Day) -> anyhow::Result<Self> {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -156,8 +157,9 @@ impl CostLedger {
         })
     }
 
+    #[cfg(any(test, feature = "demo-support"))]
     /// A ledger that is never written, holding the given costs.
-    pub fn in_memory(since: Day, daily_costs: &[(Day, f64)]) -> Self {
+    pub(crate) fn in_memory(since: Day, daily_costs: &[(Day, f64)]) -> Self {
         let days = daily_costs
             .iter()
             .map(|&(day, cost_usd)| {
@@ -181,7 +183,7 @@ impl CostLedger {
     /// Adds to `today` what each session has cost since it was last seen. A session seen
     /// for the first time only sets its starting point, so cost from before flock watched
     /// it is not counted. Returns whether anything changed and needs saving.
-    pub fn record(&mut self, sessions: &[Session], today: Day) -> bool {
+    pub(crate) fn record(&mut self, sessions: &[Session], today: Day) -> bool {
         let mut has_changed = false;
         for session in sessions {
             has_changed |= match session.estimated_cost_usd {
@@ -223,7 +225,7 @@ impl CostLedger {
         has_changed
     }
 
-    pub fn summary(&self, today: Day) -> CostSummary {
+    pub(crate) fn summary(&self, today: Day) -> CostSummary {
         let window_days = self.days.range(window_start(today)..=today);
         let total_usd = window_days.clone().map(|(_, day)| day.cost_usd).sum();
         let has_unpriced_usage = window_days
@@ -238,7 +240,7 @@ impl CostLedger {
     }
 
     /// Drops what has left the window, then writes the file atomically.
-    pub fn save(&mut self, today: Day) -> anyhow::Result<()> {
+    pub(crate) fn save(&mut self, today: Day) -> anyhow::Result<()> {
         let Some(path) = self.path.as_ref() else {
             return Ok(());
         };

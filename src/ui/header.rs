@@ -12,10 +12,10 @@ use crate::model::Session;
 
 const SEPARATOR: &str = " · ";
 /// A tiny V formation of birds, flock's mark.
-pub const MARK: &str = "ᵛᵥᵛ";
+pub(super) const MARK: &str = "ᵛᵥᵛ";
 const ACCENT_COLOUR: Color = Color::Cyan;
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inbox_count = app.inbox_count();
     let inbox = format!("{inbox_count} need you");
     let inbox = if inbox_count > 0 {
@@ -83,7 +83,7 @@ fn format_cost(total_usd: f64, is_lower_bound: bool) -> String {
 
 /// Sums the costs that are known. A `+` marks the sum as a lower bound when a session has
 /// used tokens at a price flock does not know.
-pub fn total_cost(sessions: &[&Session]) -> String {
+pub(super) fn total_cost(sessions: &[&Session]) -> String {
     let known_costs: Vec<f64> = sessions
         .iter()
         .filter_map(|session| session.estimated_cost_usd)

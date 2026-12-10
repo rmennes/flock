@@ -10,7 +10,7 @@ const METER_CELL: &str = "■";
 const WARNING_PERCENT: f64 = 80.0;
 const CRITICAL_PERCENT: f64 = 90.0;
 
-pub struct GraphLayer<'a> {
+pub(super) struct GraphLayer<'a> {
     pub values: &'a [u64],
     pub colour: Color,
 }
@@ -19,7 +19,7 @@ pub struct GraphLayer<'a> {
 /// scaled to the largest stack. Layers stack bottom to top in the order given; a cell takes
 /// the colour of the layer holding its highest dot. Rows are returned top first, and older
 /// samples are padded with zero so the graph grows in from the right.
-pub fn stacked_braille_graph(
+pub(super) fn stacked_braille_graph(
     layers: &[GraphLayer],
     width: usize,
     height: usize,
@@ -127,7 +127,7 @@ fn braille_cell(left_height: usize, right_height: usize, lowest_dot: usize) -> c
     char::from_u32(pattern).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
-pub fn meter(percent: f64, width: usize, colour: Color) -> Vec<Span<'static>> {
+pub(super) fn meter(percent: f64, width: usize, colour: Color) -> Vec<Span<'static>> {
     let filled = ((percent.clamp(0.0, 100.0) / 100.0) * width as f64).round() as usize;
     vec![
         Span::styled(METER_CELL.repeat(filled), Style::new().fg(colour)),
@@ -138,7 +138,7 @@ pub fn meter(percent: f64, width: usize, colour: Color) -> Vec<Span<'static>> {
     ]
 }
 
-pub fn context_colour(percent: f64) -> Color {
+pub(super) fn context_colour(percent: f64) -> Color {
     if percent >= CRITICAL_PERCENT {
         return Color::Red;
     }

@@ -6,7 +6,7 @@ use super::usage::ReplyTokens;
 
 const TOKENS_PER_MILLION: f64 = 1_000_000.0;
 const STANDARD_CONTEXT_WINDOW: u64 = 200_000;
-pub const EXTENDED_CONTEXT_WINDOW: u64 = 1_000_000;
+pub(super) const EXTENDED_CONTEXT_WINDOW: u64 = 1_000_000;
 const WINDOW_SIZES_ASCENDING: [u64; 2] = [STANDARD_CONTEXT_WINDOW, EXTENDED_CONTEXT_WINDOW];
 const EXTENDED_CONTEXT_MARKER: &str = "[1m]";
 const SNAPSHOT_DATE_DIGITS: usize = 8;
@@ -145,7 +145,7 @@ const KNOWN_MODELS: [KnownModel; 16] = [
 ];
 
 /// What one reply's tokens cost at list price, or `None` when the model has no known price.
-pub fn reply_cost_usd(model: &str, tokens: ReplyTokens) -> Option<f64> {
+pub(super) fn reply_cost_usd(model: &str, tokens: ReplyTokens) -> Option<f64> {
     let known = find_known_model(model)?;
     let rates = match known.long_prompt {
         Some(long_prompt) if tokens.prompt() > long_prompt.above_prompt_tokens => long_prompt.rates,
@@ -162,7 +162,7 @@ pub fn reply_cost_usd(model: &str, tokens: ReplyTokens) -> Option<f64> {
 /// The context window a reply of `model` ran in. A `[1m]` model selection, in the transcript
 /// or in the user's settings, means the 1M window. Usage beyond the window proves a larger
 /// one, so the next larger size is assumed rather than reporting more than 100%.
-pub fn context_window_tokens(
+pub(super) fn context_window_tokens(
     model: &str,
     is_extended_context_selected: bool,
     used_tokens: u64,
@@ -183,7 +183,7 @@ pub fn context_window_tokens(
         .unwrap_or(EXTENDED_CONTEXT_WINDOW)
 }
 
-pub fn is_extended_context_model(model: &str) -> bool {
+pub(super) fn is_extended_context_model(model: &str) -> bool {
     model.ends_with(EXTENDED_CONTEXT_MARKER)
 }
 
@@ -194,7 +194,7 @@ fn find_known_model(model: &str) -> Option<&'static KnownModel> {
 
 /// `claude-haiku-4-5-20251001` and `claude-sonnet-5[1m]` price as `claude-haiku-4-5` and
 /// `claude-sonnet-5`.
-pub fn base_model_id(model: &str) -> &str {
+pub(crate) fn base_model_id(model: &str) -> &str {
     let without_marker = model.strip_suffix(EXTENDED_CONTEXT_MARKER).unwrap_or(model);
     match without_marker.rsplit_once('-') {
         Some((base, date))

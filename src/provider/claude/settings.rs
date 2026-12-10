@@ -23,13 +23,13 @@ struct ModelOverrides {
 /// Claude Code's settings files that apply to one session. Project settings win over user
 /// settings, and local files over shared ones.
 #[derive(Default)]
-pub struct SessionSettings {
+pub(super) struct SessionSettings {
     files_by_precedence: Vec<SettingsFile>,
 }
 
 impl SessionSettings {
     /// The `model` the session runs with, such as `opus[1m]`.
-    pub fn model(&self) -> Option<&str> {
+    pub(super) fn model(&self) -> Option<&str> {
         self.files_by_precedence
             .iter()
             .filter_map(|file| file.model.as_deref())
@@ -40,7 +40,7 @@ impl SessionSettings {
     /// merged the way Claude Code 2.1.337 merges them: a file that sets the top-level window
     /// drops the per-model windows of less important files, and a per-model `"auto"` means
     /// Claude Code's default rather than the top-level window.
-    pub fn auto_compact_window_tokens(&self, model_id: &str) -> Option<u64> {
+    pub(super) fn auto_compact_window_tokens(&self, model_id: &str) -> Option<u64> {
         let mut top_level_window = None;
         let mut model_window = None;
         for file in self.files_by_precedence.iter().rev() {
@@ -67,7 +67,10 @@ fn positive_tokens(setting: &serde_json::Value) -> Option<u64> {
         .map(|tokens| tokens as u64)
 }
 
-pub fn read_session_settings(config_root: &Path, cwd: &Path) -> anyhow::Result<SessionSettings> {
+pub(super) fn read_session_settings(
+    config_root: &Path,
+    cwd: &Path,
+) -> anyhow::Result<SessionSettings> {
     let mut files_by_precedence = Vec::new();
     for path in settings_paths_by_precedence(config_root, cwd) {
         if let Some(file) = read_settings_file(&path)? {

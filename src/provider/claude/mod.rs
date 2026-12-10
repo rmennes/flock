@@ -41,7 +41,7 @@ pub(crate) use pricing::base_model_id;
 
 /// Sessions of Claude Code, read from the session files and transcripts it keeps in its
 /// config directories.
-pub struct ClaudeProvider {
+pub(crate) struct ClaudeProvider {
     home: Option<PathBuf>,
     config_dir_override: Option<PathBuf>,
     /// Claude Code runs in other processes, so flock can only see this when the user exports
@@ -63,7 +63,7 @@ struct LiveSession {
 }
 
 impl ClaudeProvider {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             auto_compact_window_override: std::env::var(auto_compact::WINDOW_ENV_VAR)
                 .ok()

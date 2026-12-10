@@ -10,11 +10,11 @@ use serde_json::value::RawValue;
 
 use super::usage::ReplyTokens;
 
-pub const SYNTHETIC_MODEL: &str = "<synthetic>";
+pub(crate) const SYNTHETIC_MODEL: &str = "<synthetic>";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TranscriptLine<'a> {
+pub(crate) struct TranscriptLine<'a> {
     #[serde(rename = "type", borrow)]
     pub kind: Cow<'a, str>,
     #[serde(borrow)]
@@ -47,16 +47,16 @@ pub struct TranscriptLine<'a> {
 }
 
 impl<'a> TranscriptLine<'a> {
-    pub fn parse(line: &'a [u8]) -> Option<Self> {
+    pub(crate) fn parse(line: &'a [u8]) -> Option<Self> {
         serde_json::from_slice(line).ok()
     }
 
-    pub fn assistant_message(&self) -> Option<AssistantMessage<'a>> {
+    pub(crate) fn assistant_message(&self) -> Option<AssistantMessage<'a>> {
         serde_json::from_str(self.message?.get()).ok()
     }
 
     /// The id of the background task or async agent this tool result started.
-    pub fn started_background_task_id(&self) -> Option<String> {
+    pub(crate) fn started_background_task_id(&self) -> Option<String> {
         let result: BackgroundStart = serde_json::from_str(self.tool_use_result?.get()).ok()?;
         result
             .background_task_id
@@ -64,11 +64,11 @@ impl<'a> TranscriptLine<'a> {
     }
 
     /// The text a queued message carries, such as a task notification.
-    pub fn queued_text(&self) -> Option<String> {
+    pub(crate) fn queued_text(&self) -> Option<String> {
         serde_json::from_str(self.content?.get()).ok()
     }
 
-    pub fn user_message(&self) -> Option<UserMessage<'a>> {
+    pub(crate) fn user_message(&self) -> Option<UserMessage<'a>> {
         serde_json::from_str(self.message?.get()).ok()
     }
 }
@@ -84,12 +84,12 @@ struct BackgroundStart {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CompactMetadata {
+pub(crate) struct CompactMetadata {
     pub post_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
-pub struct AssistantMessage<'a> {
+pub(crate) struct AssistantMessage<'a> {
     #[serde(borrow)]
     pub id: Option<Cow<'a, str>>,
     #[serde(borrow)]
@@ -102,21 +102,21 @@ pub struct AssistantMessage<'a> {
 }
 
 impl<'a> AssistantMessage<'a> {
-    pub fn is_synthetic(&self) -> bool {
+    pub(crate) fn is_synthetic(&self) -> bool {
         self.model.as_deref() == Some(SYNTHETIC_MODEL)
     }
 
-    pub fn tokens(&self) -> Option<ReplyTokens> {
+    pub(crate) fn tokens(&self) -> Option<ReplyTokens> {
         self.usage.as_ref().map(RecordedUsage::reply_tokens)
     }
 
-    pub fn blocks(&self) -> Vec<AssistantBlock<'a>> {
+    pub(crate) fn blocks(&self) -> Vec<AssistantBlock<'a>> {
         self.content.and_then(parse_block_list).unwrap_or_default()
     }
 }
 
 #[derive(Deserialize)]
-pub struct AssistantBlock<'a> {
+pub(crate) struct AssistantBlock<'a> {
     #[serde(rename = "type", borrow)]
     pub kind: Cow<'a, str>,
     #[serde(borrow)]
@@ -130,12 +130,15 @@ pub struct AssistantBlock<'a> {
 }
 
 impl AssistantBlock<'_> {
-    pub fn input_json(&self) -> Option<&str> {
+    pub(crate) fn input_json(&self) -> Option<&str> {
         self.input.map(RawValue::get)
     }
 
     /// The first of `keys` that has a string value in the tool call's input, with that value.
-    pub fn first_string_input(&self, keys: &[&'static str]) -> Option<(&'static str, String)> {
+    pub(crate) fn first_string_input(
+        &self,
+        keys: &[&'static str],
+    ) -> Option<(&'static str, String)> {
         let fields: HashMap<Cow<'_, str>, &RawValue> =
             serde_json::from_str(self.input?.get()).ok()?;
         keys.iter().find_map(|key| {
@@ -146,18 +149,18 @@ impl AssistantBlock<'_> {
 }
 
 #[derive(Deserialize)]
-pub struct UserMessage<'a> {
+pub(crate) struct UserMessage<'a> {
     #[serde(borrow)]
     content: Option<&'a RawValue>,
 }
 
-pub enum UserContent<'a> {
+pub(crate) enum UserContent<'a> {
     Text(String),
     Blocks(Vec<UserBlock<'a>>),
 }
 
 #[derive(Deserialize)]
-pub struct UserBlock<'a> {
+pub(crate) struct UserBlock<'a> {
     #[serde(rename = "type", borrow)]
     pub kind: Cow<'a, str>,
     #[serde(borrow)]
@@ -169,7 +172,7 @@ pub struct UserBlock<'a> {
 }
 
 impl<'a> UserMessage<'a> {
-    pub fn content(&self) -> Option<UserContent<'a>> {
+    pub(crate) fn content(&self) -> Option<UserContent<'a>> {
         let raw = self.content?;
         if raw.get().starts_with('"') {
             return serde_json::from_str(raw.get()).ok().map(UserContent::Text);

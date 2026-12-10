@@ -138,7 +138,7 @@ impl Column {
     }
 }
 
-pub fn viewport(area: Rect) -> Viewport {
+pub(super) fn viewport(area: Rect) -> Viewport {
     let inner = panel(PANEL_TITLE, BORDER_COLOUR).inner(area);
     Viewport {
         page_height: inner.height.saturating_sub(TABLE_HEADER_ROWS),
@@ -146,7 +146,7 @@ pub fn viewport(area: Rect) -> Viewport {
     }
 }
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inner = panel(PANEL_TITLE, BORDER_COLOUR).inner(area);
     let columns = visible_columns(app.enabled_columns(), inner.width);
     let has_table = app.selected_index().is_some();
@@ -823,7 +823,7 @@ fn state_cell(session: &Session) -> Cell<'static> {
     Cell::from(Span::styled(state_label(session), style))
 }
 
-pub fn state_label(session: &Session) -> String {
+pub(super) fn state_label(session: &Session) -> String {
     let mut label = attention_label(session.attention).to_owned();
     if session.attention_source == AttentionSource::Inferred
         && session.attention != Attention::Background
@@ -849,7 +849,7 @@ fn attention_label(attention: Attention) -> &'static str {
     }
 }
 
-pub fn attention_colour(attention: Attention) -> Color {
+pub(super) fn attention_colour(attention: Attention) -> Color {
     match attention {
         Attention::NeedsPermission => Color::Red,
         Attention::NeedsAnswer => Color::Yellow,

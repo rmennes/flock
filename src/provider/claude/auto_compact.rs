@@ -1,13 +1,13 @@
 use super::pricing::EXTENDED_CONTEXT_WINDOW;
 use crate::model::{AutoCompactWindow, AutoCompactWindowSource};
 
-pub const WINDOW_ENV_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+pub(super) const WINDOW_ENV_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 /// Claude Code's default for its cli, desktop, VS Code and SDK clients on a 1M-window model.
 const CLIENT_DEFAULT_WINDOW: u64 = 400_000;
 
 /// Where Claude Code compacts a session whose model has `full_window_tokens`. A window the
 /// user configured is capped at the full window, as Claude Code does.
-pub fn resolve_window(
+pub(super) fn resolve_window(
     full_window_tokens: u64,
     configured_tokens: Option<u64>,
 ) -> AutoCompactWindow {
@@ -30,7 +30,7 @@ pub fn resolve_window(
 }
 
 /// Claude Code ignores a value of the environment variable that is not a positive integer.
-pub fn parse_window_env(value: &str) -> Option<u64> {
+pub(super) fn parse_window_env(value: &str) -> Option<u64> {
     value.trim().parse().ok().filter(|&tokens| tokens > 0)
 }
 

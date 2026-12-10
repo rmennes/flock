@@ -16,11 +16,11 @@ const BUNDLE_NAME_KEYS: [&str; 2] = ["CFBundleDisplayName", "CFBundleName"];
 
 /// A process's environment variables. Empty values count as unset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Environment(HashMap<String, String>);
+pub(crate) struct Environment(HashMap<String, String>);
 
 impl Environment {
     /// Parses `KEY=VALUE` entries; values may contain spaces and further `=` signs.
-    pub fn from_entries<I, S>(entries: I) -> Self
+    pub(crate) fn from_entries<I, S>(entries: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -35,7 +35,7 @@ impl Environment {
         Self(variables)
     }
 
-    pub fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.0
             .get(key)
             .map(String::as_str)
@@ -44,7 +44,7 @@ impl Environment {
 }
 
 /// The view of running processes that [`locate_in`] needs, injectable for tests.
-pub trait ProcessTable {
+pub(crate) trait ProcessTable {
     /// The process's environment, or `None` when the process is gone.
     fn environment(&mut self, pid: u32) -> Option<Environment>;
     fn parent(&mut self, pid: u32) -> Option<u32>;
@@ -56,7 +56,7 @@ pub trait ProcessTable {
 
 /// Works out where the window of the agent running as `pid` lives, from its environment
 /// or, when that carries no marker, the nearest ancestor's.
-pub fn locate_in(processes: &mut impl ProcessTable, pid: u32) -> anyhow::Result<Location> {
+pub(crate) fn locate_in(processes: &mut impl ProcessTable, pid: u32) -> anyhow::Result<Location> {
     let mut current = pid;
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let Some(environment) = processes.environment(current) else {
@@ -88,7 +88,7 @@ fn with_application_name(processes: &mut impl ProcessTable, location: Location) 
 }
 
 /// Picks the most specific location the environment's markers support.
-pub fn classify(
+pub(super) fn classify(
     environment: &Environment,
     controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<Location> {
@@ -147,7 +147,7 @@ fn app_location(bundle_id: &str) -> Location {
 }
 
 /// Turns `ps -o tty=` output into a device path; `??` means no controlling terminal.
-pub fn parse_tty(ps_output: &str) -> Option<String> {
+pub(super) fn parse_tty(ps_output: &str) -> Option<String> {
     let tty = ps_output.trim();
     if tty.is_empty() || tty == "??" {
         return None;
@@ -199,13 +199,13 @@ fn read_bundle_name(app_bundle: &Path) -> Option<String> {
 /// processes, which covers every agent flock shows. Each process is read at most once
 /// per table, so share one table across the sessions of a refresh: agents launched
 /// from the same IDE or terminal share their ancestors.
-pub struct LiveProcessTable {
+pub(crate) struct LiveProcessTable {
     system: System,
     refreshed_pids: HashSet<u32>,
 }
 
 impl LiveProcessTable {
-    pub fn new() -> anyhow::Result<Self> {
+    pub(crate) fn new() -> anyhow::Result<Self> {
         let system =
             System::new().map_err(|error| anyhow!("opening the process table: {error}"))?;
         Ok(Self {

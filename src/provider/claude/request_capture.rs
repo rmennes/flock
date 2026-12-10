@@ -8,7 +8,7 @@ use crate::pending_request::{LineChanges, PendingRequest, RequestDetail, Request
 const REQUEST_MAX_BYTES: usize = 4 * 1024;
 const MAX_OPTIONS_SHOWN: usize = 8;
 
-pub struct ToolCall<'a> {
+pub(super) struct ToolCall<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub input_json: Option<&'a str>,
@@ -20,7 +20,7 @@ struct Captured {
     is_truncated: bool,
 }
 
-pub fn capture_request(call: &ToolCall) -> PendingRequest {
+pub(super) fn capture_request(call: &ToolCall) -> PendingRequest {
     let input: Option<Value> = call
         .input_json
         .and_then(|json| serde_json::from_str(json).ok());

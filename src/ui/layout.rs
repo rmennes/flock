@@ -14,7 +14,7 @@ const CONTEXT_PANEL_MIN_WIDTH: u16 = 60;
 
 /// Heights of the dashboard's stacked panels; zero leaves a panel out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DashboardHeights {
+pub(super) struct DashboardHeights {
     pub overview: u16,
     pub table: u16,
     pub detail: u16,
@@ -22,7 +22,7 @@ pub struct DashboardHeights {
 
 /// The panels that will actually be drawn: the user's choice, minus the context panel when
 /// `width` leaves it no room.
-pub fn drawn_panels(panels: PanelVisibility, width: u16) -> PanelVisibility {
+pub(super) fn drawn_panels(panels: PanelVisibility, width: u16) -> PanelVisibility {
     let mut drawn = panels;
     if width < CONTEXT_PANEL_MIN_WIDTH {
         drawn.hide(Panel::Context);
@@ -34,7 +34,7 @@ pub fn drawn_panels(panels: PanelVisibility, width: u16) -> PanelVisibility {
 /// the detail pane its minimum, and the overview band appears only when both the table and
 /// the detail pane already have their ideal height. The detail pane grows up to its
 /// maximum; any rows beyond that go to the table. Hidden panels get no rows.
-pub fn dashboard_heights(
+pub(super) fn dashboard_heights(
     available: u16,
     session_rows: u16,
     panels: PanelVisibility,

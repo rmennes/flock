@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crate::model::{Session, TokenUsage};
 
 /// How far back the usage graph reaches, whatever the panel width.
-pub const GRAPH_WINDOW: Duration = Duration::from_secs(15 * 60);
+pub(crate) const GRAPH_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// File-watch refreshes arrive milliseconds apart; sampling them all would make the graph
 /// spike on every burst.
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);

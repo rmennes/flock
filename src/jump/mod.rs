@@ -13,9 +13,11 @@ use std::path::Path;
 
 use anyhow::bail;
 
-pub use command::CommandLine;
-pub use locate::{Environment, LiveProcessTable, ProcessTable, locate_in};
-pub use prompt_key::{PromptKey, send_prompt_key, supports_prompt_keys};
+pub(crate) use command::CommandLine;
+#[cfg(test)]
+pub(crate) use locate::Environment;
+pub(crate) use locate::{LiveProcessTable, ProcessTable, locate_in};
+pub(crate) use prompt_key::{PromptKey, send_prompt_key, supports_prompt_keys};
 
 use crate::model::Location;
 
@@ -29,14 +31,9 @@ pub enum JumpOutcome {
     AppActivated,
 }
 
-/// Locates the agent running as `pid` by reading the live process table.
-pub fn locate(pid: u32) -> anyhow::Result<Location> {
-    locate_in(&mut LiveProcessTable::new()?, pid)
-}
-
 /// Brings `location` to the front. `cwd` is the agent's working directory, which
 /// picks the project window in an IDE.
-pub fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcome> {
+pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcome> {
     match location {
         Location::Rex { block_id } => return rex::focus(block_id),
         Location::Cmux { workspace_id } => cmux::focus(workspace_id)?,

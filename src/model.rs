@@ -315,7 +315,7 @@ pub enum Location {
     Unknown,
 }
 
-pub fn sort_by_attention(sessions: &mut [Session]) {
+pub(crate) fn sort_by_attention(sessions: &mut [Session]) {
     sessions.sort_by_key(|session| session.attention.sort_rank());
 }
 

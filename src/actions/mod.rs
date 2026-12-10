@@ -9,8 +9,8 @@ use anyhow::Context;
 
 use crate::jump::CommandLine;
 
-pub use copy_target::CopyTarget;
-pub use launch::{OpenCommandTemplate, open_in_browser_command};
+pub(crate) use copy_target::CopyTarget;
+pub(crate) use launch::{OpenCommandTemplate, open_in_browser_command};
 
 /// What the event loop should run for an action the user asked for, reported back with
 /// [`crate::app::App::finish_action`].

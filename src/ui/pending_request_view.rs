@@ -52,7 +52,7 @@ fn waiting_on(session: &Session) -> Option<Waiting<'_>> {
 
 /// The block that leads the detail panel of a session waiting on the user. Each body is cut
 /// to `max_body_lines`, so a long command cannot push the rest of the panel out of view.
-pub fn block_lines(
+pub(super) fn block_lines(
     session: &Session,
     now: EpochMillis,
     width: u16,
@@ -85,7 +85,7 @@ pub fn block_lines(
 }
 
 /// One line for the footer while the detail panel is hidden.
-pub fn summary(session: &Session) -> Option<String> {
+pub(super) fn summary(session: &Session) -> Option<String> {
     let description = match waiting_on(session)? {
         Waiting::Request(request) => request_summary(request),
         Waiting::Note(note) => note,

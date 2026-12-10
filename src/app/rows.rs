@@ -82,7 +82,7 @@ impl TableRow {
 
 /// The state the rows are built from. `matches` are the sessions to show, already in display
 /// order.
-pub struct RowSource<'a> {
+pub(super) struct RowSource<'a> {
     pub sessions: &'a [Session],
     pub matches: &'a [SessionMatch],
     pub marks: Option<&'a MarksStore>,
@@ -91,7 +91,7 @@ pub struct RowSource<'a> {
     pub is_filtering: bool,
 }
 
-pub fn flat_rows(source: &RowSource) -> Vec<TableRow> {
+pub(super) fn flat_rows(source: &RowSource) -> Vec<TableRow> {
     source
         .matches
         .iter()
@@ -106,7 +106,7 @@ pub fn flat_rows(source: &RowSource) -> Vec<TableRow> {
         .collect()
 }
 
-pub fn tree_rows(source: &RowSource) -> Vec<TableRow> {
+pub(super) fn tree_rows(source: &RowSource) -> Vec<TableRow> {
     let mut rows = Vec::new();
     for session_match in source.matches {
         push_session_tree(&mut rows, source, session_match);
@@ -117,7 +117,7 @@ pub fn tree_rows(source: &RowSource) -> Vec<TableRow> {
 /// `groups[i]` is the group of `source.matches[i]`. Groups are ordered by their most urgent
 /// member, then by where their first member stands in `matches`; while filtering only the
 /// latter counts, so the best match leads.
-pub fn grouped_rows(source: &RowSource, groups: &[Group]) -> Vec<TableRow> {
+pub(super) fn grouped_rows(source: &RowSource, groups: &[Group]) -> Vec<TableRow> {
     let mut members_by_group: Vec<(&Group, Vec<&SessionMatch>)> = Vec::new();
     for (session_match, group) in source.matches.iter().zip(groups) {
         match members_by_group

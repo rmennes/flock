@@ -13,7 +13,7 @@ use crate::model::{ChatEntry, EpochMillis, Session};
 
 const BORDER_COLOUR: Color = Color::Gray;
 
-pub fn render(frame: &mut Frame, app: &App) {
+pub(super) fn render(frame: &mut Frame, app: &App) {
     let [header_area, body_area, footer_area] = split_screen(frame.area());
     header::render(frame, header_area, app);
     footer::render(frame, footer_area, app);
@@ -36,7 +36,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     );
 }
 
-pub fn viewport(app: &App, frame_area: Rect) -> Viewport {
+pub(super) fn viewport(app: &App, frame_area: Rect) -> Viewport {
     let Some(session) = app.selected_session() else {
         return Viewport::default();
     };

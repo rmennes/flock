@@ -10,7 +10,7 @@ const FIRST_TAIL_BYTES: u64 = 256 * 1024;
 /// grows to find where the last line starts but stops here.
 const MAX_TAIL_BYTES: u64 = 16 * 1024 * 1024;
 
-pub struct TranscriptEnds {
+pub(super) struct TranscriptEnds {
     head: Vec<u8>,
     is_head_the_whole_file: bool,
     tail: Vec<u8>,
@@ -18,7 +18,7 @@ pub struct TranscriptEnds {
 }
 
 impl TranscriptEnds {
-    pub fn read(path: &Path) -> io::Result<Self> {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let length = file.metadata()?.len();
         let head = read_range(&mut file, 0, HEAD_BYTES.min(length))?;
@@ -40,7 +40,7 @@ impl TranscriptEnds {
     }
 
     /// The lines that start in the head and end inside it.
-    pub fn head_lines(&self) -> Vec<&[u8]> {
+    pub(super) fn head_lines(&self) -> Vec<&[u8]> {
         let mut lines = non_empty_lines(&self.head);
         if !self.is_head_the_whole_file {
             lines.pop();
@@ -50,7 +50,7 @@ impl TranscriptEnds {
 
     /// The lines that start and end inside the tail. A last line still being written is
     /// included; its reader decides whether it parses.
-    pub fn tail_lines(&self) -> Vec<&[u8]> {
+    pub(super) fn tail_lines(&self) -> Vec<&[u8]> {
         let mut lines = non_empty_lines(&self.tail);
         if !self.does_tail_start_the_file && !lines.is_empty() {
             lines.remove(0);

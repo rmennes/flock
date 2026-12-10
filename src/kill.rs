@@ -8,7 +8,7 @@ use crate::provider::claude::liveness::ProcessStartTimes;
 
 /// Sends SIGTERM, on which Claude Code shuts down cleanly, to `pid`, but only while it is
 /// still the process that started at `process_start_time`.
-pub fn terminate(pid: u32, process_start_time: &str) -> anyhow::Result<()> {
+pub(crate) fn terminate(pid: u32, process_start_time: &str) -> anyhow::Result<()> {
     let start_times = ProcessStartTimes::of_running_processes()?;
     ensure_same_process(&start_times, pid, process_start_time)?;
     send_sigterm(pid)

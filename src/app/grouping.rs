@@ -25,23 +25,23 @@ pub struct Repository {
 /// Resolves each working directory to its repository once, since a refresh runs every second
 /// and the repository of a directory practically never changes while flock runs.
 #[derive(Debug, Default)]
-pub struct RepositoryResolver {
+pub(super) struct RepositoryResolver {
     repositories_by_cwd: HashMap<PathBuf, Repository>,
 }
 
 impl RepositoryResolver {
-    pub fn resolve(&mut self, cwd: &Path) -> &Repository {
+    pub(super) fn resolve(&mut self, cwd: &Path) -> &Repository {
         self.repositories_by_cwd
             .entry(cwd.to_path_buf())
             .or_insert_with(|| repository_at(cwd))
     }
 
-    pub fn resolved(&self, cwd: &Path) -> Option<&Repository> {
+    pub(super) fn resolved(&self, cwd: &Path) -> Option<&Repository> {
         self.repositories_by_cwd.get(cwd)
     }
 }
 
-pub fn project_of(repository: &Repository) -> Group {
+pub(super) fn project_of(repository: &Repository) -> Group {
     Group {
         key: format!("project:{}", repository.root.display()),
         label: repository.name.clone(),
@@ -106,7 +106,7 @@ fn lexically_normalized(path: &Path) -> PathBuf {
 
 /// Rex and tmux sessions are grouped as a whole: neither a block nor a pane id names its
 /// session without running the Rex or tmux CLI.
-pub fn host_of(location: &Location) -> Group {
+pub(super) fn host_of(location: &Location) -> Group {
     let (key, label) = match location {
         Location::Rex { .. } => ("rex".to_owned(), "Rex".to_owned()),
         Location::Cmux { workspace_id } => (

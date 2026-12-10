@@ -17,7 +17,7 @@ const MARKS_OFF_MESSAGE: &str = "pins and nicknames are off";
 
 /// The one-line input that sets the nickname of `session_id`.
 #[derive(Debug)]
-pub struct RenameInput {
+pub(super) struct RenameInput {
     session_id: String,
     input: QueryInput,
 }
@@ -38,7 +38,8 @@ impl App {
         self
     }
 
-    pub fn with_marks_store(mut self, store: MarksStore) -> Self {
+    #[cfg(feature = "demo-support")]
+    pub(crate) fn with_marks_store(mut self, store: MarksStore) -> Self {
         self.marks_store = Some(store);
         self
     }

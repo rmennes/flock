@@ -3,8 +3,7 @@
 mod input;
 mod matching;
 
-pub use input::QueryInput;
-pub use matching::{
-    Field, FieldMatch, HighlightSpan, Searcher, SessionMatch, SubagentMatch, display_cwd,
-    highlight_spans,
+pub(crate) use input::QueryInput;
+pub(crate) use matching::{
+    Field, Searcher, SessionMatch, SubagentMatch, display_cwd, highlight_spans,
 };

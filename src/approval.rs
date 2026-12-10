@@ -37,13 +37,13 @@ impl Decision {
 
 /// How much of the pending request the user can currently read on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequestView {
+pub(crate) struct RequestView {
     pub is_on_screen: bool,
     pub is_full_detail_view: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     NoSessionRowSelected,
     NotWaitingForPermission,
     UnsupportedTerminal,
@@ -55,7 +55,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// Whether the selected row is simply not something a prompt answer applies to.
-    pub fn is_irrelevant(self) -> bool {
+    pub(crate) fn is_irrelevant(self) -> bool {
         matches!(
             self,
             Self::NoSessionRowSelected | Self::NotWaitingForPermission
@@ -82,13 +82,13 @@ impl fmt::Display for Refusal {
 
 /// The request the user was looking at when they decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DisplayedRequest {
+pub(crate) struct DisplayedRequest {
     pub session_id: String,
     pub tool_use_id: String,
 }
 
 /// Checks that `decision` may be sent for what `session` shows right now.
-pub fn check_displayed(
+pub(crate) fn check_displayed(
     session: &Session,
     view: RequestView,
     decision: Decision,
@@ -117,7 +117,7 @@ pub fn check_displayed(
 
 /// Checks, against a fresh read, that the session still waits on the request the user saw.
 /// `session` is `None` when it has ended since.
-pub fn check_unchanged(
+pub(crate) fn check_unchanged(
     session: Option<&Session>,
     displayed: &DisplayedRequest,
 ) -> Result<(), Refusal> {
@@ -137,7 +137,7 @@ pub fn check_unchanged(
 
 /// The footer text for the answers currently possible, `None` when the selected row has no
 /// prompt to answer.
-pub fn footer_hints(
+pub(crate) fn footer_hints(
     allow: Result<DisplayedRequest, Refusal>,
     deny: Result<DisplayedRequest, Refusal>,
 ) -> Option<String> {

@@ -54,7 +54,7 @@ impl EndedSession {
     }
 }
 
-pub fn read_ended_session(path: &Path) -> anyhow::Result<EndedSession> {
+pub(super) fn read_ended_session(path: &Path) -> anyhow::Result<EndedSession> {
     let ends = TranscriptEnds::read(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(summarize(&ends))
 }
