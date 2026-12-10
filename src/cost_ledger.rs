@@ -2,19 +2,19 @@
 //! file under `$XDG_STATE_HOME/flock/` or `~/.local/state/flock/`. Session costs are
 //! cumulative, so the file also keeps how much of each session's cost is already counted.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::{fs, io};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::civil_date::{checked_days_from_civil, civil_from_days};
 use crate::model::{EpochMillis, Session};
 use crate::seen;
-use crate::state_file::write_atomically;
+use crate::state_file::{Versioned, read_versioned_if_present, write_atomically};
 
 const FORMAT_VERSION: u32 = 1;
 const FILE_NAME: &str = "observed_cost.json";
@@ -107,11 +107,19 @@ struct Watermark {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LedgerFile {
+struct LedgerFile<'a> {
     version: u32,
     since: Day,
-    days: BTreeMap<Day, DayCost>,
-    watermarks: BTreeMap<String, Watermark>,
+    days: Cow<'a, BTreeMap<Day, DayCost>>,
+    watermarks: Cow<'a, BTreeMap<String, Watermark>>,
+}
+
+impl Versioned for LedgerFile<'static> {
+    const FORMAT_VERSION: u32 = FORMAT_VERSION;
+
+    fn version(&self) -> u32 {
+        self.version
+    }
 }
 
 /// What the header shows: the observed cost of the last [`WINDOW_DAYS`] days.
@@ -137,26 +145,21 @@ impl CostLedger {
     /// A missing file starts an empty ledger today; an unreadable or invalid one is an
     /// error, so a damaged file is never overwritten unnoticed.
     pub(crate) fn load(path: PathBuf, today: Day) -> anyhow::Result<Self> {
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    path: Some(path),
-                    since: today,
-                    days: BTreeMap::new(),
-                    watermarks: BTreeMap::new(),
-                    has_unsaved_changes: false,
-                });
-            }
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        let Some(file) = read_versioned_if_present::<LedgerFile>(&path, "observed cost file")?
+        else {
+            return Ok(Self {
+                path: Some(path),
+                since: today,
+                days: BTreeMap::new(),
+                watermarks: BTreeMap::new(),
+                has_unsaved_changes: false,
+            });
         };
-        let file = parse(&text)
-            .with_context(|| format!("invalid observed cost file {}", path.display()))?;
         Ok(Self {
             path: Some(path),
             since: file.since,
-            days: file.days,
-            watermarks: file.watermarks,
+            days: file.days.into_owned(),
+            watermarks: file.watermarks.into_owned(),
             has_unsaved_changes: false,
         })
     }
@@ -260,8 +263,8 @@ impl CostLedger {
         let file = LedgerFile {
             version: FORMAT_VERSION,
             since: self.since,
-            days: self.days.clone(),
-            watermarks: self.watermarks.clone(),
+            days: Cow::Borrowed(&self.days),
+            watermarks: Cow::Borrowed(&self.watermarks),
         };
         write_atomically(path, &file).with_context(|| format!("writing {}", path.display()))?;
         self.has_unsaved_changes = false;
@@ -273,17 +276,6 @@ fn window_start(today: Day) -> Day {
     today.days_before(WINDOW_DAYS - 1)
 }
 
-fn parse(text: &str) -> anyhow::Result<LedgerFile> {
-    let file: LedgerFile = serde_json::from_str(text)?;
-    if file.version != FORMAT_VERSION {
-        bail!(
-            "unsupported version {}, expected {FORMAT_VERSION}",
-            file.version
-        );
-    }
-    Ok(file)
-}
-
 pub fn state_path() -> Option<PathBuf> {
     seen::state_path().map(|path| path.with_file_name(FILE_NAME))
 }
@@ -292,6 +284,7 @@ pub fn state_path() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::model::TokenUsage;
+    use std::fs;
 
     fn day(day_of_month: i64) -> Day {
         Day::from_ymd(2026, 12, day_of_month)

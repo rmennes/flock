@@ -2,15 +2,17 @@
 //! `$XDG_STATE_HOME/flock/seen.json` or `~/.local/state/flock/seen.json` so the marks
 //! survive restarts. The file holds only session IDs and timestamps.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::{env, fs, io};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use crate::state_file::write_atomically;
+use crate::state_file::{Versioned, read_versioned_if_present, write_atomically};
+use crate::xdg;
 
 use crate::model::{Attention, AttentionSource, EpochMillis, Session};
 
@@ -18,9 +20,17 @@ const FORMAT_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SeenFile {
+struct SeenFile<'a> {
     version: u32,
-    seen: BTreeMap<String, u64>,
+    seen: Cow<'a, BTreeMap<String, u64>>,
+}
+
+impl Versioned for SeenFile<'static> {
+    const FORMAT_VERSION: u32 = FORMAT_VERSION;
+
+    fn version(&self) -> u32 {
+        self.version
+    }
 }
 
 /// For each session, the status time of the latest turn the user has seen.
@@ -35,21 +45,16 @@ impl SeenStore {
     /// A missing file is a first run with nothing seen; an unreadable or invalid one is an
     /// error, so a damaged file is never overwritten unnoticed.
     pub(crate) fn load(path: PathBuf) -> anyhow::Result<Self> {
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    path,
-                    seen: BTreeMap::new(),
-                    needs_seeding: true,
-                });
-            }
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        let Some(file) = read_versioned_if_present::<SeenFile>(&path, "seen file")? else {
+            return Ok(Self {
+                path,
+                seen: BTreeMap::new(),
+                needs_seeding: true,
+            });
         };
-        let seen = parse(&text).with_context(|| format!("invalid seen file {}", path.display()))?;
         Ok(Self {
             path,
-            seen,
+            seen: file.seen.into_owned(),
             needs_seeding: false,
         })
     }
@@ -109,40 +114,26 @@ impl SeenStore {
             .retain(|session_id, _| live_ids.contains(session_id.as_str()));
         let file = SeenFile {
             version: FORMAT_VERSION,
-            seen: self.seen.clone(),
+            seen: Cow::Borrowed(&self.seen),
         };
         write_atomically(&self.path, &file)
             .with_context(|| format!("writing {}", self.path.display()))
     }
 }
 
-fn parse(text: &str) -> anyhow::Result<BTreeMap<String, u64>> {
-    let file: SeenFile = serde_json::from_str(text)?;
-    if file.version != FORMAT_VERSION {
-        bail!(
-            "unsupported version {}, expected {FORMAT_VERSION}",
-            file.version
-        );
-    }
-    Ok(file.seen)
-}
-
 pub fn state_path() -> Option<PathBuf> {
     state_path_from(env::var_os("XDG_STATE_HOME"), dirs::home_dir())
 }
 
-/// `$XDG_STATE_HOME` counts only when absolute, as the XDG base directory spec requires.
 fn state_path_from(xdg_state_home: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    let state_home = xdg_state_home
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.map(|home| home.join(".local").join("state")))?;
-    Some(state_home.join("flock").join("seen.json"))
+    xdg::flock_directory(xdg_state_home, home, &[".local", "state"])
+        .map(|directory| directory.join("seen.json"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn session(session_id: &str, status_time: Option<u64>) -> Session {
         Session {

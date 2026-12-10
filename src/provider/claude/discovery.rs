@@ -1,7 +1,8 @@
-use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+
+use crate::fs_util::{read_dir_if_present, read_to_string_if_present};
 
 use super::layout;
 use super::liveness::ProcessIdentity;
@@ -19,12 +20,8 @@ pub(super) struct LiveSession {
 
 pub(super) fn read_session_files(config_root: &Path) -> anyhow::Result<Vec<DiscoveredSession>> {
     let sessions_dir = config_root.join("sessions");
-    let entries = match std::fs::read_dir(&sessions_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("listing {}", sessions_dir.display()));
-        }
+    let Some(entries) = read_dir_if_present(&sessions_dir)? else {
+        return Ok(Vec::new());
     };
     let mut sessions = Vec::new();
     for entry in entries {
@@ -34,12 +31,8 @@ pub(super) fn read_session_files(config_root: &Path) -> anyhow::Result<Vec<Disco
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
         }
-        let json = match std::fs::read_to_string(&path) {
-            Ok(json) => json,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(error).with_context(|| format!("reading {}", path.display()));
-            }
+        let Some(json) = read_to_string_if_present(&path)? else {
+            continue;
         };
         // A file caught mid-write fails to parse; the next refresh reads the complete file.
         if let Ok(file) = SessionFile::parse(&json) {
@@ -66,12 +59,8 @@ pub(super) fn locate_transcript(
         return Ok(Some(expected));
     }
     let projects_dir = layout::projects_dir(config_root);
-    let project_dirs = match std::fs::read_dir(&projects_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error).with_context(|| format!("listing {}", projects_dir.display()));
-        }
+    let Some(project_dirs) = read_dir_if_present(&projects_dir)? else {
+        return Ok(None);
     };
     for project_dir in project_dirs {
         let project_dir = project_dir

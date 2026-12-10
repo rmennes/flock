@@ -1,9 +1,10 @@
 use std::collections::HashMap;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde::Deserialize;
+
+use crate::fs_util::read_to_string_if_present;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,10 +94,8 @@ fn settings_paths_by_precedence(config_root: &Path, cwd: &Path) -> [PathBuf; 4] 
 }
 
 fn read_settings_file(path: &Path) -> anyhow::Result<Option<SettingsFile>> {
-    let json = match std::fs::read_to_string(path) {
-        Ok(json) => json,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    let Some(json) = read_to_string_if_present(path)? else {
+        return Ok(None);
     };
     let file =
         serde_json::from_str(&json).with_context(|| format!("parsing {}", path.display()))?;

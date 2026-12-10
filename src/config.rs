@@ -5,10 +5,10 @@
 //! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See the Configuration section
 //! of the README for every key.
 
+use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use std::{env, fs, io};
 
 use anyhow::{Context, bail};
 use serde::Deserialize;
@@ -16,9 +16,11 @@ use serde::Deserialize;
 use crate::actions::OpenCommandTemplate;
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
 use crate::command_line::split_command;
+use crate::fs_util::read_to_string_if_present;
 use crate::history::HistoryWindow;
 use crate::named_choice::NamedChoice;
 use crate::notify::{NotifyConfig, NotifyState};
+use crate::xdg;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -108,10 +110,8 @@ pub fn load() -> anyhow::Result<Config> {
 }
 
 pub(crate) fn load_from(path: &Path) -> anyhow::Result<Config> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    let Some(text) = read_to_string_if_present(path)? else {
+        return Ok(Config::default());
     };
     parse(&text).with_context(|| format!("invalid config file {}", path.display()))
 }
@@ -231,18 +231,15 @@ fn invalid_value_message(key: &str, value: &str, allowed: &[&str]) -> String {
     )
 }
 
-/// `$XDG_CONFIG_HOME` counts only when absolute, as the XDG base directory spec requires.
 fn config_path(xdg_config_home: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    let config_home = xdg_config_home
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.map(|home| home.join(".config")))?;
-    Some(config_home.join("flock").join("config.toml"))
+    xdg::flock_directory(xdg_config_home, home, &[".config"])
+        .map(|directory| directory.join("config.toml"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn error_message(text: &str) -> String {
         format!("{:#}", parse(text).expect_err("config is rejected"))
