@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
-use super::popup;
+use super::{Screen, active_screen, popup};
 use crate::app::App;
 
 const KEY_COLUMN_GAP: usize = 2;
@@ -145,12 +145,10 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
 }
 
 fn help_lines(app: &App) -> Vec<Line<'static>> {
-    let groups = if app.history().is_some() {
-        HISTORY_KEY_GROUPS
-    } else if app.detail_view().is_some() {
-        DETAIL_KEY_GROUPS
-    } else {
-        BROWSE_KEY_GROUPS
+    let groups = match active_screen(app) {
+        Screen::History => HISTORY_KEY_GROUPS,
+        Screen::Detail => DETAIL_KEY_GROUPS,
+        Screen::Dashboard => BROWSE_KEY_GROUPS,
     };
     let key_column_width = groups
         .iter()

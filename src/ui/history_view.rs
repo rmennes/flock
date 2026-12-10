@@ -275,6 +275,7 @@ mod tests {
 
     use super::*;
     use crate::demo;
+    use crate::ui::tests::support::screen_text;
 
     fn rendered_history(width: u16) -> String {
         let mut app = App::new(Vec::new()).with_fixed_history(demo::history_rows());
@@ -283,12 +284,7 @@ mod tests {
         terminal
             .draw(|frame| crate::ui::render(frame, &app))
             .expect("draw succeeds");
-        let buffer = terminal.backend().buffer();
-        buffer
-            .content()
-            .chunks(buffer.area.width.into())
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
-            .collect()
+        screen_text(&terminal)
     }
 
     #[test]
