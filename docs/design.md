@@ -140,6 +140,14 @@ Sorting applies within each group, and groups are ordered by their most urgent m
 
 Top-level sessions record no parent session, so there is no tree across sessions. Grouping is the closest substitute.
 
+## Pending request
+
+A session waiting on you is more urgent when you know what it asks for, so the detail pane leads with the request, and the footer summarises it when the pane is hidden.
+
+The transcript has no field for the prompt on screen, only tool calls without a result. flock gathers those across the main thread and every running subagent, ignoring the calls that spawn a subagent: those stay open while the subagent runs, and no prompt waits on them. Exactly one candidate is the request. With several, the terminal shows one prompt at a time and the transcript does not say which, so flock reports the count instead of choosing. Wrong attribution is worse than none, and the same rule applies when nothing is readable.
+
+What is captured depends on the tool, and always with a size cap that records when it cut text, so a later approve action can refuse requests it only half shows. Edits show a path and line counts rather than an excerpt of the change. A session waiting for an answer shows a question tool call when there is one; otherwise it shows the reason Claude Code reported, verbatim, never the tail of the last answer. The request is kept out of `--json`, like prompts and commands.
+
 ## Chat log
 
 The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable.

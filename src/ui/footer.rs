@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
+use super::pending_request_view;
 use crate::app::{ActionStatus, ActionStatusKind, App, KillRequest, Panel, PanelVisibility};
 
 const PANEL_STRIP_GAP: u16 = 2;
@@ -30,11 +31,20 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(error.to_owned().red())
     } else if let Some(error) = app.watch_error() {
         Line::from(error.to_owned().yellow())
+    } else if let Some(request_summary) = hidden_panel_request_summary(app) {
+        Line::from(request_summary.yellow())
     } else {
         render_key_hints(frame, area, app);
         return;
     };
     frame.render_widget(footer, area);
+}
+
+fn hidden_panel_request_summary(app: &App) -> Option<String> {
+    if app.panel_visibility().is_visible(Panel::Detail) || app.detail_view().is_some() {
+        return None;
+    }
+    pending_request_view::summary(app.selected_session()?)
 }
 
 fn render_key_hints(frame: &mut Frame, area: Rect, app: &App) {

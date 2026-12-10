@@ -5,7 +5,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::format::{self, MISSING};
-use super::{FOOTER_ROWS, HEADER_ROWS, detail, footer, header, panel, session_table};
+use super::{
+    FOOTER_ROWS, HEADER_ROWS, detail, footer, header, panel, pending_request_view, session_table,
+};
 use crate::app::{App, DetailViewport};
 use crate::model::{ChatEntry, EpochMillis, Session};
 
@@ -58,7 +60,12 @@ fn split_screen(area: Rect) -> [Rect; 3] {
 }
 
 fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
-    let mut lines = detail::stat_lines(session, app.repository_of(session), width);
+    let mut lines = pending_request_view::block_lines(session, format::now(), width, usize::MAX);
+    lines.extend(detail::stat_lines(
+        session,
+        app.repository_of(session),
+        width,
+    ));
     lines.extend(state_lines(session, format::now()));
     lines.extend(chat_section(session, width));
     lines
