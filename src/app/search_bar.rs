@@ -57,7 +57,6 @@ impl App {
                 &sessions[right.session_index],
             )
         });
-        self.float_pinned_sessions_up();
     }
 }
 

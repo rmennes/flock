@@ -244,8 +244,8 @@ impl App {
         &self.sessions
     }
 
-    /// The sessions the search matched, in display order, folded or not, with what the
-    /// search matched in each.
+    /// The sessions the search matched, folded or not, in search or sort order (pins and
+    /// groups arrange only the rows), with what the search matched in each.
     pub fn visible_sessions(&self) -> impl Iterator<Item = (&Session, &SessionMatch)> {
         self.session_matches
             .iter()

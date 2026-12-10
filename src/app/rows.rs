@@ -1,7 +1,7 @@
 use super::folding::{FoldKey, FoldState};
 use super::grouping::Group;
-use super::subagent_tree::{self, TreeLineKind};
-use crate::marks::MarksStore;
+use super::subagent_tree::{self, SubagentVisibility, TreeLineKind};
+use crate::marks::{self, MarksStore};
 use crate::model::Session;
 use crate::search::{SessionMatch, SubagentMatch};
 
@@ -29,6 +29,17 @@ pub struct SessionRow {
     pub fold: Fold,
     /// The row of the group header the session sits under.
     pub group_row: Option<usize>,
+}
+
+impl SessionRow {
+    fn new(session_match: &SessionMatch, fold: Fold, group_row: Option<usize>) -> Self {
+        Self {
+            session_index: session_match.session_index,
+            session_match: session_match.clone(),
+            fold,
+            group_row,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,34 +103,42 @@ pub(super) struct RowSource<'a> {
 }
 
 pub(super) fn flat_rows(source: &RowSource) -> Vec<TableRow> {
-    source
-        .matches
-        .iter()
-        .map(|session_match| {
-            TableRow::Session(SessionRow {
-                session_index: session_match.session_index,
-                session_match: session_match.clone(),
-                fold: Fold::Leaf,
-                group_row: None,
-            })
-        })
+    pinned_first(source)
+        .into_iter()
+        .map(|session_match| TableRow::Session(SessionRow::new(session_match, Fold::Leaf, None)))
         .collect()
 }
 
 pub(super) fn tree_rows(source: &RowSource) -> Vec<TableRow> {
     let mut rows = Vec::new();
-    for session_match in source.matches {
+    for session_match in pinned_first(source) {
         push_session_tree(&mut rows, source, session_match);
     }
     rows
 }
 
-/// `groups[i]` is the group of `source.matches[i]`. Groups are ordered by their most urgent
-/// member, then by where their first member stands in `matches`; while filtering only the
-/// latter counts, so the best match leads.
-pub(super) fn grouped_rows(source: &RowSource, groups: &[Group]) -> Vec<TableRow> {
-    let mut members_by_group: Vec<(&Group, Vec<&SessionMatch>)> = Vec::new();
-    for (session_match, group) in source.matches.iter().zip(groups) {
+/// Pinned sessions lead the flat and tree views; the sort is stable, so each block keeps the
+/// order it came in. A query ranks by relevance, so pins do not apply while filtering.
+fn pinned_first<'a>(source: &RowSource<'a>) -> Vec<&'a SessionMatch> {
+    let mut matches: Vec<&SessionMatch> = source.matches.iter().collect();
+    if let Some(marks) = source.marks.filter(|_| !source.is_filtering) {
+        matches.sort_by_key(|session_match| {
+            let session_id = &source.sessions[session_match.session_index].session_id;
+            !marks.is_pinned(&marks::session_key(session_id))
+        });
+    }
+    matches
+}
+
+/// Groups are ordered by their most urgent member, then by where their first member stands
+/// in `matches`; while filtering only the latter counts, so the best match leads.
+pub(super) fn grouped_rows(
+    source: &RowSource,
+    mut group_of: impl FnMut(&Session) -> Group,
+) -> Vec<TableRow> {
+    let mut members_by_group: Vec<(Group, Vec<&SessionMatch>)> = Vec::new();
+    for session_match in source.matches {
+        let group = group_of(&source.sessions[session_match.session_index]);
         match members_by_group
             .iter_mut()
             .find(|(existing, _)| existing.key == group.key)
@@ -160,7 +179,7 @@ fn most_urgent_rank(sessions: &[Session], members: &[&SessionMatch]) -> u8 {
 fn push_group(
     rows: &mut Vec<TableRow>,
     source: &RowSource,
-    group: &Group,
+    group: Group,
     members: &[&SessionMatch],
 ) {
     let is_expanded = source.is_filtering
@@ -169,47 +188,40 @@ fn push_group(
             .is_expanded(&FoldKey::Group(group.key.clone()), true);
     let group_row = rows.len();
     rows.push(TableRow::Group(GroupRow {
-        group: group.clone(),
+        group,
         session_indices: members.iter().map(|member| member.session_index).collect(),
         is_expanded,
     }));
     if !is_expanded {
         return;
     }
-    rows.extend(members.iter().map(|member| {
-        TableRow::Session(SessionRow {
-            session_index: member.session_index,
-            session_match: (*member).clone(),
-            fold: Fold::Leaf,
-            group_row: Some(group_row),
-        })
-    }));
+    rows.extend(
+        members
+            .iter()
+            .map(|member| TableRow::Session(SessionRow::new(member, Fold::Leaf, Some(group_row)))),
+    );
 }
 
 fn push_session_tree(rows: &mut Vec<TableRow>, source: &RowSource, session_match: &SessionMatch) {
     let session = &source.sessions[session_match.session_index];
     let session_row = rows.len();
     let fold = session_fold(source, session, session_match);
-    rows.push(TableRow::Session(SessionRow {
-        session_index: session_match.session_index,
-        session_match: session_match.clone(),
+    rows.push(TableRow::Session(SessionRow::new(
+        session_match,
         fold,
-        group_row: None,
-    }));
+        None,
+    )));
     if fold != Fold::Expanded {
         return;
     }
-    let (is_shown, hidden_count) = shown_subagents(source, session, session_match);
-    for line in subagent_tree::tree_lines(&session.subagents, &is_shown, hidden_count) {
-        let parent_row = line
-            .parent_line
-            .map_or(session_row, |parent_line| session_row + 1 + parent_line);
+    let visibility = shown_subagents(source, session, session_match);
+    for line in subagent_tree::tree_lines(&session.subagents, &visibility, session_row) {
         rows.push(match line.kind {
             TreeLineKind::Subagent { subagent_index } => TableRow::Subagent(SubagentRow {
                 session_index: session_match.session_index,
                 subagent_index,
                 tree_prefix: line.tree_prefix,
-                parent_row,
+                parent_row: line.parent_row,
                 subagent_match: session_match.subagent_match(subagent_index).cloned(),
             }),
             TreeLineKind::EarlierSubagents { hidden_count } => {
@@ -217,7 +229,7 @@ fn push_session_tree(rows: &mut Vec<TableRow>, source: &RowSource, session_match
                     session_index: session_match.session_index,
                     hidden_count,
                     tree_prefix: line.tree_prefix,
-                    session_row,
+                    session_row: line.parent_row,
                 })
             }
         });
@@ -249,23 +261,32 @@ fn shown_subagents(
     source: &RowSource,
     session: &Session,
     session_match: &SessionMatch,
-) -> (Vec<bool>, usize) {
+) -> SubagentVisibility {
     let subagents = &session.subagents;
     if source.is_filtering && !session_match.subagent_matches.is_empty() {
         let mut is_matched = vec![false; subagents.len()];
         for subagent_match in &session_match.subagent_matches {
             is_matched[subagent_match.subagent_index] = true;
         }
-        return (subagent_tree::with_ancestors(subagents, is_matched), 0);
+        return SubagentVisibility {
+            is_shown: subagent_tree::with_ancestors(subagents, is_matched),
+            earlier_count: 0,
+        };
     }
     let shows_earlier = source.fold_state.is_expanded(
         &FoldKey::EarlierSubagents(session.session_id.clone()),
         false,
     );
     if shows_earlier {
-        return (vec![true; subagents.len()], 0);
+        return SubagentVisibility {
+            is_shown: vec![true; subagents.len()],
+            earlier_count: 0,
+        };
     }
     let is_shown = subagent_tree::running_and_recent(subagents);
-    let hidden_count = is_shown.iter().filter(|&&shown| !shown).count();
-    (is_shown, hidden_count)
+    let earlier_count = is_shown.iter().filter(|&&shown| !shown).count();
+    SubagentVisibility {
+        is_shown,
+        earlier_count,
+    }
 }

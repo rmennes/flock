@@ -184,6 +184,20 @@ fn an_unfolded_session_shows_three_recent_finished_subagents_behind_an_earlier_r
 }
 
 #[test]
+fn the_earlier_row_belongs_to_the_row_of_its_session() {
+    let mut subagents = finished_one_per_minute(5);
+    subagents.push(subagent("live", true));
+    let app = app_with(vec![
+        with_subagents("first", Vec::new()),
+        with_subagents("busy", subagents),
+    ]);
+
+    let earlier_row = app.rows().last().expect("earlier row");
+
+    assert_eq!(earlier_row.parent_row(), Some(1));
+}
+
+#[test]
 fn activating_the_earlier_row_shows_every_subagent() {
     for key in [KeyCode::Char(' '), KeyCode::Enter, KeyCode::Right] {
         let mut subagents = finished_one_per_minute(5);

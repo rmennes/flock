@@ -3,7 +3,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
-use crate::app::ActionStatusKind;
+use crate::app::{ActionStatusKind, ViewMode};
 use crate::marks::session_key;
 use crate::model::{Attention, Location, Session, Subagent};
 use crate::provider::FixedProvider;
@@ -60,8 +60,12 @@ fn app_storing_marks_at(path: PathBuf, sessions: Vec<Session>) -> App {
 }
 
 fn visible_ids(app: &App) -> Vec<&str> {
-    app.visible_sessions()
-        .map(|(session, _)| session.session_id.as_str())
+    app.rows()
+        .iter()
+        .filter_map(|row| match row {
+            TableRow::Session(row) => Some(app.sessions()[row.session_index].session_id.as_str()),
+            _ => None,
+        })
         .collect()
 }
 
