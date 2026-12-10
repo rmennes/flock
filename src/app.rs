@@ -1,6 +1,7 @@
 mod columns;
 mod folding;
 mod grouping;
+mod history;
 mod marking;
 mod panel_visibility;
 mod prompt_answers;
@@ -24,10 +25,10 @@ pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_tota
 pub use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 
-use crate::approval::Decision;
 use crate::actions::{
     ActionRequest, ActionTask, CopyTarget, OpenCommandTemplate, open_in_browser_command,
 };
+use crate::approval::Decision;
 use crate::cost_ledger::{CostLedger, CostSummary, Day};
 use crate::jump::JumpOutcome;
 use crate::marks::MarksStore;
@@ -38,6 +39,7 @@ use crate::search::{QueryInput, Searcher, SessionMatch};
 use crate::seen::SeenStore;
 use folding::{FoldKey, FoldState};
 use grouping::RepositoryResolver;
+use history::HistoryState;
 use marking::RenameInput;
 use rows::RowSource;
 
@@ -70,6 +72,7 @@ pub struct App {
     is_copy_menu_open: bool,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
+    history: HistoryState,
     refresh_error: Option<String>,
     watch_error: Option<String>,
     /// `Some` while unread tracking is on and its file loaded.
@@ -173,6 +176,7 @@ impl App {
             is_copy_menu_open: false,
             open_command: None,
             requested_action: None,
+            history: HistoryState::default(),
             detail_viewport: DetailViewport::default(),
             refresh_error: None,
             watch_error: None,
@@ -327,6 +331,8 @@ impl App {
             self.handle_copy_menu_key(key);
         } else if self.is_help_open {
             self.handle_help_key(key);
+        } else if self.history.screen.is_some() {
+            self.handle_history_key(key);
         } else if self.detail_view.is_some() {
             self.handle_detail_view_key(key);
         } else if self.rename.is_some() {
@@ -643,6 +649,7 @@ impl App {
             KeyCode::Char('o') => self.open_selected_directory(),
             KeyCode::Char('O') => self.open_selected_pull_request(),
             KeyCode::Char('y') => self.open_copy_menu(),
+            KeyCode::Char('H') => self.open_history(),
             KeyCode::Char(typed) => {
                 if let Some(panel) = Panel::from_digit(typed) {
                     self.toggle_panel(panel);

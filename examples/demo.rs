@@ -13,6 +13,7 @@ fn main() -> anyhow::Result<()> {
         .with_view(ViewMode::Tree)
         .with_approval_from_dashboard(true)
         .with_cost_ledger(demo::observed_cost_ledger())
-        .with_marks_store(demo::marks_store());
+        .with_marks_store(demo::marks_store())
+        .with_fixed_history(demo::history_rows());
     tui::run(&mut app)
 }

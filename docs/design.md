@@ -187,6 +187,18 @@ The guards exist because the transcript does not say which call a prompt belongs
 
 Every outcome, including a refusal or an adapter failure, shows in the footer.
 
+## History of finished sessions
+
+The dashboard is about live agents, so a session that ended while flock was closed would otherwise vanish. The history screen brings back recently ended sessions so you can find one and pick it up again. It is a separate screen, so the live table and inbox stay untouched.
+
+History comes from the transcripts Claude Code leaves on disk, not from anything flock recorded. That covers sessions that ended while flock was not running, and it needs no background bookkeeping. Subagent transcripts and sessions that are still live are left out.
+
+Transcripts add up to gigabytes, so the screen is stat-first and lazy. Listing only looks at file names and modification times, which is enough to show rows immediately, newest first. A background worker then reads just the beginning of each transcript (first prompt, title, directory) and its end (last answer, branch, how it stopped), a chunk at a time, and only as far as the selection has scrolled. Nothing loads until the screen is opened, and the UI never waits on a read. Last lines can be huge or half-written, so the end is read with that in mind and an unparseable last line is skipped.
+
+How a session ended is inferred from the last entries and labelled as inferred, because a transcript records what happened, not why it stopped. Only three outcomes are claimed: the last turn ended normally, it ended in an API or tool failure, or it stopped mid-turn. Telling a session that was waiting for you from one whose tool was killed is not possible from a transcript, so flock does not try.
+
+flock never resumes a session itself. It copies the shell command that does, and you run it where you want the session to live.
+
 ## Key decisions
 
 - **New codebase, abtop as reference.** flock is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.

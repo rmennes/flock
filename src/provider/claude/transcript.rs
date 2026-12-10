@@ -416,7 +416,7 @@ fn tag_text<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
 }
 
 /// The text the user typed, or `None` for tool results and text a harness wrote.
-fn typed_text(content: &UserContent) -> Option<String> {
+pub(crate) fn typed_text(content: &UserContent) -> Option<String> {
     let typed_text = match content {
         UserContent::Text(text) if is_harness_text(text) => return None,
         UserContent::Text(text) => text.clone(),
@@ -464,7 +464,7 @@ fn last_two_path_components(path: &str) -> String {
 }
 
 /// Collapses whitespace, drops terminal control characters and truncates to `max_chars`.
-fn single_line_excerpt(text: &str, max_chars: usize) -> String {
+pub(crate) fn single_line_excerpt(text: &str, max_chars: usize) -> String {
     let flattened: String = text
         .split_whitespace()
         .collect::<Vec<_>>()
