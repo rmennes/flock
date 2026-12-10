@@ -10,7 +10,7 @@ use crate::provider::FixedProvider;
 pub fn app() -> App {
     App::new(vec![Box::new(FixedProvider(demo::realistic_sessions()))])
         .with_view(ViewMode::Tree)
-        .with_approval_from_dashboard(true)
+        .allow_answering_prompts()
         .with_cost_ledger(observed_cost_ledger())
         .with_marks_store(marks_store())
         .with_fixed_history(demo::history_rows())

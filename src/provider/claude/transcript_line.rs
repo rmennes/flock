@@ -228,3 +228,7 @@ impl RecordedUsage {
         }
     }
 }
+/// Claude Code writes one reply over several lines that share its message id.
+pub(crate) fn is_same_reply(current_id: Option<&str>, reply_id: Option<&str>) -> bool {
+    current_id.is_some() && current_id == reply_id
+}

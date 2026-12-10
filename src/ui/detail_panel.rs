@@ -5,22 +5,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::charts::{self, GraphLayer};
+use super::fields::{CHAT_LABEL_WIDTH, LABEL_WIDTH, chat_heading, chat_label, label, labelled};
 use super::format::{self, COST_PREFIX, MISSING};
-use super::{numbered_panel, pending_request_view, session_table};
+use super::{numbered_panel, pending_request_view, session_table, theme};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow};
-use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
+use crate::model::{ChatEntry, EpochMillis, Session, Subagent, TokenUsage};
 
-pub(super) const LABEL_WIDTH: usize = 8;
 /// From this inner width the chat log sits beside the stats instead of below them.
 const SIDE_BY_SIDE_MIN_WIDTH: u16 = 110;
 /// The chat title and the latest message.
 const CHAT_MIN_ROWS: u16 = 2;
-pub(super) const CHAT_LABEL_WIDTH: usize = 2;
-const CHAT_HEADING_COLOUR: Color = Color::Cyan;
 const PANEL_REQUEST_BODY_LINES: usize = 8;
 const CONTEXT_METER_WIDTH: usize = 16;
 const TURN_SPARKLINE_MAX_WIDTH: usize = 16;
-const BORDER_COLOUR: Color = Color::Gray;
 
 /// Details of the selected row: a session, a subagent, or the members of a group.
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
@@ -38,7 +35,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
 
 fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
     let repository = app.repository_of(session);
-    let block = numbered_panel(Panel::Detail, title(session), BORDER_COLOUR);
+    let block = numbered_panel(Panel::Detail, title(session), theme::DETAIL_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let (stats_area, chat_area) = split_stats_and_chat(inner, session, repository);
@@ -59,7 +56,7 @@ fn render_subagent(frame: &mut Frame, area: Rect, session: &Session, subagent: &
             format!(" {} ", subagent.agent_type).into(),
             format!("· {} ", session.display_name()).dim(),
         ]),
-        BORDER_COLOUR,
+        theme::DETAIL_BORDER,
     );
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -81,9 +78,7 @@ fn subagent_lines(subagent: &Subagent, now: EpochMillis) -> Vec<Line<'static>> {
     } else {
         "done".dim()
     };
-    let cost = subagent
-        .estimated_cost_usd
-        .map_or_else(|| MISSING.to_owned(), format::cost_amount);
+    let cost = format::cost_or_missing(subagent.estimated_cost_usd);
     vec![
         labelled("type", subagent.agent_type.clone()),
         labelled(
@@ -116,7 +111,7 @@ fn render_group(frame: &mut Frame, area: Rect, app: &App, group_row: &GroupRow) 
     let block = numbered_panel(
         Panel::Detail,
         format!(" {} ", group_row.group.label),
-        BORDER_COLOUR,
+        theme::DETAIL_BORDER,
     );
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -130,9 +125,7 @@ fn render_group(frame: &mut Frame, area: Rect, app: &App, group_row: &GroupRow) 
 
 fn member_line(session: &Session) -> Line<'static> {
     let colour = session_table::attention_colour(session.attention);
-    let cost = session
-        .estimated_cost_usd
-        .map_or_else(|| MISSING.to_owned(), format::cost_amount);
+    let cost = format::cost_or_missing(session.estimated_cost_usd);
     Line::from(vec![
         format!("{:<11}", session_table::state_label(session)).fg(colour),
         format!("{COST_PREFIX}{cost:<6} ").dim(),
@@ -201,21 +194,13 @@ pub(super) fn stat_lines(
         tokens_line(session, width),
         cost_line(session),
     ];
-    if !session.collect_errors.is_empty() {
+    if !session.problems.is_empty() {
         lines.push(Line::from(vec![
             label("error"),
-            session.collect_errors.join("; ").light_red(),
+            Span::styled(session.problems.join("; "), theme::error()),
         ]));
     }
     lines
-}
-
-pub(super) fn label(name: &str) -> Span<'static> {
-    format!("{name:<LABEL_WIDTH$}").dim()
-}
-
-fn labelled(name: &str, text: String) -> Line<'static> {
-    Line::from(vec![label(name), text.into()])
 }
 
 fn repository_line(repository: Option<&Repository>) -> Line<'static> {
@@ -259,11 +244,7 @@ fn compaction_line(session: &Session) -> Line<'static> {
         return Line::from(spans);
     };
     let window = context.auto_compact_window;
-    let estimate_marker = if window.source.is_estimate() {
-        format::ESTIMATE_MARKER
-    } else {
-        ""
-    };
+    let estimate_marker = format::estimate_marker(window.source.is_estimate());
     spans.extend(gauge_spans(
         context.auto_compact_percent(),
         context.used_tokens,
@@ -333,9 +314,7 @@ fn token_breakdown(tokens: TokenUsage) -> String {
 }
 
 fn cost_line(session: &Session) -> Line<'static> {
-    let cost = session
-        .estimated_cost_usd
-        .map_or_else(|| MISSING.to_owned(), format::cost_amount);
+    let cost = format::cost_or_missing(session.estimated_cost_usd);
     let mut spans = vec![label("cost"), format!("{COST_PREFIX}{cost}").bold()];
     if let Some(pr_url) = &session.pr_url {
         spans.push("  PR ".dim());
@@ -345,14 +324,6 @@ fn cost_line(session: &Session) -> Line<'static> {
         ));
     }
     Line::from(spans)
-}
-
-pub(super) fn chat_heading(session: &Session) -> Line<'static> {
-    Line::from(
-        format!("chat ({})", session.recent_chat.len())
-            .bold()
-            .fg(CHAT_HEADING_COLOUR),
-    )
 }
 
 /// The newest messages that fit `height` rows under the heading, one line each, newest at
@@ -388,17 +359,10 @@ fn chat_line(entry: &ChatEntry, text_width: usize) -> Line<'static> {
     ])
 }
 
-pub(super) fn chat_label(role: ChatRole) -> Span<'static> {
-    match role {
-        ChatRole::User => "U ".cyan().bold(),
-        ChatRole::Assistant => "A ".green().bold(),
-        ChatRole::Tool => "⚙ ".magenta(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ChatRole;
 
     fn text_of(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|line| line.to_string()).collect()

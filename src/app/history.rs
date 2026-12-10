@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use anyhow::Context;
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::{ActionStatusKind, App};
+use super::App;
 use crate::actions::{ActionRequest, ActionTask};
 use crate::history::{
     HistoryLoad, HistoryRow, HistoryScreen, HistoryWindow, ResolvedTranscript, TranscriptFile,
@@ -34,7 +34,6 @@ impl App {
         self
     }
 
-    /// The history screen, while it is open.
     pub fn history(&self) -> Option<&HistoryScreen> {
         self.history.screen.as_ref()
     }
@@ -68,14 +67,13 @@ impl App {
                 self.history.requested_load = Some(load);
             }
             Err(error) => {
-                let message = format!("cannot open history: {error:#}");
-                self.show_action_status(ActionStatusKind::Failed, message);
+                self.fail(format!("cannot open history: {error:#}"));
             }
         }
     }
 
     pub(super) fn handle_history_key(&mut self, key: KeyEvent) {
-        let page_height = self.table_page_height();
+        let page_height = self.page_height();
         let Some(screen) = self.history.screen.as_mut() else {
             return;
         };
@@ -130,8 +128,7 @@ impl App {
             .as_ref()
             .and_then(HistoryScreen::selected_resume_command);
         let Some(command) = command else {
-            let message = "couldn't copy: the session's directory is not known yet".to_owned();
-            self.show_action_status(ActionStatusKind::Failed, message);
+            self.fail("couldn't copy: the session's directory is not known yet");
             return;
         };
         self.requested_action = Some(ActionRequest {
@@ -158,6 +155,7 @@ mod tests {
     use crossterm::event::KeyModifiers;
 
     use super::*;
+    use crate::app::ActionStatusKind;
     use crate::demo;
     use crate::history::{EndedSession, RowState};
     use crate::model::Session;

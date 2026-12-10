@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use crate::model::{ChatEntry, ChatRole};
 
 use super::capped_text::CappedText;
+use super::transcript_line::is_same_reply;
 
 pub(crate) const CHAT_ENTRIES_KEPT: usize = 20;
 pub(crate) const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
@@ -45,9 +46,7 @@ impl ChatTail {
     /// Code wrote the two on separate lines.
     pub(crate) fn add_reply_text(&mut self, reply_id: Option<&str>, text: &str) {
         let open_reply = self.entries.back_mut().filter(|entry| {
-            entry.role == ChatRole::Assistant
-                && entry.reply_id.is_some()
-                && entry.reply_id.as_deref() == reply_id
+            entry.role == ChatRole::Assistant && is_same_reply(entry.reply_id.as_deref(), reply_id)
         });
         match open_reply {
             Some(entry) => {

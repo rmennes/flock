@@ -3,16 +3,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::model::ChatEntry;
-use crate::pending_request::PendingRequest;
+use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::attention::TranscriptActivity;
 use super::capped_text::{CappedText, TRUNCATION_MARKER};
 use super::chat::{ChatTail, LAST_ANSWER_MAX_BYTES, REPLY_TEXT_SEPARATOR};
 use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::pending_tool_calls::PendingToolCalls;
 use super::request_capture::{ToolCall, capture_request};
-use super::subagents::is_spawn_tool;
 use super::transcript_line::{
-    AssistantBlock, AssistantMessage, TranscriptLine, UserBlock, UserContent,
+    AssistantBlock, AssistantMessage, TranscriptLine, UserBlock, UserContent, is_same_reply,
 };
 use super::usage::{UsageLedger, UsageTotals};
 
@@ -76,16 +76,10 @@ pub(crate) struct TranscriptSummary {
     current_reply_id: Option<String>,
     last_answer: LastAnswer,
     chat: ChatTail,
-    pending_tools: Vec<PendingTool>,
+    pending_tools: PendingToolCalls,
     background_task_ids: HashSet<String>,
     is_awaiting_reply: bool,
     skipped_lines: usize,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct PendingTool {
-    request: PendingRequest,
-    description: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -113,20 +107,12 @@ impl Default for LastAnswer {
 impl TranscriptSummary {
     /// The most recent tool call that has no result yet, e.g. `Edit src/main.rs`.
     pub(crate) fn current_task(&self) -> Option<&str> {
-        self.pending_tools
-            .last()
-            .map(|tool| tool.description.as_str())
+        self.pending_tools.latest_description()
     }
 
-    /// Main-thread tool calls with no result yet, except those that spawn a subagent: the
-    /// spawning call stays open while the subagent runs, and no prompt is waiting on it.
+    /// Main-thread tool calls with no result yet that a prompt can be waiting on.
     pub(crate) fn pending_requests(&self) -> Vec<PendingRequest> {
-        self.pending_tools
-            .iter()
-            .map(|tool| &tool.request)
-            .filter(|request| !is_spawn_tool(&request.tool_name))
-            .cloned()
-            .collect()
+        self.pending_tools.requests(&RequestOrigin::MainThread)
     }
 
     /// Whether a background command or async agent has started and not yet reported back.
@@ -231,8 +217,7 @@ impl TranscriptSummary {
         };
         if let UserContent::Blocks(blocks) = &content {
             for answered_id in tool_result_ids(blocks) {
-                self.pending_tools
-                    .retain(|tool| tool.request.tool_use_id != answered_id);
+                self.pending_tools.answer(answered_id);
             }
         }
         if line.is_meta {
@@ -267,7 +252,7 @@ impl TranscriptSummary {
             return;
         };
         let reply_id = message.id.as_deref();
-        let is_same_reply = reply_id.is_some() && reply_id == self.current_reply_id.as_deref();
+        let is_same_reply = is_same_reply(self.current_reply_id.as_deref(), reply_id);
         if let Some(model) = message.model.as_deref() {
             replace_if_changed(&mut self.model, model);
         }
@@ -329,10 +314,7 @@ impl TranscriptSummary {
                 input_json: block.input_json(),
                 cwd,
             });
-            self.pending_tools.push(PendingTool {
-                request,
-                description,
-            });
+            self.pending_tools.record_call(request, Some(description));
         }
     }
 
@@ -369,7 +351,7 @@ impl LastAnswer {
     /// Text from another line of the same reply is appended; text from a new reply replaces
     /// the answer.
     fn add_reply_text(&mut self, reply_id: Option<&str>, texts: &[&str]) {
-        let is_same_reply = reply_id.is_some() && reply_id == self.reply_id.as_deref();
+        let is_same_reply = is_same_reply(self.reply_id.as_deref(), reply_id);
         if !is_same_reply {
             *self = Self {
                 reply_id: reply_id.map(str::to_owned),

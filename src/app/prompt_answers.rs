@@ -62,11 +62,11 @@ impl App {
         }
         let displayed = match self.check_selected_request(decision, Instant::now()) {
             Ok(displayed) => displayed,
-            Err(refusal) => return self.refuse(refusal.to_string()),
+            Err(refusal) => return self.fail(refusal.to_string()),
         };
         match self.reread_session_for(&displayed) {
             Ok(session) => self.send_decision(decision, session),
-            Err(message) => self.refuse(message),
+            Err(message) => self.fail(message),
         }
     }
 
@@ -125,38 +125,19 @@ impl App {
             decision,
         });
     }
-
-    fn refuse(&mut self, message: String) {
-        self.show_action_status(ActionStatusKind::Failed, message);
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
     use crate::app::PanelVisibility;
+    use crate::app::scripted_provider::ScriptedProvider;
     use crate::model::Attention;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
     use crate::provider::Provider;
-
-    struct ScriptedProvider(VecDeque<Vec<Session>>);
-
-    impl Provider for ScriptedProvider {
-        fn name(&self) -> &'static str {
-            "scripted"
-        }
-
-        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
-            if self.0.len() > 1 {
-                return Ok(self.0.pop_front().unwrap_or_default());
-            }
-            Ok(self.0.front().cloned().unwrap_or_default())
-        }
-    }
 
     fn press(letter: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE)
@@ -184,8 +165,8 @@ mod tests {
     }
 
     fn app_showing(batches: Vec<Vec<Session>>) -> App {
-        let mut app = App::new(vec![Box::new(ScriptedProvider(batches.into()))])
-            .with_approval_from_dashboard(true);
+        let mut app =
+            App::new(vec![Box::new(ScriptedProvider(batches.into()))]).allow_answering_prompts();
         app.refresh();
         app
     }
@@ -527,7 +508,7 @@ mod tests {
         let provider = FailsAfterFirstRead {
             first_read: Some(vec![waiting_session(pending("t1", false))]),
         };
-        let mut app = App::new(vec![Box::new(provider)]).with_approval_from_dashboard(true);
+        let mut app = App::new(vec![Box::new(provider)]).allow_answering_prompts();
         app.refresh();
 
         app.handle_key(press('a'));

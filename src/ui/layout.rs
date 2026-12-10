@@ -1,7 +1,7 @@
+use super::theme::TABLE_HEADER_ROWS;
 use crate::app::{Panel, PanelVisibility};
 
 const BORDER_ROWS: u16 = 2;
-const TABLE_HEADER_ROWS: u16 = 1;
 /// Room for the column header and six sessions.
 const TABLE_MIN_HEIGHT: u16 = 9;
 const DETAIL_MIN_HEIGHT: u16 = 6;

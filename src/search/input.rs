@@ -8,6 +8,14 @@ pub struct QueryInput {
 }
 
 impl QueryInput {
+    /// An input holding `text` with the cursor after it.
+    pub fn with_text(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            cursor_byte: text.len(),
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -94,9 +102,7 @@ mod tests {
     use super::*;
 
     fn input_with(text: &str) -> QueryInput {
-        let mut input = QueryInput::default();
-        text.chars().for_each(|typed| input.insert(typed));
-        input
+        QueryInput::with_text(text)
     }
 
     fn press(code: KeyCode) -> KeyEvent {

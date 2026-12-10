@@ -44,6 +44,7 @@ use history::HistoryState;
 use marking::RenameInput;
 use rows::RowSource;
 
+const NO_LIVE_SESSION_MESSAGE: &str = "select a live session first";
 const ACTION_STATUS_LIFETIME: Duration = Duration::from_secs(5);
 
 pub struct App {
@@ -57,7 +58,7 @@ pub struct App {
     session_matches: Vec<SessionMatch>,
     /// The table as drawn: sessions arranged by the view, with group and subagent rows.
     rows: Vec<TableRow>,
-    selected_row: usize,
+    selected_position: usize,
     /// Applies whenever no query ranks the rows by relevance.
     sort_order: SortOrder,
     view: ViewMode,
@@ -186,7 +187,7 @@ impl App {
             search_query: None,
             session_matches: Vec::new(),
             rows: Vec::new(),
-            selected_row: 0,
+            selected_position: 0,
             sort_order: SortOrder::default(),
             view: ViewMode::default(),
             enabled_columns: EnabledColumns::default(),
@@ -232,8 +233,8 @@ impl App {
     }
 
     /// Binds `a` and `D` to allow or deny the selected session's permission prompt.
-    pub fn with_approval_from_dashboard(mut self, can_answer_prompts: bool) -> Self {
-        self.can_answer_prompts = can_answer_prompts;
+    pub fn allow_answering_prompts(mut self) -> Self {
+        self.can_answer_prompts = true;
         self
     }
 
@@ -317,15 +318,15 @@ impl App {
                 self.record_observed_cost();
                 self.resolve_repositories();
                 self.refresh_error = None;
-                self.token_rates.record(&self.sessions, Instant::now());
+                let now = Instant::now();
+                self.token_rates.record(&self.sessions, now);
                 if let Some(notifier) = self.notifier.as_mut() {
-                    notifier.observe(&self.sessions, Instant::now());
+                    notifier.observe(&self.sessions, now);
                 }
             }
             Err(error) => self.refresh_error = Some(format!("{error:#}")),
         }
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
         self.close_detail_view_if_its_session_ended();
     }
 
@@ -430,7 +431,6 @@ impl App {
         self.show_action_status(kind, message);
     }
 
-    /// The kill the footer is asking the user to confirm.
     pub fn kill_confirmation(&self) -> Option<&KillRequest> {
         self.kill_confirmation.as_ref()
     }
@@ -509,7 +509,7 @@ impl App {
         if self.rows.is_empty() {
             return None;
         }
-        Some(self.selected_row)
+        Some(self.selected_position)
     }
 
     pub fn selected_row(&self) -> Option<&TableRow> {
@@ -541,7 +541,6 @@ impl App {
             .get(row.subagent_index)
     }
 
-    /// The search bar's text, or `None` when the bar is closed.
     pub fn search_query(&self) -> Option<&QueryInput> {
         self.search_query.as_ref()
     }
@@ -662,10 +661,28 @@ impl App {
         self.should_quit
     }
 
+    /// Handles the keys that act on the selected session in both the table and the detail
+    /// view; returns whether it consumed the key.
+    fn handle_session_action_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Char('?') => self.is_help_open = true,
+            KeyCode::Char('x') => self.ask_to_kill_selected(),
+            KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
+            KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
+            KeyCode::Char('o') => self.open_selected_directory(),
+            KeyCode::Char('O') => self.open_selected_pull_request(),
+            KeyCode::Char('y') => self.open_copy_menu(),
+            _ => return false,
+        }
+        true
+    }
+
     fn handle_browse_key(&mut self, key: KeyEvent) {
+        if self.handle_session_action_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Char('?') => self.is_help_open = true,
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
             KeyCode::PageDown => self.select_page_down(),
@@ -682,16 +699,10 @@ impl App {
             KeyCode::Char(' ') => self.toggle_selected_fold(),
             KeyCode::Char('l') | KeyCode::Right => self.expand_selected(),
             KeyCode::Char('h') | KeyCode::Left => self.collapse_selected_or_select_parent(),
-            KeyCode::Char('+') => self.set_every_fold(true),
-            KeyCode::Char('-') => self.set_every_fold(false),
+            KeyCode::Char('+') => self.expand_all_folds(),
+            KeyCode::Char('-') => self.collapse_all_folds(),
             KeyCode::Tab | KeyCode::Char('i') => self.open_detail_view(),
             KeyCode::Enter => self.activate_selected(),
-            KeyCode::Char('x') => self.ask_to_kill_selected(),
-            KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
-            KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
-            KeyCode::Char('o') => self.open_selected_directory(),
-            KeyCode::Char('O') => self.open_selected_pull_request(),
-            KeyCode::Char('y') => self.open_copy_menu(),
             KeyCode::Char('H') => self.open_history(),
             KeyCode::Char(typed) => {
                 if let Some(panel) = Panel::from_digit(typed) {
@@ -718,7 +729,7 @@ impl App {
                 "cannot kill {}: its process start time is unknown",
                 session.name
             );
-            self.show_action_status(ActionStatusKind::Failed, message);
+            self.fail(message);
             return;
         };
         self.kill_confirmation = Some(KillRequest {
@@ -736,7 +747,7 @@ impl App {
             Some(session) => format!("{} has ended, so there is nothing to kill", session.name),
             None => "select a single session to kill".to_owned(),
         };
-        self.show_action_status(ActionStatusKind::Failed, message);
+        self.fail(message);
     }
 
     fn session_to_kill(&self) -> Option<&Session> {
@@ -753,13 +764,12 @@ impl App {
 
     fn open_selected_directory(&mut self) {
         let Some(session) = self.selected_live_session() else {
-            return self.report_no_live_session();
+            return self.fail(NO_LIVE_SESSION_MESSAGE);
         };
         let Some(template) = &self.open_command else {
-            let message =
-                "o needs [actions] open_command in config.toml, e.g. open_command = \"goland {dir}\""
-                    .to_owned();
-            return self.show_action_status(ActionStatusKind::Failed, message);
+            return self.fail(
+                "o needs [actions] open_command in config.toml, e.g. open_command = \"goland {dir}\"",
+            );
         };
         let request = ActionRequest {
             task: ActionTask::Launch(template.command_for(&session.cwd)),
@@ -770,11 +780,11 @@ impl App {
 
     fn open_selected_pull_request(&mut self) {
         let Some(session) = self.selected_live_session() else {
-            return self.report_no_live_session();
+            return self.fail(NO_LIVE_SESSION_MESSAGE);
         };
         let Some(url) = &session.pr_url else {
             let message = format!("{} has no pull request", session.name);
-            return self.show_action_status(ActionStatusKind::Failed, message);
+            return self.fail(message);
         };
         match open_in_browser_command(url) {
             Ok(command) => {
@@ -785,14 +795,14 @@ impl App {
             }
             Err(error) => {
                 let message = format!("couldn't open the pull request: {error:#}");
-                self.show_action_status(ActionStatusKind::Failed, message);
+                self.fail(message);
             }
         }
     }
 
     fn open_copy_menu(&mut self) {
         if self.selected_live_session().is_none() {
-            return self.report_no_live_session();
+            return self.fail(NO_LIVE_SESSION_MESSAGE);
         }
         self.is_copy_menu_open = true;
     }
@@ -825,11 +835,6 @@ impl App {
         });
     }
 
-    fn report_no_live_session(&mut self) {
-        let message = "select a live session first".to_owned();
-        self.show_action_status(ActionStatusKind::Failed, message);
-    }
-
     fn handle_help_key(&mut self, key: KeyEvent) {
         if matches!(
             key.code,
@@ -851,8 +856,7 @@ impl App {
     fn change_view(&mut self, view: ViewMode) {
         let selected = self.selected_row_identity();
         self.view = view;
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
     }
 
     /// Enter jumps to the selected row's session; a group of several sessions or a
@@ -898,12 +902,20 @@ impl App {
             return;
         }
         if let Some(parent_row) = row.parent_row() {
-            self.selected_row = parent_row;
+            self.selected_position = parent_row;
         }
     }
 
-    /// Unfolds or folds every session with subagents in the tree view, or every group in
-    /// the grouped views.
+    fn expand_all_folds(&mut self) {
+        self.set_every_fold(true);
+    }
+
+    fn collapse_all_folds(&mut self) {
+        self.set_every_fold(false);
+    }
+
+    /// Covers every session with subagents in the tree view, or every group in the grouped
+    /// views.
     fn set_every_fold(&mut self, is_expanded: bool) {
         let keys: Vec<FoldKey> = match self.view {
             ViewMode::Flat => Vec::new(),
@@ -925,15 +937,13 @@ impl App {
         for key in keys {
             self.fold_state.set_expanded(key, is_expanded);
         }
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
     }
 
     fn set_fold(&mut self, key: FoldKey, is_expanded: bool) {
         let selected = self.selected_row_identity();
         self.fold_state.set_expanded(key, is_expanded);
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
     }
 
     /// The fold a row controls and whether it is currently unfolded.
@@ -958,17 +968,13 @@ impl App {
     }
 
     fn handle_detail_view_key(&mut self, key: KeyEvent) {
+        if self.handle_session_action_key(key) {
+            return;
+        }
         let page_height = i32::from(self.viewport.page_height.max(1));
         match key.code {
             KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.detail_view = None,
             KeyCode::Enter => self.request_jump_to_selected(),
-            KeyCode::Char('?') => self.is_help_open = true,
-            KeyCode::Char('x') => self.ask_to_kill_selected(),
-            KeyCode::Char('a') if self.can_answer_prompts => self.answer_selected(Decision::Allow),
-            KeyCode::Char('D') if self.can_answer_prompts => self.answer_selected(Decision::Deny),
-            KeyCode::Char('o') => self.open_selected_directory(),
-            KeyCode::Char('O') => self.open_selected_pull_request(),
-            KeyCode::Char('y') => self.open_copy_menu(),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
             KeyCode::PageDown => self.scroll_detail_view_by(page_height),
@@ -983,7 +989,7 @@ impl App {
 
     fn open_detail_view(&mut self) {
         let Some(session_id) = self.selected_session_id() else {
-            return;
+            return self.fail("select a single session to open its detail");
         };
         self.detail_view = Some(DetailView {
             session_id,
@@ -1020,8 +1026,7 @@ impl App {
     fn change_sort_order(&mut self, sort_order: SortOrder) {
         let selected = self.selected_row_identity();
         self.sort_order = sort_order;
-        self.rebuild_rows();
-        self.reselect(selected);
+        self.rebuild_rows_keeping_selection(selected);
     }
 
     fn handle_search_key(&mut self, key: KeyEvent) {
@@ -1057,7 +1062,7 @@ impl App {
 
     /// The best match is the first session row; in grouped views a header precedes it.
     fn select_best_match(&mut self) {
-        self.selected_row = self
+        self.selected_position = self
             .rows
             .iter()
             .position(|row| matches!(row, TableRow::Session(_)))
@@ -1067,6 +1072,10 @@ impl App {
     fn close_search(&mut self) {
         let selected = self.selected_row_identity();
         self.search_query = None;
+        self.rebuild_rows_keeping_selection(selected);
+    }
+
+    fn rebuild_rows_keeping_selection(&mut self, selected: Option<RowIdentity>) {
         self.rebuild_rows();
         self.reselect(selected);
     }
@@ -1164,8 +1173,8 @@ impl App {
                     .or_else(|| self.position_of_group_holding(session_id))
             })
         });
-        self.selected_row = new_position
-            .unwrap_or(self.selected_row)
+        self.selected_position = new_position
+            .unwrap_or(self.selected_position)
             .min(self.rows.len().saturating_sub(1));
     }
 
@@ -1226,7 +1235,7 @@ impl App {
         } else {
             "select a session to dismiss it".to_owned()
         };
-        self.show_action_status(ActionStatusKind::Failed, message);
+        self.fail(message);
     }
 
     /// The row after the selected session's rows, or the one before them when it is last.
@@ -1258,8 +1267,7 @@ impl App {
         self.save_seen_store();
         if was_unread {
             let selected = self.selected_row_identity();
-            self.rebuild_rows();
-            self.reselect(selected);
+            self.rebuild_rows_keeping_selection(selected);
         }
     }
 
@@ -1294,7 +1302,8 @@ impl App {
             return;
         };
         let today = Day::today();
-        if !ledger.record(&self.sessions, today) {
+        ledger.record(&self.sessions, today);
+        if !ledger.has_unsaved_changes() {
             return;
         }
         self.cost_error = ledger
@@ -1313,6 +1322,14 @@ impl App {
             .map(|error| format!("unread marks not saved: {error:#}"));
     }
 
+    fn fail(&mut self, message: impl Into<String>) {
+        self.show_action_status(ActionStatusKind::Failed, message.into());
+    }
+
+    fn succeed(&mut self, message: impl Into<String>) {
+        self.show_action_status(ActionStatusKind::Succeeded, message.into());
+    }
+
     fn show_action_status(&mut self, kind: ActionStatusKind, message: String) {
         self.action_status = Some(ActionStatus {
             kind,
@@ -1322,45 +1339,45 @@ impl App {
     }
 
     fn select_next(&mut self) {
-        if self.selected_row + 1 < self.rows.len() {
-            self.selected_row += 1;
+        if self.selected_position + 1 < self.rows.len() {
+            self.selected_position += 1;
         }
     }
 
     fn select_previous(&mut self) {
-        self.selected_row = self.selected_row.saturating_sub(1);
+        self.selected_position = self.selected_position.saturating_sub(1);
     }
 
     fn select_page_down(&mut self) {
         let last_row = self.rows.len().saturating_sub(1);
-        self.selected_row = (self.selected_row + self.table_page_height()).min(last_row);
+        self.selected_position = (self.selected_position + self.page_height()).min(last_row);
     }
 
     fn select_page_up(&mut self) {
-        self.selected_row = self.selected_row.saturating_sub(self.table_page_height());
+        self.selected_position = self.selected_position.saturating_sub(self.page_height());
     }
 
     /// Rows visible in the table on screen, at least one before the first draw.
-    fn table_page_height(&self) -> usize {
+    fn page_height(&self) -> usize {
         usize::from(self.viewport.page_height.max(1))
     }
 
     fn select_next_needing_you(&mut self) {
         let row_count = self.rows.len();
-        let selected = self.selected_row;
+        let selected = self.selected_position;
         let next = (1..=row_count)
             .map(|step| (selected + step) % row_count)
             .find(|&position| self.is_row_needing_you(position));
-        self.selected_row = next.unwrap_or(selected);
+        self.selected_position = next.unwrap_or(selected);
     }
 
     fn select_previous_needing_you(&mut self) {
         let row_count = self.rows.len();
-        let selected = self.selected_row;
+        let selected = self.selected_position;
         let previous = (1..=row_count)
             .map(|step| (selected + row_count - step) % row_count)
             .find(|&position| self.is_row_needing_you(position));
-        self.selected_row = previous.unwrap_or(selected);
+        self.selected_position = previous.unwrap_or(selected);
     }
 
     /// A session waiting for or unread by the user, or a folded group hiding one.
@@ -1404,11 +1421,14 @@ fn is_ctrl(key: KeyEvent, letter: char) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::VecDeque;
+mod scripted_provider;
 
-    use super::*;
+#[cfg(test)]
+mod tests {
     use std::fs;
+
+    use super::scripted_provider::ScriptedProvider;
+    use super::*;
 
     use crate::jump::CommandLine;
     use crate::model::{Attention, AttentionSource, EpochMillis};
@@ -1457,22 +1477,6 @@ mod tests {
                 })
                 .collect(),
         )
-    }
-
-    /// Returns the next scripted batch on every collect, repeating the last one.
-    struct ScriptedProvider(VecDeque<Vec<Session>>);
-
-    impl Provider for ScriptedProvider {
-        fn name(&self) -> &'static str {
-            "scripted"
-        }
-
-        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
-            if self.0.len() > 1 {
-                return Ok(self.0.pop_front().unwrap_or_default());
-            }
-            Ok(self.0.front().cloned().unwrap_or_default())
-        }
     }
 
     fn app_with_refreshes(batches: Vec<Vec<Session>>) -> App {
@@ -2204,10 +2208,11 @@ mod tests {
         assert_eq!(app.selected_index(), Some(3));
     }
 
-    fn press_times(app: &mut App, letter: char, times: usize) {
-        for _ in 0..times {
-            app.handle_key(press(KeyCode::Char(letter)));
+    fn sort_by_cost(app: &mut App) {
+        while app.sort_order().column != SortColumn::Cost {
+            app.handle_key(press(KeyCode::Char('s')));
         }
+        assert_eq!(app.sort_order().column, SortColumn::Cost);
     }
 
     #[test]
@@ -2243,7 +2248,7 @@ mod tests {
             costing("cheap", Some(0.5)),
             costing("pricey", Some(8.0)),
         ]);
-        press_times(&mut app, 's', 6);
+        sort_by_cost(&mut app);
         let descending = visible_session_ids(&app)
             .into_iter()
             .map(str::to_owned)
@@ -2264,7 +2269,7 @@ mod tests {
         ]);
         app.handle_key(press(KeyCode::Char('j')));
 
-        press_times(&mut app, 's', 6);
+        sort_by_cost(&mut app);
         let selected_after_sort = selected_session_id(&app).map(str::to_owned);
         app.handle_key(press(KeyCode::Char('S')));
 
@@ -2283,7 +2288,7 @@ mod tests {
                 costing("c", Some(3.0)),
             ],
         ]);
-        press_times(&mut app, 's', 6);
+        sort_by_cost(&mut app);
         app.handle_key(press(KeyCode::Char('j')));
 
         app.refresh();
@@ -2301,7 +2306,7 @@ mod tests {
             },
             costing("flock", Some(1.0)),
         ]);
-        press_times(&mut app, 's', 6);
+        sort_by_cost(&mut app);
         app.handle_key(press(KeyCode::Char('/')));
         type_text(&mut app, "flock");
         let while_searching = visible_session_ids(&app)
@@ -2352,6 +2357,25 @@ mod tests {
 
             assert_eq!(detail_scroll_offset(&app), Some(0));
         }
+    }
+
+    #[test]
+    fn tab_on_a_group_of_several_sessions_explains_why_no_detail_view_opens() {
+        let mut app = app_in_view(
+            ViewMode::Project,
+            vec![
+                in_project("alpha", session("a")),
+                in_project("alpha", session("b")),
+            ],
+        );
+
+        app.handle_key(press(KeyCode::Tab));
+
+        assert_eq!(app.detail_view(), None);
+        assert_eq!(
+            status_message(&app).as_deref(),
+            Some("select a single session to open its detail")
+        );
     }
 
     #[test]
@@ -2596,7 +2620,7 @@ mod tests {
             .iter()
             .position(|row_label| row_label == label)
             .unwrap_or_else(|| panic!("no row {label} in {:?}", row_labels(app)));
-        app.selected_row = position;
+        app.selected_position = position;
     }
 
     #[test]
@@ -2890,7 +2914,7 @@ mod tests {
             ],
         );
 
-        press_times(&mut app, 's', 6);
+        sort_by_cost(&mut app);
 
         assert_eq!(
             row_labels(&app),

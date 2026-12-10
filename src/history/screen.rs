@@ -29,7 +29,7 @@ pub struct HistoryScreen {
     visible_rows: Vec<usize>,
     query: QueryInput,
     is_editing_query: bool,
-    selected_row: usize,
+    selected_position: usize,
     demand: Option<Sender<usize>>,
     demanded_count: usize,
 }
@@ -60,7 +60,7 @@ impl HistoryScreen {
             rows,
             query: QueryInput::default(),
             is_editing_query: false,
-            selected_row: 0,
+            selected_position: 0,
             demand,
             demanded_count,
         }
@@ -97,28 +97,28 @@ impl HistoryScreen {
     }
 
     pub fn selected_index(&self) -> Option<usize> {
-        (!self.visible_rows.is_empty()).then_some(self.selected_row)
+        (!self.visible_rows.is_empty()).then_some(self.selected_position)
     }
 
     pub fn selected_row(&self) -> Option<&HistoryRow> {
-        let index = self.visible_rows.get(self.selected_row)?;
+        let index = self.visible_rows.get(self.selected_position)?;
         self.rows.get(*index)
     }
 
     pub fn select_next(&mut self) {
-        self.select_by(1, Direction::Down);
+        self.select_by(1);
     }
 
     pub fn select_previous(&mut self) {
-        self.select_by(1, Direction::Up);
+        self.select_by(-1);
     }
 
     pub fn select_page_down(&mut self, page_height: usize) {
-        self.select_by(page_height.max(1), Direction::Down);
+        self.select_by(page_height.max(1) as isize);
     }
 
     pub fn select_page_up(&mut self, page_height: usize) {
-        self.select_by(page_height.max(1), Direction::Up);
+        self.select_by(-(page_height.max(1) as isize));
     }
 
     pub fn select_first(&mut self) {
@@ -126,7 +126,7 @@ impl HistoryScreen {
     }
 
     pub fn select_last(&mut self) {
-        self.select(self.visible_rows.len().saturating_sub(1));
+        self.select(self.last_position());
     }
 
     pub fn start_editing_query(&mut self) {
@@ -178,21 +178,19 @@ impl HistoryScreen {
         Some(resume_command(directory, &row.file.session_id))
     }
 
-    fn select_by(&mut self, distance: usize, direction: Direction) {
-        let last_position = self.visible_rows.len().saturating_sub(1);
-        let position = match direction {
-            Direction::Down => self
-                .selected_row
-                .saturating_add(distance)
-                .min(last_position),
-            Direction::Up => self.selected_row.saturating_sub(distance),
-        };
-        self.select(position);
+    fn last_position(&self) -> usize {
+        self.visible_rows.len().saturating_sub(1)
+    }
+
+    fn select_by(&mut self, offset: isize) {
+        self.select(self.selected_position.saturating_add_signed(offset));
     }
 
     fn select(&mut self, position: usize) {
-        self.selected_row = position;
-        let row_index = self.visible_rows.get(position).copied().unwrap_or(position);
+        self.selected_position = position.min(self.last_position());
+        let Some(&row_index) = self.visible_rows.get(self.selected_position) else {
+            return;
+        };
         self.demand_rows_through(row_index + 1 + CHUNK_SIZE);
     }
 
@@ -208,7 +206,7 @@ impl HistoryScreen {
         if !self.is_filtered() {
             return;
         }
-        let selected_row_index = self.visible_rows.get(self.selected_row).copied();
+        let selected_row_index = self.visible_rows.get(self.selected_position).copied();
         self.recompute_visible_rows();
         let position = selected_row_index
             .and_then(|index| {
@@ -216,8 +214,8 @@ impl HistoryScreen {
                     .iter()
                     .position(|&visible| visible == index)
             })
-            .unwrap_or(self.selected_row);
-        self.selected_row = position.min(self.visible_rows.len().saturating_sub(1));
+            .unwrap_or(self.selected_position);
+        self.selected_position = position.min(self.last_position());
     }
 
     fn recompute_visible_rows(&mut self) {
@@ -243,12 +241,6 @@ impl HistoryScreen {
             self.demand = None;
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Direction {
-    Up,
-    Down,
 }
 
 fn row_matches(row: &HistoryRow, lowercase_needle: &str) -> bool {
@@ -301,6 +293,16 @@ mod tests {
                 ..EndedSession::default()
             }),
         }
+    }
+
+    #[test]
+    fn moving_the_selection_in_an_empty_list_demands_no_rows() {
+        let (mut screen, load) = HistoryScreen::lazy(Vec::new());
+
+        screen.select_next();
+        screen.select_last();
+
+        assert!(load.demand.try_recv().is_err());
     }
 
     #[test]

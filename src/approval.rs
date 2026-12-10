@@ -37,9 +37,26 @@ impl Decision {
 
 /// How much of the pending request the user can currently read on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RequestVisibility {
+    Hidden,
+    Visible,
+    FullDetail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RequestView {
     pub is_on_screen: bool,
     pub is_full_detail_view: bool,
+}
+
+impl From<RequestView> for RequestVisibility {
+    fn from(view: RequestView) -> Self {
+        match (view.is_on_screen, view.is_full_detail_view) {
+            (false, _) => Self::Hidden,
+            (true, true) => Self::FullDetail,
+            (true, false) => Self::Visible,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,9 +107,10 @@ pub(crate) struct DisplayedRequest {
 /// Checks that `decision` may be sent for what `session` shows right now.
 pub(crate) fn check_displayed(
     session: &Session,
-    view: RequestView,
+    visibility: impl Into<RequestVisibility>,
     decision: Decision,
 ) -> Result<DisplayedRequest, Refusal> {
+    let visibility = visibility.into();
     if session.attention != Attention::NeedsPermission {
         return Err(Refusal::NotWaitingForPermission);
     }
@@ -103,10 +121,13 @@ pub(crate) fn check_displayed(
         .pending_requests
         .single()
         .ok_or(Refusal::RequestUnknown)?;
-    if !view.is_on_screen {
+    if visibility == RequestVisibility::Hidden {
         return Err(Refusal::RequestNotOnScreen);
     }
-    if decision == Decision::Allow && request.is_truncated && !view.is_full_detail_view {
+    if decision == Decision::Allow
+        && request.is_truncated
+        && visibility != RequestVisibility::FullDetail
+    {
         return Err(Refusal::RequestCutOff);
     }
     Ok(DisplayedRequest {
@@ -156,10 +177,7 @@ mod tests {
     use crate::model::Location;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
-    const ON_SCREEN: RequestView = RequestView {
-        is_on_screen: true,
-        is_full_detail_view: false,
-    };
+    const ON_SCREEN: RequestVisibility = RequestVisibility::Visible;
 
     fn request(tool_use_id: &str, is_truncated: bool) -> PendingRequest {
         PendingRequest {
@@ -258,10 +276,7 @@ mod tests {
 
     #[test]
     fn a_request_not_on_screen_is_refused() {
-        let hidden = RequestView {
-            is_on_screen: false,
-            ..ON_SCREEN
-        };
+        let hidden = RequestVisibility::Hidden;
 
         assert_eq!(
             check_displayed(&session_waiting_on("t1"), hidden, Decision::Deny),
@@ -291,10 +306,7 @@ mod tests {
 
     #[test]
     fn a_truncated_request_can_be_allowed_from_the_full_detail_view() {
-        let full_detail_view = RequestView {
-            is_full_detail_view: true,
-            ..ON_SCREEN
-        };
+        let full_detail_view = RequestVisibility::FullDetail;
 
         assert_eq!(
             check_displayed(&truncated_session(), full_detail_view, Decision::Allow),

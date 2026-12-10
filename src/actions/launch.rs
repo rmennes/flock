@@ -62,6 +62,7 @@ pub(super) fn launch_detached(command: &CommandLine) -> anyhow::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .with_context(|| format!("running {}", command.program))?;
+    // Reaps the child so it does not stay a zombie; its exit status does not matter.
     thread::spawn(move || drop(child.wait()));
     Ok(())
 }

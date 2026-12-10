@@ -16,10 +16,7 @@ const REMOTE_CONTROL_HINT: &str = "enable Rex Remote Control to switch sessions"
 /// always work.
 pub(super) fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
     let rex = rex_program();
-    let inspect_output = inspect_command(&rex, block_id)
-        .run()
-        .context("finding the Rex block")?;
-    let placement = parse_placement(&inspect_output)?;
+    let placement = inspect_placement(&rex, block_id)?;
     command::run_all(&focus_commands(&rex, block_id, &placement))?;
     match select_session_command(&rex, &placement).run() {
         Ok(_) => Ok(JumpOutcome::Focused),
@@ -36,10 +33,7 @@ pub(super) fn focus(block_id: &str) -> anyhow::Result<JumpOutcome> {
 /// The session scope comes from inspecting the block first, as focusing does.
 pub(super) fn send_key(block_id: &str, key: PromptKey) -> anyhow::Result<()> {
     let rex = rex_program();
-    let inspect_output = inspect_command(&rex, block_id)
-        .run()
-        .context("finding the Rex block")?;
-    let placement = parse_placement(&inspect_output)?;
+    let placement = inspect_placement(&rex, block_id)?;
     send_key_command(&rex, block_id, &placement, key)
         .run()
         .context("sending the key through Rex")?;
@@ -85,6 +79,13 @@ struct InspectedBlock {
 #[derive(Deserialize)]
 struct InspectedBlockDetails {
     window_id: Option<String>,
+}
+
+fn inspect_placement(rex: &str, block_id: &str) -> anyhow::Result<BlockPlacement> {
+    let inspect_output = inspect_command(rex, block_id)
+        .run()
+        .context("finding the Rex block")?;
+    parse_placement(&inspect_output)
 }
 
 fn parse_placement(inspect_json: &str) -> anyhow::Result<BlockPlacement> {

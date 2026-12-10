@@ -11,7 +11,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Growth older than this can no longer reach the graph, even with buckets as long as the
 /// whole window.
-const RETENTION: Duration = Duration::from_secs(2 * 15 * 60);
+const RETENTION: Duration = GRAPH_WINDOW.saturating_mul(2);
 
 /// Tokens added across all live sessions over the last [`GRAPH_WINDOW`], oldest sample first.
 #[derive(Debug, Default)]
@@ -384,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn samples_older_than_the_graph_window_are_dropped() {
+    fn growth_older_than_the_retention_is_dropped() {
         let (history, _) = history_growing_by_one_output_token_per_second(RETENTION.as_secs() + 30);
 
         assert!(history.growth.len() <= RETENTION.as_secs() as usize);

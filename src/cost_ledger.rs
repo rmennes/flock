@@ -130,6 +130,7 @@ pub(crate) struct CostLedger {
     since: Day,
     days: BTreeMap<Day, DayCost>,
     watermarks: BTreeMap<String, Watermark>,
+    has_unsaved_changes: bool,
 }
 
 impl CostLedger {
@@ -144,6 +145,7 @@ impl CostLedger {
                     since: today,
                     days: BTreeMap::new(),
                     watermarks: BTreeMap::new(),
+                    has_unsaved_changes: false,
                 });
             }
             Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
@@ -155,6 +157,7 @@ impl CostLedger {
             since: file.since,
             days: file.days,
             watermarks: file.watermarks,
+            has_unsaved_changes: false,
         })
     }
 
@@ -178,21 +181,25 @@ impl CostLedger {
             since,
             days,
             watermarks: BTreeMap::new(),
+            has_unsaved_changes: false,
         }
     }
 
     /// Adds to `today` what each session has cost since it was last seen. A session seen
     /// for the first time only sets its starting point, so cost from before flock watched
-    /// it is not counted. Returns whether anything changed and needs saving.
-    pub(crate) fn record(&mut self, sessions: &[Session], today: Day) -> bool {
-        let mut has_changed = false;
+    /// it is not counted.
+    pub(crate) fn record(&mut self, sessions: &[Session], today: Day) {
         for session in sessions {
-            has_changed |= match session.estimated_cost_usd {
+            let has_changed = match session.estimated_cost_usd {
                 Some(cost_usd) => self.record_priced(&session.session_id, cost_usd, today),
                 None => self.record_unpriced(session, today),
             };
+            self.has_unsaved_changes |= has_changed;
         }
-        has_changed
+    }
+
+    pub(crate) fn has_unsaved_changes(&self) -> bool {
+        self.has_unsaved_changes
     }
 
     fn record_priced(&mut self, session_id: &str, cost_usd: f64, today: Day) -> bool {
@@ -242,20 +249,23 @@ impl CostLedger {
 
     /// Drops what has left the window, then writes the file atomically.
     pub(crate) fn save(&mut self, today: Day) -> anyhow::Result<()> {
-        let Some(path) = self.path.as_ref() else {
-            return Ok(());
-        };
         let start = window_start(today);
         self.days.retain(|&day, _| day >= start);
         self.watermarks
             .retain(|_, watermark| watermark.last_seen >= start);
+        let Some(path) = self.path.as_ref() else {
+            self.has_unsaved_changes = false;
+            return Ok(());
+        };
         let file = LedgerFile {
             version: FORMAT_VERSION,
             since: self.since,
             days: self.days.clone(),
             watermarks: self.watermarks.clone(),
         };
-        write_atomically(path, &file).with_context(|| format!("writing {}", path.display()))
+        write_atomically(path, &file).with_context(|| format!("writing {}", path.display()))?;
+        self.has_unsaved_changes = false;
+        Ok(())
     }
 }
 
@@ -321,6 +331,12 @@ mod tests {
         CostLedger::load(ledger_path(directory), today).expect("ledger loads")
     }
 
+    fn changed_by(ledger: &mut CostLedger, sessions: &[Session], today: Day) -> bool {
+        ledger.save(today).expect("ledger saves");
+        ledger.record(sessions, today);
+        ledger.has_unsaved_changes()
+    }
+
     fn total(ledger: &CostLedger, today: Day) -> f64 {
         ledger.summary(today).total_usd
     }
@@ -353,8 +369,9 @@ mod tests {
         let mut ledger = fresh_ledger(&directory, day(1));
         ledger.record(&[priced("a", 5.0)], day(1));
 
-        assert!(!ledger.record(&[priced("a", 5.0)], day(1)));
-        assert!(ledger.record(&[priced("a", 5.5)], day(1)));
+        ledger.record(&[priced("a", 5.0)], day(1));
+        assert!(!changed_by(&mut ledger, &[priced("a", 5.0)], day(1)));
+        assert!(changed_by(&mut ledger, &[priced("a", 5.5)], day(1)));
     }
 
     #[test]
@@ -630,7 +647,7 @@ mod tests {
         let mut ledger = fresh_ledger(&directory, day(1));
         ledger.record(&[priced("a", 5.0)], day(1));
 
-        assert!(ledger.record(&[priced("a", 5.0)], day(2)));
+        assert!(changed_by(&mut ledger, &[priced("a", 5.0)], day(2)));
     }
 
     #[test]
@@ -659,7 +676,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut ledger = fresh_ledger(&directory, day(1));
 
-        assert!(ledger.record(&[priced("a", 5.0)], day(1)));
+        assert!(changed_by(&mut ledger, &[priced("a", 5.0)], day(1)));
     }
 
     #[test]
@@ -667,9 +684,21 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut ledger = fresh_ledger(&directory, day(1));
 
-        assert!(ledger.record(&[unpriced_with_tokens("a")], day(1)));
-        assert!(!ledger.record(&[unpriced_with_tokens("a")], day(1)));
-        assert!(ledger.record(&[unpriced_with_tokens("a")], day(2)));
+        assert!(changed_by(
+            &mut ledger,
+            &[unpriced_with_tokens("a")],
+            day(1)
+        ));
+        assert!(!changed_by(
+            &mut ledger,
+            &[unpriced_with_tokens("a")],
+            day(1)
+        ));
+        assert!(changed_by(
+            &mut ledger,
+            &[unpriced_with_tokens("a")],
+            day(2)
+        ));
     }
 
     #[test]
@@ -677,7 +706,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut ledger = fresh_ledger(&directory, day(1));
 
-        assert!(!ledger.record(&[Session::default()], day(1)));
+        assert!(!changed_by(&mut ledger, &[Session::default()], day(1)));
     }
 
     #[test]
@@ -687,5 +716,18 @@ mod tests {
         let ledger_path = state_path().expect("a home directory exists");
 
         assert_eq!(ledger_path, seen_path.with_file_name(FILE_NAME));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_save_leaves_the_changes_unsaved() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut ledger = fresh_ledger(&directory, day(1));
+        make_read_only(&directory.path().join("flock"));
+        ledger.record(&[priced("a", 5.0)], day(1));
+
+        ledger.save(day(1)).expect_err("directory is read-only");
+
+        assert!(ledger.has_unsaved_changes());
     }
 }

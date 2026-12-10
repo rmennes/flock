@@ -4,6 +4,7 @@ use std::path::Path;
 
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthChar;
 
 use super::format;
 use crate::model::{Attention, EpochMillis, Session};
@@ -76,7 +77,7 @@ pub(super) fn block_lines(
             ));
         }
         Waiting::Note(note) => {
-            let wrapped = wrap(&note, body_width).into_iter().map(Line::from);
+            let wrapped = hard_wrap(&note, body_width).into_iter().map(Line::from);
             lines.extend(indented(wrapped.collect(), max_body_lines));
         }
     }
@@ -133,7 +134,7 @@ fn request_body(detail: &RequestDetail, width: usize) -> Vec<Line<'static>> {
         RequestDetail::Question { text, options } => {
             let mut lines = plain_lines(text, width);
             lines.extend(options.iter().flat_map(|option| {
-                wrap(option, width.saturating_sub(OPTION_MARKER.len()))
+                hard_wrap(option, width.saturating_sub(OPTION_MARKER.len()))
                     .into_iter()
                     .enumerate()
                     .map(|(index, text)| {
@@ -155,7 +156,7 @@ fn change_counts(changes: LineChanges) -> Line<'static> {
 }
 
 fn plain_lines(text: &str, width: usize) -> Vec<Line<'static>> {
-    wrap(text, width).into_iter().map(Line::from).collect()
+    hard_wrap(text, width).into_iter().map(Line::from).collect()
 }
 
 fn indented(mut body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line<'static>> {
@@ -173,18 +174,25 @@ fn indented(mut body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line<'static>
         .collect()
 }
 
-fn wrap(text: &str, width: usize) -> Vec<String> {
+/// Cuts at exactly `width` columns, never at word boundaries, so a command is not reflowed.
+fn hard_wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     text.lines()
         .flat_map(|line| {
-            let characters: Vec<char> = line.chars().collect();
-            if characters.is_empty() {
-                return vec![String::new()];
+            let mut pieces = Vec::new();
+            let mut piece = String::new();
+            let mut piece_width = 0;
+            for character in line.chars() {
+                let character_width = character.width().unwrap_or(0);
+                if piece_width + character_width > width {
+                    pieces.push(std::mem::take(&mut piece));
+                    piece_width = 0;
+                }
+                piece.push(character);
+                piece_width += character_width;
             }
-            characters
-                .chunks(width)
-                .map(|chunk| chunk.iter().collect())
-                .collect()
+            pieces.push(piece);
+            pieces
         })
         .collect()
 }
@@ -375,6 +383,22 @@ mod tests {
         let lines = text_of(&block_lines(&session, NOW, 7, 8));
 
         assert_eq!(lines[2..4], ["  abcde", "  fghij"]);
+    }
+
+    #[test]
+    fn long_commands_wrap_by_display_width() {
+        let wide = PendingRequest {
+            detail: RequestDetail::Command {
+                text: "日本語日".into(),
+                cwd: None,
+            },
+            ..bash_request(RequestOrigin::MainThread)
+        };
+        let session = waiting_session(Attention::NeedsPermission, PendingRequests::One(wide));
+
+        let lines = text_of(&block_lines(&session, NOW, 6, 8));
+
+        assert_eq!(lines[2..4], ["  日本", "  語日"]);
     }
 
     #[test]

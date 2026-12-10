@@ -1,15 +1,11 @@
 use ratatui::Frame;
-use ratatui::layout::Constraint;
-use ratatui::style::{Color, Stylize};
+use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
 
-use super::panel;
+use super::popup;
 use crate::app::App;
 
-const BORDER_COLOUR: Color = Color::Cyan;
 const KEY_COLUMN_GAP: usize = 2;
-const POPUP_PADDING: u16 = 4;
 
 struct KeyBinding {
     keys: &'static str,
@@ -145,19 +141,7 @@ const HISTORY_KEY_GROUPS: &[KeyGroup] = &[
 ];
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
-    let lines = help_lines(app);
-    let content_width = lines.iter().map(Line::width).max().unwrap_or(0);
-    let width = u16::try_from(content_width).unwrap_or(u16::MAX);
-    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-    let popup_area = frame.area().centered(
-        Constraint::Length(width.saturating_add(POPUP_PADDING)),
-        Constraint::Length(height.saturating_add(2)),
-    );
-    frame.render_widget(Clear, popup_area);
-    frame.render_widget(
-        Paragraph::new(lines).block(panel(" Keys ", BORDER_COLOUR)),
-        popup_area,
-    );
+    popup::render(frame, " Keys ", help_lines(app));
 }
 
 fn help_lines(app: &App) -> Vec<Line<'static>> {

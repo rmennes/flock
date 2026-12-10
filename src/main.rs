@@ -36,10 +36,12 @@ fn main() -> anyhow::Result<()> {
         .with_sort_order(config.sort_order())
         .with_enabled_columns(config.columns)
         .with_panel_visibility(config.panels)
-        .with_approval_from_dashboard(config.allow_from_dashboard)
         .track_marks(marks::state_path())
         .with_open_command(config.open_command)
         .with_history_window(config.history);
+    if config.allow_from_dashboard {
+        app = app.allow_answering_prompts();
+    }
     if config.track_unread {
         app = app.track_unread(seen::state_path());
     }

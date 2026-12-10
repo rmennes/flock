@@ -57,7 +57,7 @@ const fn known_model(id: &'static str, rates: RateCard, context_window_tokens: u
     }
 }
 
-const KNOWN_MODELS: [KnownModel; 16] = [
+const KNOWN_MODELS: &[KnownModel] = &[
     known_model(
         "claude-fable-5-2",
         rate_card(8.0, 40.0, 0.20),

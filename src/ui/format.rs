@@ -1,9 +1,11 @@
 use std::path::Path;
 
+use ratatui::style::Stylize;
+use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::SortDirection;
-use crate::model::{EpochMillis, Location};
+use crate::model::{EpochMillis, Location, Session};
 use crate::provider::claude::base_model_id;
 use crate::search;
 
@@ -41,6 +43,45 @@ pub(super) fn cost_amount(usd: f64) -> String {
     format!("{usd:.0}")
 }
 
+pub(super) fn cost_or_missing(usd: Option<f64>) -> String {
+    usd.map_or_else(|| MISSING.to_owned(), cost_amount)
+}
+
+pub(super) fn tokens_or_missing(tokens: Option<u64>) -> String {
+    tokens.map_or_else(|| MISSING.to_owned(), compact_count)
+}
+
+pub(super) fn age_or_missing(since: Option<EpochMillis>, now: EpochMillis) -> String {
+    since.map_or_else(|| MISSING.to_owned(), |since| age(since, now))
+}
+
+/// The sum of the costs that are known, or `None` when no session has one.
+pub(super) fn total_known_cost(sessions: &[&Session]) -> Option<f64> {
+    sessions
+        .iter()
+        .filter_map(|session| session.estimated_cost_usd)
+        .reduce(|sum, cost| sum + cost)
+}
+
+/// `1 session`, `2 sessions`.
+pub(super) fn count_noun(count: usize, singular_noun: &str) -> String {
+    let plural_suffix = if count == 1 { "" } else { "s" };
+    format!("{count} {singular_noun}{plural_suffix}")
+}
+
+pub(super) fn need_you_span(count: usize) -> Span<'static> {
+    let text = format!("{count} need you");
+    if count > 0 {
+        text.bold().red()
+    } else {
+        text.dim()
+    }
+}
+
+pub(super) fn estimate_marker(is_estimate: bool) -> &'static str {
+    if is_estimate { ESTIMATE_MARKER } else { "" }
+}
+
 pub(super) fn percent(value: f64) -> String {
     format!("{value:.0}%")
 }
@@ -61,6 +102,26 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
         wrap_paragraph(paragraph, width, &mut lines);
     }
     lines
+}
+
+/// Word-wraps `text` to `width` columns after `prefix`, indenting the continuation lines to
+/// the prefix's width.
+pub(super) fn hanging_indent_lines(
+    prefix: Span<'static>,
+    text: &str,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let hanging_indent = " ".repeat(prefix.width());
+    let mut prefix = Some(prefix);
+    wrap(text, width)
+        .into_iter()
+        .map(|line| {
+            let lead = prefix
+                .take()
+                .unwrap_or_else(|| Span::raw(hanging_indent.clone()));
+            Line::from(vec![lead, line.into()])
+        })
+        .collect()
 }
 
 /// Cuts `text` to `width` columns, ending in `…` when anything was left out.
@@ -179,7 +240,6 @@ pub(super) fn tail_truncate(
     (truncated, shifted_indices)
 }
 
-/// A table-cell tag for where the agent runs.
 pub(super) fn location_tag(location: &Location, width: usize) -> String {
     match location {
         Location::Rex { .. } => "rex".to_owned(),

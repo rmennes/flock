@@ -20,12 +20,12 @@ impl ViewMode {
     ];
 
     pub fn next(self) -> Self {
-        match self {
-            ViewMode::Flat => ViewMode::Tree,
-            ViewMode::Tree => ViewMode::Project,
-            ViewMode::Project => ViewMode::Host,
-            ViewMode::Host => ViewMode::Flat,
-        }
+        Self::ALL
+            .into_iter()
+            .cycle()
+            .skip_while(|&mode| mode != self)
+            .nth(1)
+            .unwrap_or(self)
     }
 
     /// The name used in the header, the config file and `--view`.

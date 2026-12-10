@@ -43,15 +43,12 @@ impl SortColumn {
     }
 
     fn next(self) -> Self {
-        match self {
-            SortColumn::Attention => SortColumn::Name,
-            SortColumn::Name => SortColumn::Age,
-            SortColumn::Age => SortColumn::Compaction,
-            SortColumn::Compaction => SortColumn::Context,
-            SortColumn::Context => SortColumn::Tokens,
-            SortColumn::Tokens => SortColumn::Cost,
-            SortColumn::Cost => SortColumn::Attention,
-        }
+        Self::ALL
+            .into_iter()
+            .cycle()
+            .skip_while(|&column| column != self)
+            .nth(1)
+            .unwrap_or(self)
     }
 
     fn default_direction(self) -> SortDirection {

@@ -22,7 +22,7 @@ const MEDIUM: Size = Size::new(140, 40);
 const LARGE: Size = Size::new(200, 50);
 
 /// The demo sessions without the request block, so layout tests need not budget its rows.
-fn realistic_sessions() -> Vec<Session> {
+fn demo_sessions_without_requests() -> Vec<Session> {
     let mut sessions = demo_sessions();
     for session in &mut sessions {
         session.pending_requests = PendingRequests::None;
@@ -408,13 +408,13 @@ fn a_kill_confirmation_hides_a_watch_warning() {
 #[test]
 fn footer_shows_kill_for_a_live_session_in_browse_and_detail_view() {
     let mut app = app_with(vec![named("one")]);
-    let browsing = render_to_text(&mut app, MEDIUM);
+    let browsing = key_hints(&mut app, MEDIUM);
     press(&mut app, KeyCode::Tab);
 
-    let detail = render_to_text(&mut app, SMALL);
+    let detail = key_hints(&mut app, SMALL);
 
-    assert_shows(&browsing, &["x kill"]);
-    assert_shows(&detail, &["x kill"]);
+    assert!(browsing.contains(&"x kill".to_owned()), "{browsing:?}");
+    assert!(detail.contains(&"x kill".to_owned()), "{detail:?}");
 }
 
 #[test]
@@ -424,25 +424,25 @@ fn footer_hides_kill_for_ended_sessions() {
         ..named("one")
     }]);
 
-    let screen = render_to_text(&mut app, MEDIUM);
+    let hints = key_hints(&mut app, MEDIUM);
 
-    assert!(!screen.contains("x kill"), "{screen}");
+    assert!(!hints.contains(&"x kill".to_owned()), "{hints:?}");
 }
 
 #[test]
 fn footer_hides_kill_for_the_earlier_subagents_row() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
-    let mut screens = Vec::new();
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
+    let mut hints_per_row = Vec::new();
     for _ in 0..app.rows().len() {
         if matches!(app.selected_row(), Some(TableRow::EarlierSubagents(_))) {
-            screens.push(render_to_text(&mut app, LARGE));
+            hints_per_row.push(key_hints(&mut app, LARGE));
         }
         press(&mut app, KeyCode::Char('j'));
     }
 
-    assert!(!screens.is_empty());
-    for screen in screens {
-        assert!(!screen.contains("x kill"), "{screen}");
+    assert!(!hints_per_row.is_empty());
+    for hints in hints_per_row {
+        assert!(!hints.contains(&"x kill".to_owned()), "{hints:?}");
     }
 }
 
@@ -454,8 +454,8 @@ fn footer_shows_next_waiting_only_when_a_session_needs_you() {
         ..named("one")
     }]);
 
-    assert!(!render_to_text(&mut quiet, LARGE).contains("n/N waiting"));
-    assert!(render_to_text(&mut waiting, LARGE).contains("n/N waiting"));
+    assert!(!key_hints(&mut quiet, LARGE).contains(&"n/N waiting".to_owned()));
+    assert!(key_hints(&mut waiting, LARGE).contains(&"n/N waiting".to_owned()));
 }
 
 fn permission_session() -> Session {
@@ -475,7 +475,7 @@ fn demo_location_in_tmux(session: Session) -> Session {
 #[test]
 fn footer_offers_allow_and_deny_only_when_prompt_answers_are_on() {
     let session = demo_location_in_tmux(permission_session());
-    let mut enabled = app_with(vec![session.clone()]).with_approval_from_dashboard(true);
+    let mut enabled = app_with(vec![session.clone()]).allow_answering_prompts();
     let mut disabled = app_with(vec![session]);
 
     assert!(render_to_text(&mut enabled, LARGE).contains("a allow  D deny"));
@@ -486,7 +486,7 @@ fn footer_offers_allow_and_deny_only_when_prompt_answers_are_on() {
 fn footer_keeps_the_answer_hints_beside_the_request_summary_when_the_panel_is_hidden() {
     let session = demo_location_in_tmux(permission_session());
     let mut app = app_with(vec![session])
-        .with_approval_from_dashboard(true)
+        .allow_answering_prompts()
         .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
 
     let screen = render_to_text(&mut app, LARGE);
@@ -502,7 +502,7 @@ fn footer_explains_an_unsupported_terminal_instead_of_offering_the_keys() {
         },
         ..permission_session()
     };
-    let mut app = app_with(vec![session]).with_approval_from_dashboard(true);
+    let mut app = app_with(vec![session]).allow_answering_prompts();
 
     let screen = render_to_text(&mut app, LARGE);
 
@@ -612,9 +612,9 @@ fn help_popup_renders_on_tiny_terminals_without_panicking() {
 }
 
 #[test]
-fn session_with_collect_errors_is_marked_and_explained() {
+fn session_with_problems_is_marked_and_explained() {
     let mut app = app_with(vec![Session {
-        collect_errors: vec!["reading transcript: permission denied".into()],
+        problems: vec!["reading transcript: permission denied".into()],
         ..named("one")
     }]);
 
@@ -628,7 +628,7 @@ fn session_with_collect_errors_is_marked_and_explained() {
 
 #[test]
 fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
-    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Flat, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, SMALL);
 
@@ -654,7 +654,7 @@ fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
 
 #[test]
 fn medium_dashboard_adds_the_overview_band_and_every_column() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, MEDIUM);
 
@@ -678,7 +678,7 @@ fn medium_dashboard_adds_the_overview_band_and_every_column() {
 
 #[test]
 fn large_dashboard_lists_every_session_in_the_context_panel() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, LARGE);
 
@@ -693,7 +693,7 @@ fn large_dashboard_lists_every_session_in_the_context_panel() {
 
 #[test]
 fn context_percentages_are_coloured_by_how_full_the_window_is() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let terminal = render_to_terminal(&mut app, MEDIUM);
     let screen = screen_text(&terminal);
@@ -709,7 +709,7 @@ fn context_percentages_are_coloured_by_how_full_the_window_is() {
 
 #[test]
 fn an_estimated_compaction_window_is_marked_with_a_tilde() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     select_row_containing(&mut app, MEDIUM, "Dashboard");
 
     let screen = render_to_text(&mut app, MEDIUM);
@@ -732,7 +732,7 @@ fn session_without_usage_renders_placeholders() {
 
 #[test]
 fn sorting_by_cost_marks_the_column_and_the_header() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     for _ in 0..6 {
         press(&mut app, KeyCode::Char('s'));
     }
@@ -745,7 +745,7 @@ fn sorting_by_cost_marks_the_column_and_the_header() {
 
 #[test]
 fn search_replaces_the_sort_hint_with_relevance() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     search_for(&mut app, "login");
 
     let screen = render_to_text(&mut app, SMALL);
@@ -756,7 +756,7 @@ fn search_replaces_the_sort_hint_with_relevance() {
 
 #[test]
 fn detail_view_shows_the_whole_chat_tail_wrapped_and_labelled() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     press(&mut app, KeyCode::Tab);
 
     let screen = render_to_text(&mut app, Size::new(140, 44));
@@ -803,7 +803,7 @@ fn detail_view_scrolls_to_the_end_of_a_long_answer() {
 #[test]
 fn rendering_never_panics_on_tiny_or_narrow_terminals() {
     for (width, height) in [(1, 1), (10, 5), (20, 8), (40, 12), (60, 16), (79, 23)] {
-        let mut app = app_with(realistic_sessions());
+        let mut app = app_with(demo_sessions_without_requests());
         render_to_text(&mut app, Size::new(width, height));
         search_for(&mut app, "a");
         render_to_text(&mut app, Size::new(width, height));
@@ -817,7 +817,7 @@ fn rendering_never_panics_on_tiny_or_narrow_terminals() {
 
 #[test]
 fn narrow_terminal_keeps_the_state_and_name_visible() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, Size::new(40, 24));
 
@@ -942,7 +942,7 @@ fn header_names_the_current_view_and_v_cycles_it() {
 #[test]
 fn tree_view_unfolds_running_subagents_and_folds_the_rest() {
     for size in [SMALL, CAPTURE] {
-        let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+        let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
 
         let screen = render_to_text(&mut app, size);
 
@@ -967,7 +967,7 @@ fn tree_view_unfolds_running_subagents_and_folds_the_rest() {
 
 #[test]
 fn a_folded_session_summarises_its_subagents() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, CAPTURE);
 
@@ -980,7 +980,7 @@ fn a_folded_session_summarises_its_subagents() {
 
 #[test]
 fn long_subagent_descriptions_are_cut_not_wrapped() {
-    let mut sessions = realistic_sessions();
+    let mut sessions = demo_sessions_without_requests();
     sessions[0].subagents[25].description = Some("word ".repeat(80));
 
     for size in [SMALL, CAPTURE] {
@@ -999,7 +999,7 @@ fn long_subagent_descriptions_are_cut_not_wrapped() {
 
 #[test]
 fn subagent_rows_show_tokens_cost_and_age_in_their_columns() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, CAPTURE);
 
@@ -1026,7 +1026,7 @@ fn a_pinned_session_shows_the_pin_marker_and_its_nickname() {
 
 #[test]
 fn a_pinned_group_shows_the_pin_marker() {
-    let mut app = app_in_view(ViewMode::Host, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Host, demo_sessions_without_requests());
     press(&mut app, KeyCode::Char('p'));
 
     let screen = render_to_text(&mut app, SMALL);
@@ -1047,7 +1047,7 @@ fn the_nickname_input_replaces_the_search_bar_with_its_own_hints() {
 #[test]
 fn project_view_groups_sessions_under_their_repository() {
     for size in [SMALL, CAPTURE] {
-        let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+        let mut app = app_in_view(ViewMode::Project, demo_sessions_without_requests());
 
         let screen = render_to_text(&mut app, size);
 
@@ -1069,7 +1069,7 @@ fn project_view_groups_sessions_under_their_repository() {
 #[test]
 fn host_view_groups_sessions_by_where_they_run() {
     for size in [SMALL, CAPTURE] {
-        let mut app = app_in_view(ViewMode::Host, realistic_sessions());
+        let mut app = app_in_view(ViewMode::Host, demo_sessions_without_requests());
 
         let screen = render_to_text(&mut app, size);
 
@@ -1083,7 +1083,7 @@ fn host_view_groups_sessions_by_where_they_run() {
 #[test]
 fn flat_view_shows_one_row_per_session_without_markers() {
     for size in [SMALL, CAPTURE] {
-        let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+        let mut app = app_in_view(ViewMode::Flat, demo_sessions_without_requests());
 
         let screen = render_to_text(&mut app, size);
 
@@ -1094,7 +1094,7 @@ fn flat_view_shows_one_row_per_session_without_markers() {
 
 #[test]
 fn a_folded_group_hides_its_sessions() {
-    let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Project, demo_sessions_without_requests());
 
     press(&mut app, KeyCode::Char(' '));
     let screen = render_to_text(&mut app, CAPTURE);
@@ -1108,7 +1108,7 @@ fn a_folded_group_hides_its_sessions() {
 
 #[test]
 fn search_in_project_view_keeps_the_group_header_of_a_match() {
-    let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Project, demo_sessions_without_requests());
     search_for(&mut app, "snowflake");
 
     let screen = render_to_text(&mut app, SMALL);
@@ -1119,7 +1119,7 @@ fn search_in_project_view_keeps_the_group_header_of_a_match() {
 
 #[test]
 fn search_reveals_matching_subagents_under_their_session() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     search_for(&mut app, "toasts");
 
     let screen = render_to_text(&mut app, CAPTURE);
@@ -1136,7 +1136,7 @@ fn search_reveals_matching_subagents_under_their_session() {
 
 #[test]
 fn chat_log_sits_beside_the_stats_on_a_wide_terminal() {
-    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Flat, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, CAPTURE);
 
@@ -1155,7 +1155,7 @@ fn chat_log_sits_beside_the_stats_on_a_wide_terminal() {
 
 #[test]
 fn chat_log_is_stacked_below_the_stats_on_a_narrow_terminal() {
-    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Flat, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, SMALL);
 
@@ -1173,7 +1173,7 @@ fn chat_log_is_stacked_below_the_stats_on_a_narrow_terminal() {
 
 #[test]
 fn chat_lines_are_cut_with_an_ellipsis_never_wrapped() {
-    let mut app = app_in_view(ViewMode::Flat, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Flat, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, CAPTURE);
 
@@ -1187,7 +1187,7 @@ fn chat_lines_are_cut_with_an_ellipsis_never_wrapped() {
 
 #[test]
 fn a_selected_subagent_fills_the_detail_pane() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     select_row_containing(&mut app, CAPTURE, "test-runner");
 
     let screen = render_to_text(&mut app, CAPTURE);
@@ -1209,7 +1209,7 @@ fn a_selected_subagent_fills_the_detail_pane() {
 
 #[test]
 fn a_selected_group_of_several_sessions_lists_its_members() {
-    let mut sessions = realistic_sessions();
+    let mut sessions = demo_sessions_without_requests();
     sessions.push(Session {
         attention: Attention::Idle,
         attention_source: AttentionSource::Reported,
@@ -1237,7 +1237,7 @@ fn a_selected_group_of_several_sessions_lists_its_members() {
 fn every_view_renders_on_tiny_terminals() {
     for view in ViewMode::ALL {
         for (width, height) in [(1, 1), (10, 5), (20, 8), (40, 12)] {
-            let mut app = app_in_view(view, realistic_sessions());
+            let mut app = app_in_view(view, demo_sessions_without_requests());
             render_to_text(&mut app, Size::new(width, height));
             press(&mut app, KeyCode::Char('G'));
             render_to_text(&mut app, Size::new(width, height));
@@ -1381,7 +1381,7 @@ fn a_shown_repository_column_names_the_main_repository_of_a_worktree() {
 
 #[test]
 fn the_panel_title_counts_columns_dropped_for_width() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let small = render_to_text(&mut app, SMALL);
     let medium = render_to_text(&mut app, MEDIUM);
@@ -1393,8 +1393,10 @@ fn the_panel_title_counts_columns_dropped_for_width() {
 
 #[test]
 fn columns_hidden_by_config_are_not_counted_as_dropped() {
-    let mut app = App::new(vec![Box::new(FixedProvider(realistic_sessions()))])
-        .with_enabled_columns(EnabledColumns::with_changes(&[], &[Column::Host]));
+    let mut app = App::new(vec![Box::new(FixedProvider(
+        demo_sessions_without_requests(),
+    ))])
+    .with_enabled_columns(EnabledColumns::with_changes(&[], &[Column::Host]));
     app.refresh();
 
     let screen = render_to_text(&mut app, SMALL);
@@ -1408,7 +1410,7 @@ fn row_containing<'a>(screen: &'a str, needle: &str) -> Option<&'a str> {
 
 #[test]
 fn every_toggleable_panel_title_leads_with_its_number() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, LARGE);
 
@@ -1417,7 +1419,7 @@ fn every_toggleable_panel_title_leads_with_its_number() {
 
 #[test]
 fn panel_number_is_highlighted_apart_from_the_title() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     let terminal = render_to_terminal(&mut app, LARGE);
 
@@ -1444,7 +1446,7 @@ fn the_session_table_title_has_no_number() {
 
 #[test]
 fn pressing_a_number_hides_and_shows_its_panel() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
 
     press(&mut app, KeyCode::Char('1'));
     let without_usage = render_to_text(&mut app, LARGE);
@@ -1457,7 +1459,7 @@ fn pressing_a_number_hides_and_shows_its_panel() {
 
 #[test]
 fn hiding_the_usage_panel_gives_the_context_panel_the_full_width() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     let both = render_to_text(&mut app, LARGE);
     press(&mut app, KeyCode::Char('1'));
 
@@ -1477,7 +1479,7 @@ fn hiding_the_usage_panel_gives_the_context_panel_the_full_width() {
 
 #[test]
 fn hiding_the_detail_panel_leaves_the_table_the_freed_rows() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     let table_rows = |screen: &str| screen.lines().filter(|line| line.contains('│')).count();
     let before = table_rows(&render_to_text(&mut app, MEDIUM));
 
@@ -1490,7 +1492,7 @@ fn hiding_the_detail_panel_leaves_the_table_the_freed_rows() {
 
 #[test]
 fn hiding_every_panel_leaves_only_the_session_table() {
-    let mut app = app_with(realistic_sessions());
+    let mut app = app_with(demo_sessions_without_requests());
     for digit in ['1', '2', '3'] {
         press(&mut app, KeyCode::Char(digit));
     }
@@ -1700,6 +1702,14 @@ fn footer_offers_open_and_copy_for_a_live_session() {
     assert!(!screen.contains("O PR"), "{screen}");
 }
 
+fn key_hints(app: &mut App, size: Size) -> Vec<String> {
+    let screen = render_to_text(app, size);
+    footer_line(&screen)
+        .split("  ")
+        .map(str::to_owned)
+        .collect()
+}
+
 fn footer_line(screen: &str) -> &str {
     screen.lines().last().expect("a footer line").trim_end()
 }
@@ -1739,7 +1749,7 @@ fn footer_lists_the_selected_session_keys_before_the_global_ones() {
 
 #[test]
 fn footer_offers_fold_on_a_session_only_when_it_has_subagents() {
-    let mut with_subagents = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut with_subagents = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     select_row_matching(
         &mut with_subagents,
         |row| matches!(row, TableRow::Session(session_row) if session_row.fold != crate::app::Fold::Leaf),
@@ -1754,7 +1764,7 @@ fn footer_offers_fold_on_a_session_only_when_it_has_subagents() {
 
 #[test]
 fn footer_says_x_kills_the_whole_session_on_a_subagent_row() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     select_row_matching(&mut app, |row| matches!(row, TableRow::Subagent(_)));
     let mut session_app = app_with(vec![named("one")]);
 
@@ -1823,7 +1833,7 @@ fn footer_clips_at_the_end_on_a_narrow_terminal() {
 #[test]
 fn footer_leads_with_allow_and_deny_for_a_waiting_session() {
     let session = demo_location_in_tmux(permission_session());
-    let mut app = app_with(vec![session]).with_approval_from_dashboard(true);
+    let mut app = app_with(vec![session]).allow_answering_prompts();
 
     let screen = render_to_text(&mut app, LARGE);
 
@@ -1845,7 +1855,7 @@ fn footer_offers_pin_only_for_a_top_level_row() {
 
 #[test]
 fn footer_for_a_group_row_offers_fold_and_pin_but_not_rename() {
-    let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Project, demo_sessions_without_requests());
 
     let screen = render_to_text(&mut app, LARGE);
 
@@ -1856,7 +1866,7 @@ fn footer_for_a_group_row_offers_fold_and_pin_but_not_rename() {
 
 #[test]
 fn footer_for_a_subagent_row_offers_the_session_keys_but_not_pin_or_rename() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     select_row_matching(&mut app, |row| matches!(row, TableRow::Subagent(_)));
 
     let screen = render_to_text(&mut app, LARGE);
@@ -1872,7 +1882,7 @@ fn footer_for_a_subagent_row_offers_the_session_keys_but_not_pin_or_rename() {
 
 #[test]
 fn footer_for_the_earlier_subagents_row_offers_to_show_all() {
-    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
     select_row_matching(&mut app, |row| matches!(row, TableRow::EarlierSubagents(_)));
 
     let screen = render_to_text(&mut app, LARGE);

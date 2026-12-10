@@ -57,14 +57,10 @@ impl App {
         self.is_running_action = false;
         match result {
             Ok(()) => {
-                self.show_action_status(
-                    ActionStatusKind::Succeeded,
-                    request.success_message.clone(),
-                );
+                self.succeed(request.success_message.clone());
             }
             Err(error) => {
-                let message = format!("{}: {error:#}", request.task.failure_prefix());
-                self.show_action_status(ActionStatusKind::Failed, message);
+                self.fail(format!("{}: {error:#}", request.task.failure_prefix()));
             }
         }
     }

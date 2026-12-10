@@ -1,20 +1,23 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Stylize};
+use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::format::{self, MISSING};
-use super::{charts, numbered_panel};
+use super::{charts, numbered_panel, theme};
 use crate::app::{App, Panel};
 use crate::model::Session;
 
 const NAME_WIDTH: usize = 14;
 const PERCENT_WIDTH: usize = 5;
-const BORDER_COLOUR: Color = Color::Magenta;
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let block = numbered_panel(Panel::Context, " context · cmp% ctx% ", BORDER_COLOUR);
+    let block = numbered_panel(
+        Panel::Context,
+        " context · cmp% ctx% ",
+        theme::CONTEXT_BORDER,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let row_count = usize::from(inner.height);
@@ -53,11 +56,7 @@ fn context_line(session: &Session, bar_width: usize) -> Line<'static> {
     let compact_percent = context.auto_compact_percent();
     let compact_colour = charts::context_colour(compact_percent);
     spans.extend(charts::meter(compact_percent, bar_width, compact_colour));
-    let estimate_marker = if context.auto_compact_window.source.is_estimate() {
-        format::ESTIMATE_MARKER
-    } else {
-        ""
-    };
+    let estimate_marker = format::estimate_marker(context.auto_compact_window.source.is_estimate());
     let compact_text = format::percent(compact_percent);
     let padding = PERCENT_WIDTH.saturating_sub(estimate_marker.len() + compact_text.len());
     spans.push(Span::raw(" ".repeat(padding)));

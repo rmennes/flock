@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use super::format::{self, MISSING};
+use super::theme::{self, COLUMN_SPACING, TABLE_HEADER_ROWS};
 use super::{charts, header, panel};
 use crate::app::{
     App, Column, EnabledColumns, Fold, GroupRow, SessionRow, SortColumn, SubagentRow, TableRow,
@@ -13,9 +14,6 @@ use crate::app::{
 use crate::model::{Attention, AttentionSource, EpochMillis, Session, Subagent};
 use crate::search::{self, Field, SessionMatch, SubagentMatch};
 
-const COLUMN_SPACING: u16 = 1;
-const TABLE_HEADER_ROWS: u16 = 1;
-const BORDER_COLOUR: Color = Color::Blue;
 const PANEL_TITLE: &str = " sessions ";
 const EMPTY_STATE: &str = "    ᵛ
   ᵛ   ᵛ
@@ -139,7 +137,7 @@ impl Column {
 }
 
 pub(super) fn viewport(area: Rect) -> Viewport {
-    let inner = panel(PANEL_TITLE, BORDER_COLOUR).inner(area);
+    let inner = panel(PANEL_TITLE, theme::TABLE_BORDER).inner(area);
     Viewport {
         page_height: inner.height.saturating_sub(TABLE_HEADER_ROWS),
         max_scroll_offset: 0,
@@ -147,35 +145,38 @@ pub(super) fn viewport(area: Rect) -> Viewport {
 }
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let inner = panel(PANEL_TITLE, BORDER_COLOUR).inner(area);
+    let inner = panel(PANEL_TITLE, theme::TABLE_BORDER).inner(area);
     let columns = visible_columns(app.enabled_columns(), inner.width);
-    let has_table = app.selected_index().is_some();
-    let dropped_count = if has_table {
-        app.enabled_columns().count() - columns.len()
+    let has_visible_rows = app.selected_index().is_some();
+    let hidden_count = if has_visible_rows {
+        hidden_column_count(app, &columns)
     } else {
         0
     };
-    frame.render_widget(panel(panel_title(dropped_count), BORDER_COLOUR), area);
+    frame.render_widget(panel(panel_title(hidden_count), theme::TABLE_BORDER), area);
     if app.sessions().is_empty() {
         render_empty_state(frame, inner);
         return;
     }
-    if !has_table {
+    if !has_visible_rows {
         frame.render_widget(Paragraph::new("No sessions match the search").dim(), inner);
         return;
     }
     render_table(frame, inner, app, &columns);
 }
 
+fn hidden_column_count(app: &App, shown_columns: &[Column]) -> usize {
+    app.enabled_columns().count() - shown_columns.len()
+}
+
 /// Says how many enabled columns did not fit, so a narrow terminal does not hide them silently.
-fn panel_title(dropped_count: usize) -> Line<'static> {
-    if dropped_count == 0 {
+fn panel_title(hidden_count: usize) -> Line<'static> {
+    if hidden_count == 0 {
         return Line::from(PANEL_TITLE);
     }
-    let noun = if dropped_count == 1 { "col" } else { "cols" };
     Line::from(vec![
         PANEL_TITLE.into(),
-        format!("· +{dropped_count} {noun} hidden ").dim(),
+        format!("· +{} hidden ", format::count_noun(hidden_count, "col")).dim(),
     ])
 }
 
@@ -357,7 +358,10 @@ fn group_table_row(app: &App, group_row: &GroupRow, columns: &[Column]) -> Row<'
                     .sum(),
             )),
         ),
-        Column::Cost => aligned_cell(column, Line::from(cost_sum(&members))),
+        Column::Cost => aligned_cell(
+            column,
+            Line::from(format::cost_or_missing(format::total_known_cost(&members))),
+        ),
         _ => empty_cell(),
     });
     Row::new(cells.collect::<Vec<_>>())
@@ -369,46 +373,25 @@ fn group_name_line(group_row: &GroupRow, members: &[&Session], is_pinned: bool) 
     } else {
         FOLDED_MARKER
     };
-    let session_count = members.len();
-    let session_noun = if session_count == 1 {
-        "session"
-    } else {
-        "sessions"
-    };
     let inbox_count = members
         .iter()
         .filter(|session| session.attention.is_inbox())
         .count();
     let mut spans = vec![marker.into()];
     if is_pinned {
-        spans.push(Span::styled(PINNED_MARKER, Style::new().fg(Color::Yellow)));
+        spans.push(Span::styled(PINNED_MARKER, theme::pin_marker()));
     }
     spans.extend([
         group_row.group.label.clone().bold(),
         format!(
-            "  {session_count} {session_noun}{SUMMARY_SEPARATOR}{}{SUMMARY_SEPARATOR}",
+            "  {}{SUMMARY_SEPARATOR}{}{SUMMARY_SEPARATOR}",
+            format::count_noun(members.len(), "session"),
             header::total_cost(members)
         )
         .dim(),
+        format::need_you_span(inbox_count),
     ]);
-    let inbox = format!("{inbox_count} need you");
-    spans.push(if inbox_count > 0 {
-        inbox.red().bold()
-    } else {
-        inbox.dim()
-    });
     Line::from(spans)
-}
-
-fn cost_sum(sessions: &[&Session]) -> String {
-    let known_costs: Vec<f64> = sessions
-        .iter()
-        .filter_map(|session| session.estimated_cost_usd)
-        .collect();
-    if known_costs.is_empty() {
-        return MISSING.to_owned();
-    }
-    format::cost_amount(known_costs.iter().sum())
 }
 
 fn subagent_table_row(
@@ -426,27 +409,17 @@ fn subagent_table_row(
         Column::Model => Cell::from(model_span(subagent.model.as_deref())),
         Column::Tokens => aligned_cell(
             column,
-            Line::from(
-                Some(subagent.tokens.total())
-                    .filter(|&total| total > 0)
-                    .map_or_else(|| MISSING.to_owned(), format::compact_count),
-            ),
+            Line::from(format::tokens_or_missing(
+                Some(subagent.tokens.total()).filter(|&total| total > 0),
+            )),
         ),
         Column::Cost => aligned_cell(
             column,
-            Line::from(
-                subagent
-                    .estimated_cost_usd
-                    .map_or_else(|| MISSING.to_owned(), format::cost_amount),
-            ),
+            Line::from(format::cost_or_missing(subagent.estimated_cost_usd)),
         ),
         Column::Age => aligned_cell(
             column,
-            Line::from(
-                subagent
-                    .last_activity_at
-                    .map_or_else(|| MISSING.to_owned(), |since| format::age(since, now)),
-            ),
+            Line::from(format::age_or_missing(subagent.last_activity_at, now)),
         ),
         _ => empty_cell(),
     });
@@ -455,15 +428,13 @@ fn subagent_table_row(
 
 /// `├─ ● Explore find the auth handlers`, with the description dimmed.
 fn subagent_name_line(subagent_row: &SubagentRow, subagent: &Subagent) -> Line<'static> {
-    let no_highlights: &[u32] = &[];
     let highlights = |field: Field| {
         subagent_row
             .subagent_match
             .as_ref()
-            .map_or(no_highlights, |subagent_match: &SubagentMatch| {
+            .map_or(&[][..], |subagent_match: &SubagentMatch| {
                 subagent_match.highlights(field)
             })
-            .to_vec()
     };
     let icon = if subagent.is_running {
         RUNNING_ICON.green()
@@ -471,23 +442,14 @@ fn subagent_name_line(subagent_row: &SubagentRow, subagent: &Subagent) -> Line<'
         DONE_ICON.dim()
     };
     let mut spans = vec![subagent_row.tree_prefix.clone().dim(), icon];
-    spans.extend(
-        owned_line(highlighted(
-            &subagent.agent_type,
-            &highlights(Field::AgentType),
-        ))
-        .spans,
-    );
+    spans.extend(highlighted(&subagent.agent_type, highlights(Field::AgentType)).spans);
     if let Some(description) = &subagent.description {
         spans.push(" ".into());
         spans.extend(
-            owned_line(highlighted(
-                description,
-                &highlights(Field::AgentDescription),
-            ))
-            .spans
-            .into_iter()
-            .map(|span| span.dim()),
+            highlighted(description, highlights(Field::AgentDescription))
+                .spans
+                .into_iter()
+                .map(|span| span.dim()),
         );
     }
     Line::from(spans)
@@ -586,37 +548,25 @@ impl CellContext<'_> {
             Column::Name => Cell::from(self.name_line()),
             Column::Repository => Cell::from(self.repository_line()),
             Column::Directory => Cell::from(self.directory_line(width)),
-            Column::Branch => Cell::from(owned_line(highlighted(
+            Column::Branch => Cell::from(highlighted(
                 session.git_branch.as_deref().unwrap_or_default(),
                 self.session_match.highlights(Field::GitBranch),
-            ))),
+            )),
             Column::Host => Cell::from(format::location_tag(&session.location, usize::from(width))),
             Column::Model => Cell::from(self.model_line()),
             Column::Compaction => aligned_cell(column, compaction_line(session)),
             Column::Context => aligned_cell(column, context_line(session)),
             Column::Tokens => aligned_cell(
                 column,
-                Line::from(
-                    session
-                        .known_total_tokens()
-                        .map_or_else(|| MISSING.to_owned(), format::compact_count),
-                ),
+                Line::from(format::tokens_or_missing(session.known_total_tokens())),
             ),
             Column::Cost => aligned_cell(
                 column,
-                Line::from(
-                    session
-                        .estimated_cost_usd
-                        .map_or_else(|| MISSING.to_owned(), format::cost_amount),
-                ),
+                Line::from(format::cost_or_missing(session.estimated_cost_usd)),
             ),
             Column::Age => aligned_cell(
                 column,
-                Line::from(
-                    session
-                        .status_updated_at
-                        .map_or_else(|| MISSING.to_owned(), |since| format::age(since, self.now)),
-                ),
+                Line::from(format::age_or_missing(session.status_updated_at, self.now)),
             ),
             Column::Task => Cell::from(self.task_line()),
         }
@@ -633,12 +583,12 @@ impl CellContext<'_> {
         };
         let mut spans = vec![Span::raw(self.fold_marker())];
         if self.app.is_session_row_pinned(self.session_row) {
-            spans.push(Span::styled(PINNED_MARKER, Style::new().fg(Color::Yellow)));
+            spans.push(Span::styled(PINNED_MARKER, theme::pin_marker()));
         }
-        if !session.collect_errors.is_empty() {
-            spans.push(Span::styled("! ", Style::new().fg(Color::LightRed).bold()));
+        if !session.problems.is_empty() {
+            spans.push(Span::styled("! ", theme::error().bold()));
         }
-        spans.extend(owned_line(name).spans);
+        spans.extend(name.spans);
         Line::from(spans)
     }
 
@@ -676,7 +626,7 @@ impl CellContext<'_> {
             self.session_match.highlights(Field::Cwd),
             column_width.into(),
         );
-        owned_line(highlighted(&shown, &highlights))
+        highlighted(&shown, &highlights)
     }
 
     /// A folded session counts the subagents that run another model, which its tree would
@@ -705,10 +655,10 @@ impl CellContext<'_> {
         } else {
             (Field::CurrentTask, session.current_task.as_deref())
         };
-        let task = owned_line(highlighted(
+        let task = highlighted(
             task_or_reason.unwrap_or_default(),
             self.session_match.highlights(task_field),
-        ));
+        );
         if self.session_row.fold != Fold::Folded {
             return task;
         }
@@ -724,12 +674,7 @@ fn subagent_summary(subagents: &[Subagent]) -> String {
         .iter()
         .filter(|subagent| subagent.is_running)
         .count();
-    let noun = if subagents.len() == 1 {
-        "subagent"
-    } else {
-        "subagents"
-    };
-    let mut summary = format!("{} {noun}", subagents.len());
+    let mut summary = format::count_noun(subagents.len(), "subagent");
     if running_count > 0 {
         summary.push_str(&format!("{SUMMARY_SEPARATOR}{running_count} running"));
     }
@@ -776,41 +721,25 @@ fn compaction_line(session: &Session) -> Line<'static> {
         return Line::from(MISSING);
     };
     let percent = context.auto_compact_percent();
-    let mut spans = Vec::new();
-    if context.auto_compact_window.source.is_estimate() {
-        spans.push(format::ESTIMATE_MARKER.dim());
-    }
-    spans.push(format::percent(percent).fg(charts::context_colour(percent)));
-    Line::from(spans)
+    let estimate_marker = format::estimate_marker(context.auto_compact_window.source.is_estimate());
+    Line::from(vec![
+        estimate_marker.dim(),
+        format::percent(percent).fg(charts::context_colour(percent)),
+    ])
 }
 
-fn owned_line(line: Line<'_>) -> Line<'static> {
-    Line::from(
-        line.spans
-            .into_iter()
-            .map(|span| Span::styled(span.content.into_owned(), span.style))
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn highlighted<'a>(text: &'a str, char_indices: &[u32]) -> Line<'a> {
+fn highlighted(text: &str, char_indices: &[u32]) -> Line<'static> {
     let spans: Vec<Span> = search::highlight_spans(text, char_indices)
         .into_iter()
         .map(|span| {
             if span.is_match {
-                Span::styled(span.text, match_style())
+                Span::styled(span.text.to_owned(), theme::match_highlight())
             } else {
-                Span::raw(span.text)
+                Span::raw(span.text.to_owned())
             }
         })
         .collect();
     Line::from(spans)
-}
-
-fn match_style() -> Style {
-    Style::new()
-        .fg(Color::Yellow)
-        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
 }
 
 fn state_cell(session: &Session) -> Cell<'static> {
@@ -954,7 +883,10 @@ mod tests {
 
         assert_eq!(
             line,
-            Line::from(vec![Span::styled("fl", match_style()), Span::raw("ock")])
+            Line::from(vec![
+                Span::styled("fl", theme::match_highlight()),
+                Span::raw("ock")
+            ])
         );
     }
 
