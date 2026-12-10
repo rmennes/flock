@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use crossterm::event::KeyModifiers;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::app::ActionStatusKind;

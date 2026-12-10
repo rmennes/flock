@@ -2,187 +2,43 @@ use ratatui::Frame;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
-use super::{Screen, active_screen, popup};
-use crate::app::App;
+use super::popup;
+use crate::app::{App, HelpEntry, HelpSection};
 
 const KEY_COLUMN_GAP: usize = 2;
 
-struct KeyBinding {
-    keys: &'static str,
-    action: &'static str,
-    needs_unread_tracking: bool,
-    needs_prompt_answers: bool,
-}
-
-struct KeyGroup {
-    title: &'static str,
-    bindings: &'static [KeyBinding],
-}
-
-const fn binding(keys: &'static str, action: &'static str) -> KeyBinding {
-    KeyBinding {
-        keys,
-        action,
-        needs_unread_tracking: false,
-        needs_prompt_answers: false,
-    }
-}
-
-const fn prompt_answer_binding(keys: &'static str, action: &'static str) -> KeyBinding {
-    KeyBinding {
-        needs_prompt_answers: true,
-        ..binding(keys, action)
-    }
-}
-
-const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
-    KeyGroup {
-        title: "Navigate",
-        bindings: &[
-            binding("j/k  ↑/↓", "move the selection"),
-            binding("pgup/pgdn", "move the selection a page"),
-            binding("n/N", "next / previous session waiting for you"),
-            binding("/", "search"),
-        ],
-    },
-    KeyGroup {
-        title: "Sessions",
-        bindings: &[
-            binding("enter", "jump to the selected agent"),
-            binding("tab  i", "open the full detail view"),
-            KeyBinding {
-                keys: "d",
-                action: "dismiss an unread session without jumping",
-                needs_unread_tracking: true,
-                needs_prompt_answers: false,
-            },
-            prompt_answer_binding("a", "allow a permission prompt once"),
-            prompt_answer_binding("D", "deny a permission prompt"),
-            binding("x", "kill the selected session"),
-            binding("p", "pin or unpin a top-level row (this view only)"),
-            binding("r", "set a nickname for the session; empty clears it"),
-            binding("o", "open its directory with [actions] open_command"),
-            binding("O", "open its pull request in the browser"),
-            binding("y", "copy its path, branch, PR URL or cd command"),
-            binding("H", "browse sessions that have ended"),
-        ],
-    },
-    KeyGroup {
-        title: "View",
-        bindings: &[
-            binding("v", "cycle the view"),
-            binding("space", "fold or unfold a group or subagent tree"),
-            binding("h/l  ←/→", "collapse / expand, or move to the parent"),
-            binding("+/-", "expand / collapse everything"),
-            binding("s/S", "cycle the sort column / reverse it"),
-            binding("1 2 3", "toggle the usage, context and detail panels"),
-        ],
-    },
-    KeyGroup {
-        title: "Other",
-        bindings: &[binding("?", "close this help"), binding("q", "quit")],
-    },
-];
-
-const DETAIL_KEY_GROUPS: &[KeyGroup] = &[
-    KeyGroup {
-        title: "Navigate",
-        bindings: &[
-            binding("j/k  ↑/↓", "scroll"),
-            binding("pgup/pgdn", "scroll a page"),
-            binding("g/G", "jump to the top / bottom"),
-        ],
-    },
-    KeyGroup {
-        title: "Sessions",
-        bindings: &[
-            binding("enter", "jump to the agent"),
-            prompt_answer_binding("a", "allow a permission prompt once"),
-            prompt_answer_binding("D", "deny a permission prompt"),
-            binding("x", "kill the session"),
-            binding("o", "open its directory with [actions] open_command"),
-            binding("O", "open its pull request in the browser"),
-            binding("y", "copy its path, branch, PR URL or cd command"),
-        ],
-    },
-    KeyGroup {
-        title: "Other",
-        bindings: &[
-            binding("esc  tab  q", "back to the dashboard"),
-            binding("?", "close this help"),
-        ],
-    },
-];
-
-const HISTORY_KEY_GROUPS: &[KeyGroup] = &[
-    KeyGroup {
-        title: "Navigate",
-        bindings: &[
-            binding("j/k  ↑/↓", "move the selection"),
-            binding("pgup/pgdn", "move the selection a page"),
-            binding("g/G", "jump to the first / last session"),
-            binding(
-                "/",
-                "filter by title, project, branch or id; enter keeps it",
-            ),
-        ],
-    },
-    KeyGroup {
-        title: "Sessions",
-        bindings: &[binding("y", "copy the command that resumes the session")],
-    },
-    KeyGroup {
-        title: "Other",
-        bindings: &[
-            binding("esc  q  H", "back to the dashboard"),
-            binding("?", "close this help"),
-        ],
-    },
-];
-
 pub(super) fn render(frame: &mut Frame, app: &App) {
-    popup::render(frame, " Keys ", help_lines(app));
+    popup::render(frame, " Keys ", help_lines(&app.help_sections()));
 }
 
-fn help_lines(app: &App) -> Vec<Line<'static>> {
-    let groups = match active_screen(app) {
-        Screen::History => HISTORY_KEY_GROUPS,
-        Screen::Detail => DETAIL_KEY_GROUPS,
-        Screen::Dashboard => BROWSE_KEY_GROUPS,
-    };
-    let key_column_width = groups
+fn help_lines(sections: &[HelpSection]) -> Vec<Line<'static>> {
+    let key_column_width = sections
         .iter()
-        .flat_map(|group| group.bindings)
-        .map(|binding| binding.keys.chars().count())
+        .flat_map(|section| &section.entries)
+        .map(|entry| entry.keys.chars().count())
         .max()
         .unwrap_or(0);
     let mut lines = Vec::new();
-    for group in groups {
+    for section in sections {
         if !lines.is_empty() {
             lines.push(Line::default());
         }
-        lines.push(Line::from(group.title.bold()));
+        lines.push(Line::from(section.title.bold()));
         lines.extend(
-            group
-                .bindings
+            section
+                .entries
                 .iter()
-                .filter(|binding| !binding.needs_unread_tracking || app.is_tracking_unread())
-                .filter(|binding| !binding.needs_prompt_answers || app.can_answer_prompts())
-                .map(|binding| binding_line(binding, key_column_width)),
+                .map(|entry| entry_line(entry, key_column_width)),
         );
     }
     lines
 }
 
-fn binding_line(binding: &KeyBinding, key_column_width: usize) -> Line<'static> {
+fn entry_line(entry: &HelpEntry, key_column_width: usize) -> Line<'static> {
     let padded_keys = format!(
         "{:<width$}",
-        binding.keys,
+        entry.keys,
         width = key_column_width + KEY_COLUMN_GAP
     );
-    Line::from(vec![
-        Span::raw("  "),
-        padded_keys.cyan(),
-        binding.action.into(),
-    ])
+    Line::from(vec![Span::raw("  "), padded_keys.cyan(), entry.text.into()])
 }

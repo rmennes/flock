@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::Context;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyEvent;
 
 use super::App;
-use super::mode::{Mode, Overlay};
+use super::keymap::Movement;
+use super::mode::Mode;
 use crate::actions::{ActionRequest, ActionTask};
 use crate::history::{
     HistoryLoad, HistoryRow, HistoryScreen, HistoryWindow, ResolvedTranscript, TranscriptFile,
@@ -68,32 +69,46 @@ impl App {
         }
     }
 
-    pub(super) fn handle_history_key(&mut self, key: KeyEvent) {
+    pub(super) fn start_history_filter(&mut self) {
+        if let Mode::History(screen) = &mut self.mode {
+            screen.start_editing_query();
+        }
+    }
+
+    pub(super) fn keep_history_filter(&mut self) {
+        if let Mode::History(screen) = &mut self.mode {
+            screen.keep_filter();
+        }
+    }
+
+    pub(super) fn clear_history_filter(&mut self) {
+        if let Mode::History(screen) = &mut self.mode {
+            screen.clear_query();
+        }
+    }
+
+    pub(super) fn edit_history_query(&mut self, key: KeyEvent) {
+        if let Mode::History(screen) = &mut self.mode {
+            screen.edit_query(key);
+        }
+    }
+
+    pub(super) fn move_history_selection(&mut self, movement: Movement) {
         let page_height = self.page_height();
         let Mode::History(screen) = &mut self.mode else {
             return;
         };
-        if screen.is_editing_query() {
-            handle_history_query_key(screen, key, page_height);
-            return;
-        }
-        match key.code {
-            KeyCode::Esc if screen.is_filtered() => screen.clear_query(),
-            KeyCode::Esc | KeyCode::Char('q' | 'H') => self.close_history(),
-            KeyCode::Char('?') => self.open_overlay(Overlay::Help),
-            KeyCode::Char('/') => screen.start_editing_query(),
-            KeyCode::Char('j') | KeyCode::Down => screen.select_next(),
-            KeyCode::Char('k') | KeyCode::Up => screen.select_previous(),
-            KeyCode::PageDown => screen.select_page_down(page_height),
-            KeyCode::PageUp => screen.select_page_up(page_height),
-            KeyCode::Char('g') | KeyCode::Home => screen.select_first(),
-            KeyCode::Char('G') | KeyCode::End => screen.select_last(),
-            KeyCode::Char('y') => self.copy_resume_command(),
-            _ => {}
+        match movement {
+            Movement::Down => screen.select_next(),
+            Movement::Up => screen.select_previous(),
+            Movement::PageDown => screen.select_page_down(page_height),
+            Movement::PageUp => screen.select_page_up(page_height),
+            Movement::Start => screen.select_first(),
+            Movement::End => screen.select_last(),
         }
     }
 
-    fn close_history(&mut self) {
+    pub(super) fn close_history(&mut self) {
         self.enter_mode(Mode::Browse);
         self.history.requested_load = None;
     }
@@ -117,7 +132,7 @@ impl App {
         )
     }
 
-    fn copy_resume_command(&mut self) {
+    pub(super) fn copy_resume_command(&mut self) {
         let command = self
             .history()
             .and_then(HistoryScreen::selected_resume_command);
@@ -132,21 +147,9 @@ impl App {
     }
 }
 
-fn handle_history_query_key(screen: &mut HistoryScreen, key: KeyEvent, page_height: usize) {
-    match key.code {
-        KeyCode::Esc => screen.clear_query(),
-        KeyCode::Enter => screen.keep_filter(),
-        KeyCode::Down => screen.select_next(),
-        KeyCode::Up => screen.select_previous(),
-        KeyCode::PageDown => screen.select_page_down(page_height),
-        KeyCode::PageUp => screen.select_page_up(page_height),
-        _ => screen.edit_query(key),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crossterm::event::KeyModifiers;
+    use crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
     use crate::app::ActionStatusKind;
@@ -529,15 +532,5 @@ mod tests {
             "{}",
             status.message
         );
-    }
-
-    #[test]
-    fn keys_do_nothing_when_the_history_is_closed() {
-        let mut app = app_with_demo_history();
-
-        app.handle_history_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
-
-        assert!(app.take_action_request().is_none());
-        assert!(app.action_status(std::time::Instant::now()).is_none());
     }
 }

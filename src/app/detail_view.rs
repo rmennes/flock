@@ -1,8 +1,7 @@
 //! The full-screen view of the selected session.
 
-use crossterm::event::{KeyCode, KeyEvent};
-
 use super::App;
+use super::keymap::Movement;
 use super::mode::Mode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,23 +34,15 @@ impl App {
         }
     }
 
-    pub(super) fn handle_detail_view_key(&mut self, key: KeyEvent) {
-        if self.handle_session_action_key(key) {
-            return;
-        }
+    pub(super) fn scroll_detail_view(&mut self, movement: Movement) {
         let page_height = i32::from(self.viewport.page_height.max(1));
-        match key.code {
-            KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.enter_mode(Mode::Browse),
-            KeyCode::Enter => self.request_jump_to_selected(),
-            KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
-            KeyCode::PageDown => self.scroll_detail_view_by(page_height),
-            KeyCode::PageUp => self.scroll_detail_view_by(-page_height),
-            KeyCode::Char('g') | KeyCode::Home => self.scroll_detail_view_to(0),
-            KeyCode::Char('G') | KeyCode::End => {
-                self.scroll_detail_view_to(self.viewport.max_scroll_offset);
-            }
-            _ => {}
+        match movement {
+            Movement::Down => self.scroll_detail_view_by(1),
+            Movement::Up => self.scroll_detail_view_by(-1),
+            Movement::PageDown => self.scroll_detail_view_by(page_height),
+            Movement::PageUp => self.scroll_detail_view_by(-page_height),
+            Movement::Start => self.scroll_detail_view_to(0),
+            Movement::End => self.scroll_detail_view_to(self.viewport.max_scroll_offset),
         }
     }
 

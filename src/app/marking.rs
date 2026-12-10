@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyEvent;
 
 use super::mode::Mode;
 use super::rows::{GroupRow, SessionRow, TableRow};
@@ -119,15 +119,9 @@ impl App {
         self.enter_mode(Mode::Rename(rename));
     }
 
-    pub(super) fn handle_rename_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc => self.enter_mode(Mode::Browse),
-            KeyCode::Enter => self.finish_rename(),
-            _ => {
-                if let Mode::Rename(rename) = &mut self.mode {
-                    rename.input.handle_key(key);
-                }
-            }
+    pub(super) fn edit_nickname(&mut self, key: KeyEvent) {
+        if let Mode::Rename(rename) = &mut self.mode {
+            rename.input.handle_key(key);
         }
     }
 
@@ -154,7 +148,7 @@ impl App {
         });
     }
 
-    fn finish_rename(&mut self) {
+    pub(super) fn finish_rename(&mut self) {
         let Some(rename) = self.take_rename() else {
             return;
         };

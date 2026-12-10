@@ -1,31 +1,19 @@
 //! The search bar: typing a query, moving through its results and closing it.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyEvent;
 
 use super::mode::Mode;
-use super::{App, TableRow, is_ctrl};
+use super::{App, TableRow};
 
 impl App {
-    pub(super) fn handle_search_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc => self.close_search(),
-            KeyCode::Enter => {
-                if self.selected_session().is_some() {
-                    self.request_jump_to_selected();
-                    self.close_search();
-                }
-            }
-            KeyCode::Down => self.select_next(),
-            KeyCode::Up => self.select_previous(),
-            KeyCode::PageDown => self.select_page_down(),
-            KeyCode::PageUp => self.select_page_up(),
-            _ if is_ctrl(key, 'n') => self.select_next(),
-            _ if is_ctrl(key, 'p') => self.select_previous(),
-            _ => self.edit_query(key),
+    pub(super) fn jump_from_search(&mut self) {
+        if self.selected_session().is_some() {
+            self.request_jump_to_selected();
+            self.close_search();
         }
     }
 
-    fn edit_query(&mut self, key: KeyEvent) {
+    pub(super) fn edit_query(&mut self, key: KeyEvent) {
         let Mode::Search(query) = &mut self.mode else {
             return;
         };
@@ -46,7 +34,7 @@ impl App {
             .unwrap_or(0);
     }
 
-    fn close_search(&mut self) {
+    pub(super) fn close_search(&mut self) {
         let selected = self.selected_row_identity();
         self.enter_mode(Mode::Browse);
         self.rebuild_rows_keeping_selection(selected);

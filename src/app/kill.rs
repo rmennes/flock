@@ -1,7 +1,5 @@
 //! Asking for, confirming and refusing the kill of a session.
 
-use crossterm::event::{KeyCode, KeyEvent};
-
 use super::mode::Overlay;
 use super::{App, TableRow};
 use crate::model::{Attention, Session};
@@ -68,12 +66,10 @@ impl App {
             .is_some_and(|session| session.attention != Attention::Ended)
     }
 
-    pub(super) fn answer_kill_confirmation(&mut self, key: KeyEvent) {
+    pub(super) fn confirm_kill(&mut self) {
         let confirmation = self.kill_confirmation().cloned();
         self.close_overlay();
-        if key.code == KeyCode::Char('y')
-            && let Some(request) = confirmation
-        {
+        if let Some(request) = confirmation {
             self.request_kill(request);
         }
     }
