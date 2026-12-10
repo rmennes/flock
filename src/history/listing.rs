@@ -6,10 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context;
 
 use crate::model::EpochMillis;
+use crate::provider::claude::layout;
 
 const SECONDS_PER_DAY: u64 = 86_400;
-const TRANSCRIPT_EXTENSION: &str = "jsonl";
-const SUBAGENT_FILE_PREFIX: &str = "agent-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryWindow {
@@ -50,7 +49,7 @@ pub(crate) fn list_recent_transcripts(
     let mut transcripts = Vec::new();
     for config_root in config_roots {
         collect_project_transcripts(
-            &config_root.join("projects"),
+            &layout::projects_dir(config_root),
             oldest_allowed,
             live_session_ids,
             &mut transcripts,
@@ -105,18 +104,9 @@ fn recent_transcript(
     oldest_allowed: SystemTime,
 ) -> anyhow::Result<Option<TranscriptFile>> {
     let path = entry.path();
-    if path
-        .extension()
-        .is_none_or(|extension| extension != TRANSCRIPT_EXTENSION)
-    {
-        return Ok(None);
-    }
-    let Some(session_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+    let Some(session_id) = layout::session_id_of_transcript(&path) else {
         return Ok(None);
     };
-    if session_id.starts_with(SUBAGENT_FILE_PREFIX) {
-        return Ok(None);
-    }
     let metadata = entry
         .metadata()
         .with_context(|| format!("reading metadata of {}", path.display()))?;

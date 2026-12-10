@@ -1,19 +1,24 @@
 mod attention;
 mod auto_compact;
+mod background_tasks;
 pub(crate) mod capped_text;
 pub(crate) mod chat;
 pub(crate) mod config_roots;
+mod discovery;
 mod jsonl_follower;
+pub(crate) mod layout;
 pub(crate) mod liveness;
 mod locations;
 mod pending_tool_calls;
 mod pricing;
+pub(crate) mod prompt_text;
 mod request_capture;
 mod session_file;
 mod settings;
 mod subagent_meta;
 mod subagents;
 pub(crate) mod timestamp;
+mod tool_description;
 pub(crate) mod transcript;
 pub(crate) mod transcript_line;
 mod usage;
@@ -21,7 +26,7 @@ mod usage;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Context;
 
@@ -31,6 +36,7 @@ use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
 
 use attention::assess_attention;
+use discovery::{DiscoveredSession, LiveSession, locate_transcript, read_session_files};
 use liveness::{ProcessIdentity, ProcessStartTimes};
 use locations::LocationCache;
 use session_file::SessionFile;
@@ -51,16 +57,6 @@ pub(crate) struct ClaudeProvider {
     transcripts_by_session_id: HashMap<String, TranscriptTail>,
     subagents_by_session_id: HashMap<String, SessionSubagents>,
     locations: LocationCache,
-}
-
-struct DiscoveredSession {
-    config_root: PathBuf,
-    file: SessionFile,
-}
-
-struct LiveSession {
-    discovered: DiscoveredSession,
-    process: ProcessIdentity,
 }
 
 impl ClaudeProvider {
@@ -274,87 +270,6 @@ impl Provider for ClaudeProvider {
     }
 }
 
-fn read_session_files(config_root: &Path) -> anyhow::Result<Vec<DiscoveredSession>> {
-    let sessions_dir = config_root.join("sessions");
-    let entries = match std::fs::read_dir(&sessions_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("listing {}", sessions_dir.display()));
-        }
-    };
-    let mut sessions = Vec::new();
-    for entry in entries {
-        let path = entry
-            .with_context(|| format!("listing {}", sessions_dir.display()))?
-            .path();
-        if path.extension().is_none_or(|extension| extension != "json") {
-            continue;
-        }
-        let json = match std::fs::read_to_string(&path) {
-            Ok(json) => json,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(error).with_context(|| format!("reading {}", path.display()));
-            }
-        };
-        // A file caught mid-write fails to parse; the next refresh reads the complete file.
-        if let Ok(file) = SessionFile::parse(&json) {
-            sessions.push(DiscoveredSession {
-                config_root: config_root.to_path_buf(),
-                file,
-            });
-        }
-    }
-    Ok(sessions)
-}
-
-/// Finds `<root>/projects/<encoded cwd>/<session id>.jsonl`. Sessions started in a git
-/// worktree may keep their transcript under another project directory, so every project
-/// directory is searched when the expected one has none.
-fn locate_transcript(config_root: &Path, file: &SessionFile) -> anyhow::Result<Option<PathBuf>> {
-    let projects_dir = config_root.join("projects");
-    let file_name = format!("{}.jsonl", file.session_id);
-    let expected = projects_dir
-        .join(encode_project_dir_name(&file.cwd))
-        .join(&file_name);
-    if expected.is_file() {
-        return Ok(Some(expected));
-    }
-    let project_dirs = match std::fs::read_dir(&projects_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error).with_context(|| format!("listing {}", projects_dir.display()));
-        }
-    };
-    for project_dir in project_dirs {
-        let candidate = project_dir
-            .with_context(|| format!("listing {}", projects_dir.display()))?
-            .path()
-            .join(&file_name);
-        if candidate.is_file() {
-            return Ok(Some(candidate));
-        }
-    }
-    Ok(None)
-}
-
-/// Claude Code names a project directory after its cwd with every character other than an
-/// ASCII letter or digit replaced by `-`.
-fn encode_project_dir_name(cwd: &Path) -> String {
-    cwd.to_string_lossy()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
 fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session {
     let assessment = assess_attention(
         file.status.as_deref(),
@@ -439,9 +354,15 @@ fn recorded_or<T>(
 }
 
 #[cfg(test)]
+mod test_lines;
+
+#[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use serde_json::json;
 
+    use super::test_lines::{assistant_reply, text_block, usage_json};
     use super::usage::ReplyTokens;
     use super::*;
     use crate::model::{Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource};
@@ -473,7 +394,7 @@ mod tests {
             let project_dir = self
                 .root()
                 .join("projects")
-                .join(encode_project_dir_name(Path::new(cwd)));
+                .join(layout::encode_project_dir_name(Path::new(cwd)));
             std::fs::create_dir_all(&project_dir).expect("project dir");
             std::fs::write(project_dir.join(format!("{session_id}.jsonl")), jsonl)
                 .expect("write transcript");
@@ -483,7 +404,7 @@ mod tests {
             let subagents_dir = self
                 .root()
                 .join("projects")
-                .join(encode_project_dir_name(Path::new(cwd)))
+                .join(layout::encode_project_dir_name(Path::new(cwd)))
                 .join(session_id)
                 .join("subagents");
             std::fs::create_dir_all(&subagents_dir).expect("subagents dir");
@@ -515,20 +436,12 @@ mod tests {
     }
 
     fn reply_with_usage(id: &str, model: &str, tokens: ReplyTokens) -> String {
-        json!({
-            "type": "assistant",
-            "message": {
-                "id": id, "model": model,
-                "content": [{"type": "text", "text": "done"}],
-                "usage": {
-                    "input_tokens": tokens.input,
-                    "cache_read_input_tokens": tokens.cache_read,
-                    "output_tokens": tokens.output,
-                },
-            },
-        })
-        .to_string()
-            + "\n"
+        assistant_reply(
+            id,
+            model,
+            usage_json(tokens.input, tokens.output, tokens.cache_read, 0),
+            text_block("done"),
+        )
     }
 
     fn own_pid() -> u32 {
@@ -641,7 +554,7 @@ mod tests {
         let meta_path = config
             .root()
             .join("projects")
-            .join(encode_project_dir_name(Path::new(&config.cwd())))
+            .join(layout::encode_project_dir_name(Path::new(&config.cwd())))
             .join("s-1/subagents/agent-a1.meta.json");
         std::fs::write(meta_path, r#"{"agentType":"Explore","finished":true}"#)
             .expect("write meta");
@@ -946,14 +859,6 @@ mod tests {
     }
 
     #[test]
-    fn project_dir_name_replaces_every_non_alphanumeric_character() {
-        assert_eq!(
-            encode_project_dir_name(Path::new("/Users/dev/.config/my_app")),
-            "-Users-dev--config-my-app"
-        );
-    }
-
-    #[test]
     fn transcript_in_another_project_dir_is_found_by_session_id() {
         let config = ConfigRoot::new();
         config.write_transcript("/home/dev/projects/main-checkout", "s-wt", "");
@@ -985,7 +890,7 @@ mod tests {
         config
             .root()
             .join("projects")
-            .join(encode_project_dir_name(Path::new(&config.cwd())))
+            .join(layout::encode_project_dir_name(Path::new(&config.cwd())))
             .join(format!("{session_id}.jsonl"))
     }
 

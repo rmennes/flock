@@ -12,11 +12,45 @@ use super::usage::ReplyTokens;
 
 pub(crate) const SYNTHETIC_MODEL: &str = "<synthetic>";
 
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineKind {
+    #[serde(rename = "user")]
+    User,
+    #[serde(rename = "assistant")]
+    Assistant,
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "queue-operation")]
+    QueueOperation,
+    #[serde(rename = "custom-title")]
+    CustomTitle,
+    #[serde(rename = "ai-title")]
+    AiTitle,
+    #[serde(rename = "agent-name")]
+    AgentName,
+    #[serde(rename = "pr-link")]
+    PrLink,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockKind {
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "tool_use")]
+    ToolUse,
+    #[serde(rename = "tool_result")]
+    ToolResult,
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TranscriptLine<'a> {
-    #[serde(rename = "type", borrow)]
-    pub kind: Cow<'a, str>,
+    #[serde(rename = "type")]
+    pub kind: LineKind,
     #[serde(borrow)]
     pub subtype: Option<Cow<'a, str>>,
     #[serde(default)]
@@ -117,8 +151,8 @@ impl<'a> AssistantMessage<'a> {
 
 #[derive(Deserialize)]
 pub(crate) struct AssistantBlock<'a> {
-    #[serde(rename = "type", borrow)]
-    pub kind: Cow<'a, str>,
+    #[serde(rename = "type")]
+    pub kind: BlockKind,
     #[serde(borrow)]
     pub text: Option<Cow<'a, str>>,
     #[serde(borrow)]
@@ -161,8 +195,8 @@ pub(crate) enum UserContent<'a> {
 
 #[derive(Deserialize)]
 pub(crate) struct UserBlock<'a> {
-    #[serde(rename = "type", borrow)]
-    pub kind: Cow<'a, str>,
+    #[serde(rename = "type")]
+    pub kind: BlockKind,
     #[serde(borrow)]
     pub text: Option<Cow<'a, str>>,
     #[serde(borrow)]
