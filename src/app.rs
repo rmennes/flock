@@ -1,3 +1,4 @@
+mod background_work;
 mod columns;
 mod folding;
 mod grouping;
@@ -72,6 +73,7 @@ pub struct App {
     is_copy_menu_open: bool,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
+    is_running_action: bool,
     history: HistoryState,
     refresh_error: Option<String>,
     watch_error: Option<String>,
@@ -91,6 +93,7 @@ pub struct App {
     /// `Some` while the footer asks the user to confirm killing a session.
     kill_confirmation: Option<KillRequest>,
     requested_kill: Option<KillRequest>,
+    is_killing: bool,
     action_status: Option<ActionStatus>,
     can_answer_prompts: bool,
     requested_decision: Option<DecisionRequest>,
@@ -196,6 +199,7 @@ impl App {
             is_copy_menu_open: false,
             open_command: None,
             requested_action: None,
+            is_running_action: false,
             history: HistoryState::default(),
             viewport: Viewport::default(),
             refresh_error: None,
@@ -212,6 +216,7 @@ impl App {
             running_jump_target: None,
             kill_confirmation: None,
             requested_kill: None,
+            is_killing: false,
             action_status: None,
             can_answer_prompts: false,
             requested_decision: None,
@@ -428,28 +433,6 @@ impl App {
     /// The kill the footer is asking the user to confirm.
     pub fn kill_confirmation(&self) -> Option<&KillRequest> {
         self.kill_confirmation.as_ref()
-    }
-
-    /// Hands the event loop the kill the user confirmed, if any.
-    pub fn take_kill_request(&mut self) -> Option<KillRequest> {
-        self.requested_kill.take()
-    }
-
-    pub fn finish_kill(&mut self, request: &KillRequest, result: anyhow::Result<()>) {
-        let (kind, message) = match result {
-            Ok(()) => (
-                ActionStatusKind::Succeeded,
-                format!(
-                    "sent SIGTERM to {} (pid {})",
-                    request.session_name, request.pid
-                ),
-            ),
-            Err(error) => (
-                ActionStatusKind::Failed,
-                format!("kill {} failed: {error:#}", request.session_name),
-            ),
-        };
-        self.show_action_status(kind, message);
     }
 
     fn clear_finished_action_status(&mut self) {
@@ -721,6 +704,9 @@ impl App {
 
     /// A subagent runs inside its session's process, so killing one means killing its session.
     fn ask_to_kill_selected(&mut self) {
+        if self.is_killing {
+            return;
+        }
         if !self.can_kill_selected() {
             return self.explain_refused_kill();
         }
@@ -779,7 +765,7 @@ impl App {
             task: ActionTask::Launch(template.command_for(&session.cwd)),
             success_message: format!("opened {}", session.cwd.display()),
         };
-        self.requested_action = Some(request);
+        self.request_action(request);
     }
 
     fn open_selected_pull_request(&mut self) {
@@ -792,7 +778,7 @@ impl App {
         };
         match open_in_browser_command(url) {
             Ok(command) => {
-                self.requested_action = Some(ActionRequest {
+                self.request_action(ActionRequest {
                     task: ActionTask::Launch(command),
                     success_message: format!("opened {url}"),
                 });
@@ -833,7 +819,7 @@ impl App {
             return;
         };
         self.is_copy_menu_open = false;
-        self.requested_action = Some(ActionRequest {
+        self.request_action(ActionRequest {
             task: ActionTask::Copy(text),
             success_message: format!("copied {}", target.noun()),
         });
@@ -842,26 +828,6 @@ impl App {
     fn report_no_live_session(&mut self) {
         let message = "select a live session first".to_owned();
         self.show_action_status(ActionStatusKind::Failed, message);
-    }
-
-    /// Hands the event loop the open or copy the user asked for, if any.
-    pub fn take_action_request(&mut self) -> Option<ActionRequest> {
-        self.requested_action.take()
-    }
-
-    pub fn finish_action(&mut self, request: &ActionRequest, result: anyhow::Result<()>) {
-        match result {
-            Ok(()) => {
-                self.show_action_status(
-                    ActionStatusKind::Succeeded,
-                    request.success_message.clone(),
-                );
-            }
-            Err(error) => {
-                let message = format!("{}: {error:#}", request.task.failure_prefix());
-                self.show_action_status(ActionStatusKind::Failed, message);
-            }
-        }
     }
 
     fn handle_help_key(&mut self, key: KeyEvent) {
@@ -875,8 +841,10 @@ impl App {
 
     fn answer_kill_confirmation(&mut self, key: KeyEvent) {
         let confirmation = self.kill_confirmation.take();
-        if key.code == KeyCode::Char('y') {
-            self.requested_kill = confirmation;
+        if key.code == KeyCode::Char('y')
+            && let Some(request) = confirmation
+        {
+            self.request_kill(request);
         }
     }
 
@@ -3250,6 +3218,46 @@ mod tests {
         assert_eq!(status.message, "sent SIGTERM to a (pid 11)");
     }
 
+    fn confirm_kill_of_selected(app: &mut App) {
+        app.handle_key(press(KeyCode::Char('x')));
+        app.handle_key(press(KeyCode::Char('y')));
+    }
+
+    #[test]
+    fn a_confirmed_kill_shows_a_running_status_until_it_finishes() {
+        let mut app = app_with(vec![killable("a", 11)]);
+
+        confirm_kill_of_selected(&mut app);
+
+        let status = app.action_status(Instant::now()).expect("running status");
+        assert_eq!(status.kind, ActionStatusKind::Running);
+        assert_eq!(status.message, "killing a…");
+    }
+
+    #[test]
+    fn a_kill_is_not_asked_again_while_one_is_running() {
+        let mut app = app_with(vec![killable("a", 11)]);
+        confirm_kill_of_selected(&mut app);
+        app.take_kill_request();
+
+        app.handle_key(press(KeyCode::Char('x')));
+
+        assert_eq!(app.kill_confirmation(), None);
+        assert_eq!(app.take_kill_request(), None);
+    }
+
+    #[test]
+    fn a_kill_can_be_asked_again_once_the_previous_one_finished() {
+        let mut app = app_with(vec![killable("a", 11)]);
+        confirm_kill_of_selected(&mut app);
+        let request = app.take_kill_request().expect("a kill is requested");
+        app.finish_kill(&request, Ok(()));
+
+        confirm_kill_of_selected(&mut app);
+
+        assert_eq!(app.take_kill_request(), Some(kill_request("a", 11)));
+    }
+
     #[test]
     fn a_failed_kill_reports_why() {
         let mut app = app_with(vec![killable("a", 11)]);
@@ -3468,6 +3476,40 @@ mod tests {
     }
 
     #[test]
+    fn a_requested_action_shows_a_running_status_until_it_finishes() {
+        let mut app = with_open_command(app_with(vec![live_at("a", "/work/a")]), "goland {dir}");
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        let status = app.action_status(Instant::now()).expect("running status");
+        assert_eq!(status.kind, ActionStatusKind::Running);
+        assert_eq!(status.message, "opening…");
+    }
+
+    #[test]
+    fn an_action_is_not_requested_again_while_one_is_running() {
+        let mut app = with_open_command(app_with(vec![live_at("a", "/work/a")]), "goland {dir}");
+        app.handle_key(press(KeyCode::Char('o')));
+        app.take_action_request();
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        assert_eq!(app.take_action_request(), None);
+    }
+
+    #[test]
+    fn an_action_can_be_requested_again_once_the_previous_one_finished() {
+        let mut app = with_open_command(app_with(vec![live_at("a", "/work/a")]), "goland {dir}");
+        app.handle_key(press(KeyCode::Char('o')));
+        let request = app.take_action_request().expect("an action is requested");
+        app.finish_action(&request, Ok(()));
+
+        app.handle_key(press(KeyCode::Char('o')));
+
+        assert!(app.take_action_request().is_some());
+    }
+
+    #[test]
     fn finishing_a_copy_shows_the_success_message() {
         let mut app = app_with(vec![session("a")]);
         let request = ActionRequest {
@@ -3550,6 +3592,7 @@ mod tests {
             app.handle_key(press(KeyCode::Char('y')));
             app.handle_key(press(KeyCode::Char(target.key())));
             let request = app.take_action_request().expect("a copy is requested");
+            app.finish_action(&request, Ok(()));
             messages.push(request.success_message);
         }
 
