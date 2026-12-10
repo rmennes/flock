@@ -2477,11 +2477,11 @@ mod tests {
             row_labels(&app),
             [
                 "session:busy",
-                "earlier:2",
-                "agent:done2",
-                "agent:done3",
-                "agent:done4",
                 "agent:live",
+                "agent:done4",
+                "agent:done3",
+                "agent:done2",
+                "earlier:2",
             ]
         );
     }

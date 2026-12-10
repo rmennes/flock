@@ -862,16 +862,16 @@ fn tree_view_unfolds_running_subagents_and_folds_the_rest() {
             &screen,
             &[
                 "▾ Fix login form",
-                "├─ +22 earlier",
+                "├─ ● test-runner",
                 "├─ ● Explore Find every form",
-                "└─ ● test-runner",
-                "├─ ✓ Plan Design",
-                "│  ├─ ● Explore Read abtop",
-                "│  └─ ✓ Explore Map",
+                "└─ +22 earlier",
+                "├─ ● code-reviewer",
+                "└─ ✓ Plan Design",
+                "   ├─ ✓ Explore Map",
             ],
         );
         assert!(
-            line_after(&screen, "test-runner").contains("question"),
+            line_after(&screen, "+22 earlier").contains("question"),
             "{screen}"
         );
     }
@@ -903,7 +903,7 @@ fn long_subagent_descriptions_are_cut_not_wrapped() {
         let row = line_containing(&screen, "● Explore word word");
         assert!(row.ends_with('│'), "{row}");
         assert!(
-            line_after(&screen, "● Explore word").contains("test-runner"),
+            line_after(&screen, "● Explore word").contains("general-purpose"),
             "{screen}"
         );
     }
