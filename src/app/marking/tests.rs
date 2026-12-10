@@ -302,6 +302,19 @@ fn an_empty_nickname_clears_it() {
 }
 
 #[test]
+fn clearing_a_nickname_says_it_was_cleared() {
+    let mut app = app_with(vec![session("a")]);
+    rename_selected(&mut app, "login");
+
+    press(&mut app, KeyCode::Char('r'));
+    app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    press(&mut app, KeyCode::Enter);
+
+    let status = app.action_status(Instant::now()).expect("a status");
+    assert_eq!(status.message, "nickname cleared");
+}
+
+#[test]
 fn escape_cancels_a_rename() {
     let mut app = app_with(vec![session("a")]);
 

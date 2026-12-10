@@ -5,6 +5,7 @@ use ratatui::layout::{Position, Size};
 use ratatui::style::Modifier;
 
 use super::*;
+use crate::actions::OpenCommandTemplate;
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, TableRow, ViewMode};
 use crate::cost_ledger::{CostLedger, Day};
 use crate::demo::{chat, realistic_sessions as demo_sessions};
@@ -144,7 +145,7 @@ fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
             "fix/login",
             "model   - · cli 2.1.337 · pid 41001",
             "U Also validate the email field",
-            "q quit",
+            "enter jump",
         ],
     );
 }
@@ -156,7 +157,7 @@ fn empty_dashboard_shows_header_placeholder_and_key_hints() {
 
     let screen = render_to_text(&mut app, SMALL);
 
-    assert_shows(&screen, &["flock", "no agents in the air", "q quit"]);
+    assert_shows(&screen, &["flock", "no agents in the air", "/ search"]);
 }
 
 #[test]
@@ -279,10 +280,7 @@ fn footer_hints_follow_the_mode() {
 
     let detail = render_to_text(&mut app, SMALL);
 
-    assert_shows(
-        &browsing,
-        &["? help", "q quit", "j/k move", "enter jump", "/ search"],
-    );
+    assert_shows(&browsing, &["enter jump", "? help"]);
     assert_shows(&searching, &["esc cancel", "ranked by relevance"]);
     assert!(!searching.contains("? help"), "{searching}");
     assert_shows(&detail, &["? help", "esc back", "j/k scroll", "enter jump"]);
@@ -489,12 +487,12 @@ fn footer_explains_an_unsupported_terminal_instead_of_offering_the_keys() {
 }
 
 #[test]
-fn footer_no_longer_lists_keys_that_live_in_the_help_popup() {
+fn footer_omits_keys_that_only_live_in_the_help_popup() {
     let mut app = app_with(vec![named("one")]);
 
     let screen = render_to_text(&mut app, LARGE);
 
-    for hint in ["v view", "space fold", "s/S sort", "tab detail"] {
+    for hint in ["v view", "s/S sort", "j/k move", "q quit"] {
         assert!(!screen.contains(hint), "{hint:?} in\n{screen}");
     }
 }
@@ -1479,47 +1477,13 @@ fn hiding_every_panel_leaves_only_the_session_table() {
 }
 
 #[test]
-fn footer_strip_lists_the_panels_with_hidden_ones_dimmed() {
-    let mut app = app_with(vec![named("one")]);
-    press(&mut app, KeyCode::Char('2'));
-
-    let terminal = render_to_terminal(&mut app, MEDIUM);
-
-    let screen = screen_text(&terminal);
-    assert_shows(&screen, &["1 usage  2 context  3 detail"]);
-    let buffer = terminal.backend().buffer();
-    let shown = position_in_row(&screen, "1 usage  2 context", "1 usage");
-    let hidden = position_in_row(&screen, "1 usage  2 context", "2 context");
-    assert!(!buffer[(shown.x, shown.y)].modifier.contains(Modifier::DIM));
-    assert!(
-        buffer[(hidden.x, hidden.y)]
-            .modifier
-            .contains(Modifier::DIM)
-    );
-}
-
-#[test]
-fn footer_strip_is_dropped_when_it_would_crowd_the_key_hints() {
+fn footer_does_not_list_the_panel_number_keys() {
     let mut app = app_with(vec![named("one")]);
 
-    let screen = render_to_text(&mut app, SMALL);
+    let screen = render_to_text(&mut app, LARGE);
 
-    assert_shows(&screen, &["q quit", "/ search"]);
+    assert_shows(&screen, &["enter jump", "? help"]);
     assert!(!screen.contains("3 detail"), "{screen}");
-}
-
-#[test]
-fn footer_strip_is_absent_while_searching_and_in_the_detail_view() {
-    let mut app = app_with(vec![named("one")]);
-    search_for(&mut app, "o");
-    let searching = render_to_text(&mut app, LARGE);
-    press(&mut app, KeyCode::Esc);
-    press(&mut app, KeyCode::Tab);
-
-    let detail = render_to_text(&mut app, LARGE);
-
-    assert!(!searching.contains("3 detail"), "{searching}");
-    assert!(!detail.contains("3 detail"), "{detail}");
 }
 
 #[test]
@@ -1699,12 +1663,218 @@ fn copy_menu_lists_every_target_and_dims_the_ones_without_data() {
 
 #[test]
 fn footer_offers_open_and_copy_for_a_live_session() {
-    let mut app = app_with(vec![named("one")]);
+    let mut app = app_with(vec![named("one")]).with_open_command(Some(
+        OpenCommandTemplate::parse("goland {dir}").expect("valid template"),
+    ));
 
     let screen = render_to_text(&mut app, LARGE);
 
     assert_shows(&screen, &["o open", "y copy"]);
     assert!(!screen.contains("O PR"), "{screen}");
+}
+
+fn footer_line(screen: &str) -> &str {
+    screen.lines().last().expect("a footer line").trim_end()
+}
+
+fn select_row_matching(app: &mut App, is_wanted: impl Fn(&TableRow) -> bool) {
+    for _ in 0..app.rows().len() {
+        if app.selected_row().is_some_and(&is_wanted) {
+            return;
+        }
+        press(app, KeyCode::Char('j'));
+    }
+    panic!("no row matches");
+}
+
+fn session_with_everything() -> Session {
+    Session {
+        pr_url: Some("https://github.com/acme/app/pull/1".into()),
+        ..named("one")
+    }
+}
+
+#[test]
+fn footer_lists_the_selected_session_keys_before_the_global_ones() {
+    let mut app = app_with(vec![session_with_everything()]).with_open_command(Some(
+        OpenCommandTemplate::parse("goland {dir}").expect("valid template"),
+    ));
+
+    let screen = render_to_text(&mut app, Size::new(120, 40));
+
+    assert!(
+        footer_line(&screen).starts_with(
+            "enter jump  tab detail  p pin  r rename  o open  y copy  O PR  x kill  ? help  / search"
+        ),
+        "{screen}"
+    );
+}
+
+#[test]
+fn footer_offers_fold_on_a_session_only_when_it_has_subagents() {
+    let mut with_subagents = app_in_view(ViewMode::Tree, realistic_sessions());
+    select_row_matching(
+        &mut with_subagents,
+        |row| matches!(row, TableRow::Session(session_row) if session_row.fold != crate::app::Fold::Leaf),
+    );
+    let mut without = app_with(vec![named("one")]);
+
+    assert!(
+        footer_line(&render_to_text(&mut with_subagents, LARGE)).contains("enter jump  space fold")
+    );
+    assert!(!footer_line(&render_to_text(&mut without, LARGE)).contains("space fold"));
+}
+
+#[test]
+fn footer_says_x_kills_the_whole_session_on_a_subagent_row() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    select_row_matching(&mut app, |row| matches!(row, TableRow::Subagent(_)));
+    let mut session_app = app_with(vec![named("one")]);
+
+    assert!(footer_line(&render_to_text(&mut app, LARGE)).contains("x kill session"));
+    assert!(!footer_line(&render_to_text(&mut session_app, LARGE)).contains("x kill session"));
+}
+
+#[test]
+fn kill_prompt_on_a_subagent_row_names_the_subagent() {
+    let mut app = app_in_view(
+        ViewMode::Tree,
+        vec![Session {
+            pid: 4242,
+            process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+            subagents: vec![Subagent {
+                agent_id: "a1".into(),
+                agent_type: "Explore".into(),
+                is_running: true,
+                ..Subagent::default()
+            }],
+            ..named("one")
+        }],
+    );
+    select_row_matching(&mut app, |row| matches!(row, TableRow::Subagent(_)));
+    press(&mut app, KeyCode::Char('x'));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(
+        &screen,
+        &["kill one (pid 4242), which runs subagent Explore? y/n"],
+    );
+}
+
+#[test]
+fn o_without_an_open_command_explains_how_to_set_it_up_on_one_line() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('o'));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(
+        footer_line(&screen),
+        &["o needs [actions] open_command in config.toml, e.g. open_command = \"goland {dir}\""],
+    );
+}
+
+#[test]
+fn footer_clips_at_the_end_on_a_narrow_terminal() {
+    let mut app = app_with(vec![session_with_everything()]).with_open_command(Some(
+        OpenCommandTemplate::parse("goland {dir}").expect("valid template"),
+    ));
+
+    let screen = render_to_text(&mut app, SMALL);
+
+    let footer = footer_line(&screen);
+    assert!(
+        footer.starts_with("enter jump  tab detail  p pin  r rename  o open"),
+        "{footer}"
+    );
+    assert!(footer.chars().count() <= 80, "{footer}");
+    assert!(footer.contains("? help"), "{footer}");
+    assert!(!footer.contains("/ search"), "{footer}");
+}
+
+#[test]
+fn footer_leads_with_allow_and_deny_for_a_waiting_session() {
+    let session = demo_location_in_tmux(permission_session());
+    let mut app = app_with(vec![session]).with_approval_from_dashboard(true);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert!(
+        footer_line(&screen).starts_with("a allow  D deny  enter jump"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn footer_offers_pin_only_for_a_top_level_row() {
+    let mut flat = app_in_view(ViewMode::Flat, vec![named("one")]);
+    let mut grouped = app_in_view(ViewMode::Project, vec![named("one")]);
+    select_row_matching(&mut grouped, |row| matches!(row, TableRow::Session(_)));
+
+    assert!(footer_line(&render_to_text(&mut flat, LARGE)).contains("p pin"));
+    assert!(!footer_line(&render_to_text(&mut grouped, LARGE)).contains("p pin"));
+}
+
+#[test]
+fn footer_for_a_group_row_offers_fold_and_pin_but_not_rename() {
+    let mut app = app_in_view(ViewMode::Project, realistic_sessions());
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    let footer = footer_line(&screen);
+    assert_shows(footer, &["space fold", "p pin"]);
+    assert!(!footer.contains("r rename"), "{footer}");
+}
+
+#[test]
+fn footer_for_a_subagent_row_offers_the_session_keys_but_not_pin_or_rename() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    select_row_matching(&mut app, |row| matches!(row, TableRow::Subagent(_)));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    let footer = footer_line(&screen);
+    assert_shows(
+        footer,
+        &["enter jump", "space fold", "tab detail", "y copy"],
+    );
+    assert!(!footer.contains("p pin"), "{footer}");
+    assert!(!footer.contains("r rename"), "{footer}");
+}
+
+#[test]
+fn footer_for_the_earlier_subagents_row_offers_to_show_all() {
+    let mut app = app_in_view(ViewMode::Tree, realistic_sessions());
+    select_row_matching(&mut app, |row| matches!(row, TableRow::EarlierSubagents(_)));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    let footer = footer_line(&screen);
+    assert!(footer.starts_with("enter show all"), "{footer}");
+    assert!(!footer.contains("enter jump"), "{footer}");
+    assert!(!footer.contains("x kill"), "{footer}");
+}
+
+#[test]
+fn footer_for_the_detail_view_lists_the_session_actions() {
+    let mut app = app_with(vec![session_with_everything()]);
+    press(&mut app, KeyCode::Tab);
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(
+        footer_line(&screen),
+        &[
+            "enter jump",
+            "esc back",
+            "j/k scroll",
+            "y copy",
+            "O PR",
+            "x kill",
+            "? help",
+        ],
+    );
 }
 
 #[test]

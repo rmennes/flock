@@ -35,6 +35,15 @@ impl CopyTarget {
         }
     }
 
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Path => "path",
+            Self::Branch => "branch",
+            Self::PullRequestUrl => "PR URL",
+            Self::ChangeDirectoryCommand => "cd command",
+        }
+    }
+
     pub fn from_key(key: char) -> Option<Self> {
         Self::ALL.into_iter().find(|target| target.key() == key)
     }

@@ -93,6 +93,8 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `?` | Show every key |
 | `q` | Quit |
 
+The footer shows only the keys that work for the selected row, most useful first, and clips at the end of a narrow terminal; `?` lists every key. A message about what a key did, such as `copied path`, stays until you press a key or a few seconds pass. A jump or an answer still in flight stays until it finishes.
+
 ### Configuration
 
 flock reads an optional config file at `$XDG_CONFIG_HOME/flock/config.toml`, or `~/.config/flock/config.toml`:
