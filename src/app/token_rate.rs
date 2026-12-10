@@ -92,8 +92,9 @@ impl TokenRateHistory {
     }
 
     /// Tokens per minute in `bucket_count` equal slices of [`GRAPH_WINDOW`], oldest slice first.
-    /// The slice still filling up is left out, and each sample is spread over the time it
-    /// covers, so a finished slice never changes value.
+    /// Each sample is spread over the time it covers, so a finished slice never changes value.
+    /// The newest slice holds what was used so far, measured against its full length, so it
+    /// grows until the slice is over.
     pub fn graph_rates(&self, bucket_count: usize) -> Vec<TokenUsage> {
         let mut added_by_bucket = vec![FractionalTokens::default(); bucket_count];
         let bucket_seconds = GRAPH_WINDOW.as_secs_f64() / bucket_count as f64;
@@ -107,10 +108,8 @@ impl TokenRateHistory {
                 let first_bucket = (start / bucket_seconds) as usize;
                 let last_bucket = (end / bucket_seconds) as usize;
                 for bucket in first_bucket..=last_bucket {
-                    if bucket >= filling_bucket {
-                        break;
-                    }
-                    let Some(index) = (bucket + bucket_count).checked_sub(filling_bucket) else {
+                    let Some(index) = (bucket + bucket_count).checked_sub(filling_bucket + 1)
+                    else {
                         continue;
                     };
                     let bucket_start = bucket as f64 * bucket_seconds;
@@ -253,7 +252,7 @@ mod tests {
         );
         history.record(&[session], start + Duration::from_secs(60));
 
-        let rate = history.graph_rates(15)[14];
+        let rate = history.graph_rates(15)[13];
         assert_eq!(
             (rate.input, rate.output, rate.cache_read),
             (9_000, 0, 45_000)
@@ -321,7 +320,7 @@ mod tests {
         let rates = history.graph_rates(15);
 
         assert_eq!(rates.len(), 15);
-        assert_eq!(rates.last().map(|rate| rate.output), Some(60));
+        assert_eq!(rates[rates.len() - 2].output, 60);
         assert_eq!(rates.first().map(|rate| rate.output), Some(0));
     }
 
@@ -331,7 +330,7 @@ mod tests {
 
         let rates = history.graph_rates(200);
 
-        let steady_rates = &rates[rates.len() - 100..];
+        let steady_rates = &rates[rates.len() - 101..rates.len() - 1];
         assert!(steady_rates.iter().all(|rate| rate.output == 60));
     }
 
@@ -353,10 +352,28 @@ mod tests {
         let before = &finished_rates_by_second[100];
         let after = &finished_rates_by_second[120];
         let buckets_finished_since = 4;
+        let filling_bucket = before.len() - 1;
         assert_eq!(
-            before[buckets_finished_since..],
-            after[..before.len() - buckets_finished_since]
+            before[buckets_finished_since..filling_bucket],
+            after[..filling_bucket - buckets_finished_since]
         );
+    }
+
+    #[test]
+    fn filling_bucket_grows_with_the_tokens_used_so_far() {
+        let mut history = TokenRateHistory::default();
+        let start = Instant::now();
+        history.record(&[session_with_tokens("a", 0)], start);
+        let mut newest_rates = Vec::new();
+        for second in [10, 20, 30] {
+            history.record(
+                &[session_with_tokens("a", second * 10)],
+                start + Duration::from_secs(second),
+            );
+            newest_rates.push(history.graph_rates(15).last().map(|rate| rate.output));
+        }
+
+        assert_eq!(newest_rates, [Some(100), Some(200), Some(300)]);
     }
 
     #[test]
