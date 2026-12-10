@@ -8,7 +8,7 @@ const MAX_PRODUCTION_LINES: usize = 400;
 
 /// Files that are over the limit today, with the most lines each may have. A cap may only be
 /// lowered, and an entry goes once its file fits the limit.
-const OVERSIZED_FILES: &[(&str, usize)] = &[("src/demo.rs", 518), ("src/search/matching.rs", 422)];
+const OVERSIZED_FILES: &[(&str, usize)] = &[("src/demo.rs", 518)];
 
 /// `(module, modules it must not import)`, naming top-level modules of the crate.
 const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[

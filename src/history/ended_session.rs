@@ -45,6 +45,8 @@ pub struct EndedSession {
     pub started_at: Option<EpochMillis>,
     pub ended_at: Option<EpochMillis>,
     pub ending: Option<Ending>,
+    /// A lower bound: lines read from both ends are counted once at most.
+    pub unreadable_lines: usize,
 }
 
 impl EndedSession {
@@ -62,6 +64,8 @@ fn summarize(ends: &TranscriptEnds) -> EndedSession {
     let mut session = EndedSession::default();
     let head_lines = parse_lines(ends.head_lines());
     let tail_lines = parse_lines(ends.tail_lines());
+    session.unreadable_lines = head_lines.unreadable.max(tail_lines.unreadable);
+    let (head_lines, tail_lines) = (head_lines.parsed, tail_lines.parsed);
     for line in &head_lines {
         session.observe_head(line);
     }
@@ -90,12 +94,25 @@ fn non_empty(title: Option<&str>) -> Option<&str> {
     title.filter(|title| !title.trim().is_empty())
 }
 
-fn parse_lines(lines: Vec<&[u8]>) -> Vec<TranscriptLine<'_>> {
-    lines
+struct ParsedLines<'a> {
+    parsed: Vec<TranscriptLine<'a>>,
+    unreadable: usize,
+}
+
+fn parse_lines(lines: Vec<&[u8]>) -> ParsedLines<'_> {
+    let line_count = lines.len();
+    let parsed: Vec<TranscriptLine> = lines
         .into_iter()
         .filter_map(TranscriptLine::parse)
-        .filter(|line| !line.is_sidechain)
-        .collect()
+        .collect();
+    let unreadable = line_count - parsed.len();
+    ParsedLines {
+        parsed: parsed
+            .into_iter()
+            .filter(|line| !line.is_sidechain)
+            .collect(),
+        unreadable,
+    }
 }
 
 impl EndedSession {
@@ -306,6 +323,19 @@ mod tests {
         let session = read_ended_session(&path).expect("reads");
 
         assert_eq!(session.ending, Some(Ending::Finished));
+    }
+
+    #[test]
+    fn unparseable_lines_are_counted_once_even_when_head_and_tail_overlap() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("session.jsonl");
+        let prompt = user_prompt("Add a form", "2026-12-07T10:00:00.000Z");
+        std::fs::write(&path, format!("{{broken\n{prompt}\n\n[1, 2]\n")).expect("write");
+
+        let session = read_ended_session(&path).expect("reads");
+
+        assert_eq!(session.unreadable_lines, 2);
+        assert_eq!(session.first_prompt.as_deref(), Some("Add a form"));
     }
 
     #[test]

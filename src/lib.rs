@@ -9,6 +9,7 @@ mod cost_ledger;
 mod demo;
 #[cfg(feature = "demo-support")]
 mod demo_app;
+mod fs_util;
 mod history;
 mod jump;
 mod kill;
@@ -23,6 +24,7 @@ mod seen;
 mod state_file;
 mod tui;
 mod ui;
+mod xdg;
 
 pub mod api {
     pub use crate::app::{App, ViewMode};

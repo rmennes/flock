@@ -1,11 +1,12 @@
-use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use nucleo_matcher::pattern::{Atom, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-use crate::model::{Session, Subagent};
+use crate::model::Session;
+
+use super::haystack::{Haystack, session_haystacks, subagent_haystacks};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -152,38 +153,27 @@ impl Searcher {
     }
 
     fn match_session(&mut self, session_index: usize, session: &Session) -> Option<SessionMatch> {
-        let haystacks = session_haystacks(session, self.home.as_deref());
-        let own_match = self.match_haystacks(&haystacks);
-        let subagent_scores: Vec<(u32, SubagentMatch)> = session
+        let own_match = self.match_haystacks(&session_haystacks(session, self.home.as_deref()));
+        let subagent_matches = self.match_subagents(session);
+        combine(session_index, own_match, subagent_matches)
+    }
+
+    fn match_subagents(&mut self, session: &Session) -> Vec<ScoredSubagentMatch> {
+        session
             .subagents
             .iter()
             .enumerate()
             .filter_map(|(subagent_index, subagent)| {
                 let (score, field_matches) = self.match_haystacks(&subagent_haystacks(subagent))?;
-                Some((
+                Some(ScoredSubagentMatch {
                     score,
-                    SubagentMatch {
+                    subagent_match: SubagentMatch {
                         subagent_index,
                         field_matches,
                     },
-                ))
+                })
             })
-            .collect();
-        let best_subagent_score = subagent_scores.iter().map(|(score, _)| *score).max();
-        let subagent_matches = subagent_scores
-            .into_iter()
-            .map(|(_, subagent_match)| subagent_match)
-            .collect();
-        let (score, field_matches) = match own_match {
-            Some(own_match) => own_match,
-            None => (best_subagent_score?, Vec::new()),
-        };
-        Some(SessionMatch {
-            session_index,
-            score,
-            field_matches,
-            subagent_matches,
-        })
+            .collect()
     }
 
     /// Every positive word must match some haystack and no negated word may.
@@ -211,20 +201,32 @@ impl Searcher {
     }
 }
 
-struct Haystack<'a> {
-    field: Field,
-    text: Cow<'a, str>,
-    /// Leading chars that the displayed form collapses into a single `~`.
-    collapsed_home_chars: u32,
+struct ScoredSubagentMatch {
+    score: u32,
+    subagent_match: SubagentMatch,
 }
 
-impl Haystack<'_> {
-    fn to_display_index(&self, char_index: u32) -> u32 {
-        if self.collapsed_home_chars == 0 {
-            return char_index;
-        }
-        (char_index + 1).saturating_sub(self.collapsed_home_chars)
-    }
+/// A session matching on its own fields keeps their score; one matching only through its
+/// subagents takes the best subagent score and has no field highlights.
+fn combine(
+    session_index: usize,
+    own_match: Option<(u32, Vec<FieldMatch>)>,
+    subagent_matches: Vec<ScoredSubagentMatch>,
+) -> Option<SessionMatch> {
+    let best_subagent_score = subagent_matches.iter().map(|scored| scored.score).max();
+    let (score, field_matches) = match own_match {
+        Some(own_match) => own_match,
+        None => (best_subagent_score?, Vec::new()),
+    };
+    Some(SessionMatch {
+        session_index,
+        score,
+        field_matches,
+        subagent_matches: subagent_matches
+            .into_iter()
+            .map(|scored| scored.subagent_match)
+            .collect(),
+    })
 }
 
 struct FieldHit {
@@ -317,78 +319,6 @@ fn to_utf32<'a>(text: &'a str, chars: &'a mut Vec<char>) -> Utf32Str<'a> {
     Utf32Str::Unicode(chars)
 }
 
-fn session_haystacks<'a>(session: &'a Session, home: Option<&Path>) -> Vec<Haystack<'a>> {
-    let mut haystacks = vec![plain_haystack(Field::Name, &session.name)];
-    haystacks.extend(cwd_haystacks(&session.cwd, home));
-    let optional_fields = [
-        (Field::Nickname, &session.nickname),
-        (Field::Title, &session.title),
-        (Field::GitBranch, &session.git_branch),
-        (Field::CurrentTask, &session.current_task),
-        (Field::WaitingReason, &session.waiting_reason),
-        (Field::FirstPrompt, &session.first_prompt),
-        (Field::LastPrompt, &session.last_prompt),
-    ];
-    haystacks.extend(
-        optional_fields
-            .into_iter()
-            .filter_map(|(field, text)| Some(plain_haystack(field, text.as_deref()?))),
-    );
-    haystacks
-}
-
-fn subagent_haystacks(subagent: &Subagent) -> Vec<Haystack<'_>> {
-    let mut haystacks = vec![plain_haystack(Field::AgentType, &subagent.agent_type)];
-    if let Some(description) = &subagent.description {
-        haystacks.push(plain_haystack(Field::AgentDescription, description));
-    }
-    haystacks
-}
-
-fn plain_haystack(field: Field, text: &str) -> Haystack<'_> {
-    Haystack {
-        field,
-        text: Cow::Borrowed(text),
-        collapsed_home_chars: 0,
-    }
-}
-
-fn cwd_haystacks<'a>(cwd: &'a Path, home: Option<&Path>) -> Vec<Haystack<'a>> {
-    let absolute = cwd.to_string_lossy();
-    let displayed = display_cwd(cwd, home);
-    if displayed == absolute {
-        return vec![plain_haystack_owned(Field::Cwd, displayed)];
-    }
-    let collapsed_home_chars = (absolute.chars().count() + 1 - displayed.chars().count()) as u32;
-    vec![
-        plain_haystack_owned(Field::Cwd, displayed),
-        Haystack {
-            field: Field::Cwd,
-            text: absolute,
-            collapsed_home_chars,
-        },
-    ]
-}
-
-fn plain_haystack_owned(field: Field, text: String) -> Haystack<'static> {
-    Haystack {
-        field,
-        text: Cow::Owned(text),
-        collapsed_home_chars: 0,
-    }
-}
-
-/// The working directory as the search highlights expect it: under `home`, shortened to `~`.
-pub(crate) fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
-    let Some(relative) = home.and_then(|home| cwd.strip_prefix(home).ok()) else {
-        return cwd.display().to_string();
-    };
-    if relative.as_os_str().is_empty() {
-        return "~".to_owned();
-    }
-    format!("~/{}", relative.display())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HighlightSpan<'a> {
     pub text: &'a str,
@@ -424,6 +354,7 @@ pub(crate) fn highlight_spans<'a>(text: &'a str, char_indices: &[u32]) -> Vec<Hi
 mod tests {
     use super::*;
     use crate::model::Attention;
+    use crate::model::Subagent;
 
     const HOME: &str = "/home/dev";
 
@@ -715,19 +646,6 @@ mod tests {
         let matches = searcher().search(&sessions, "flock");
 
         assert_eq!(matched_indices(&matches), vec![1, 0]);
-    }
-
-    #[test]
-    fn display_cwd_shortens_home_to_tilde() {
-        let home = Path::new(HOME);
-
-        assert_eq!(display_cwd(Path::new("/home/dev/git"), Some(home)), "~/git");
-        assert_eq!(display_cwd(Path::new("/home/dev"), Some(home)), "~");
-        assert_eq!(display_cwd(Path::new("/opt/git"), Some(home)), "/opt/git");
-        assert_eq!(
-            display_cwd(Path::new("/home/dev/git"), None),
-            "/home/dev/git"
-        );
     }
 
     #[test]

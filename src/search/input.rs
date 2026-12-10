@@ -39,8 +39,13 @@ impl QueryInput {
         match key.code {
             KeyCode::Char('w') if is_control => self.delete_word(),
             KeyCode::Char('u') if is_control => self.clear(),
+            KeyCode::Char('a') if is_control => self.move_to_start(),
+            KeyCode::Char('e') if is_control => self.move_to_end(),
             KeyCode::Char(typed) if !is_chord => self.insert(typed),
             KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete => self.delete_forward(),
+            KeyCode::Home => self.move_to_start(),
+            KeyCode::End => self.move_to_end(),
             KeyCode::Left => self.move_left(),
             KeyCode::Right => self.move_right(),
             _ => {}
@@ -58,6 +63,14 @@ impl QueryInput {
         };
         self.text.replace_range(previous..self.cursor_byte, "");
         self.cursor_byte = previous;
+    }
+
+    pub fn delete_forward(&mut self) {
+        let Some(next) = self.text[self.cursor_byte..].chars().next() else {
+            return;
+        };
+        let char_end = self.cursor_byte + next.len_utf8();
+        self.text.replace_range(self.cursor_byte..char_end, "");
     }
 
     /// Deletes the word before the cursor, like Ctrl-W in a shell.
@@ -87,6 +100,14 @@ impl QueryInput {
         if let Some(next) = self.text[self.cursor_byte..].chars().next() {
             self.cursor_byte += next.len_utf8();
         }
+    }
+
+    pub fn move_to_start(&mut self) {
+        self.cursor_byte = 0;
+    }
+
+    pub fn move_to_end(&mut self) {
+        self.cursor_byte = self.text.len();
     }
 
     fn previous_char_start(&self) -> Option<usize> {
@@ -201,10 +222,56 @@ mod tests {
     }
 
     #[test]
+    fn delete_removes_the_char_under_the_cursor() {
+        let mut input = input_with("café");
+        input.handle_key(press(KeyCode::Left));
+        input.handle_key(press(KeyCode::Left));
+
+        input.handle_key(press(KeyCode::Delete));
+
+        assert_eq!(input.text(), "caé");
+        assert_eq!(input.cursor(), 2);
+    }
+
+    #[test]
+    fn delete_at_the_end_does_nothing() {
+        let mut input = input_with("ab");
+
+        input.handle_key(press(KeyCode::Delete));
+
+        assert_eq!(input.text(), "ab");
+        assert_eq!(input.cursor(), 2);
+    }
+
+    #[test]
+    fn home_and_ctrl_a_move_to_the_start() {
+        for key in [press(KeyCode::Home), ctrl('a')] {
+            let mut input = input_with("flock");
+
+            input.handle_key(key);
+
+            assert_eq!(input.text(), "flock");
+            assert_eq!(input.cursor(), 0);
+        }
+    }
+
+    #[test]
+    fn end_and_ctrl_e_move_to_the_end() {
+        for key in [press(KeyCode::End), ctrl('e')] {
+            let mut input = input_with("añb");
+            (0..2).for_each(|_| input.handle_key(press(KeyCode::Left)));
+
+            input.handle_key(key);
+
+            assert_eq!(input.cursor(), 3);
+        }
+    }
+
+    #[test]
     fn other_control_chords_are_not_typed() {
         let mut input = QueryInput::default();
 
-        input.handle_key(ctrl('a'));
+        input.handle_key(ctrl('x'));
 
         assert!(input.is_empty());
     }

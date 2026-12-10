@@ -5,6 +5,8 @@ use std::time::SystemTime;
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::fs_util::read_to_string_if_present;
+
 /// A model setting that means "the model of whoever spawned me" rather than a model name.
 const INHERITED_MODEL: &str = "inherit";
 
@@ -79,10 +81,8 @@ impl SubagentMetaFile {
         if self.read_version == Some(version) {
             return Ok(());
         }
-        let json = match std::fs::read_to_string(&self.path) {
-            Ok(json) => json,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error).with_context(reading_context),
+        let Some(json) = read_to_string_if_present(&self.path)? else {
+            return Ok(());
         };
         // A file caught mid-write fails to parse; the next refresh reads the complete file.
         if let Ok(meta) = serde_json::from_str(&json) {

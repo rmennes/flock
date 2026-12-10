@@ -1,26 +1,34 @@
 //! The pins and nicknames the user set, kept in `marks.json` next to `seen.json` so they
 //! survive restarts. The file holds only keys and the nicknames the user typed.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::{fs, io};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Session;
 use crate::seen;
-use crate::state_file::write_atomically;
+use crate::state_file::{Versioned, read_versioned_if_present, write_atomically};
 
 const FORMAT_VERSION: u32 = 1;
 const SESSION_KEY_PREFIX: &str = "session:";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MarksFile {
+struct MarksFile<'a> {
     version: u32,
-    pins: BTreeSet<String>,
-    nicknames: BTreeMap<String, String>,
+    pins: Cow<'a, BTreeSet<String>>,
+    nicknames: Cow<'a, BTreeMap<String, String>>,
+}
+
+impl Versioned for MarksFile<'static> {
+    const FORMAT_VERSION: u32 = FORMAT_VERSION;
+
+    fn version(&self) -> u32 {
+        self.version
+    }
 }
 
 /// Pins are keyed by `session_key` or by the key of a project or host group; nicknames by
@@ -40,22 +48,16 @@ impl MarksStore {
     /// A missing file means nothing is marked yet; an unreadable or invalid one is an error,
     /// so a damaged file is never overwritten unnoticed.
     pub fn load(path: PathBuf) -> anyhow::Result<Self> {
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    path: Some(path),
-                    ..Self::default()
-                });
-            }
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        let Some(file) = read_versioned_if_present::<MarksFile>(&path, "marks file")? else {
+            return Ok(Self {
+                path: Some(path),
+                ..Self::default()
+            });
         };
-        let file =
-            parse(&text).with_context(|| format!("invalid marks file {}", path.display()))?;
         Ok(Self {
             path: Some(path),
-            pins: file.pins,
-            nicknames: file.nicknames,
+            pins: file.pins.into_owned(),
+            nicknames: file.nicknames.into_owned(),
         })
     }
 
@@ -123,22 +125,11 @@ impl MarksStore {
         };
         let file = MarksFile {
             version: FORMAT_VERSION,
-            pins: self.pins.clone(),
-            nicknames: self.nicknames.clone(),
+            pins: Cow::Borrowed(&self.pins),
+            nicknames: Cow::Borrowed(&self.nicknames),
         };
         write_atomically(path, &file).with_context(|| format!("writing {}", path.display()))
     }
-}
-
-fn parse(text: &str) -> anyhow::Result<MarksFile> {
-    let file: MarksFile = serde_json::from_str(text)?;
-    if file.version != FORMAT_VERSION {
-        bail!(
-            "unsupported version {}, expected {FORMAT_VERSION}",
-            file.version
-        );
-    }
-    Ok(file)
 }
 
 pub fn state_path() -> Option<PathBuf> {
@@ -148,6 +139,7 @@ pub fn state_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn session(session_id: &str) -> Session {
         Session {

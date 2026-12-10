@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -184,6 +183,7 @@ fn read_bundle_name(app_bundle: &Path) -> Option<String> {
             ],
         )
         .run_for_stdout()
+        // Bundles lack some of these keys, and plutil exits non-zero for a missing one.
         .ok()?;
         let name = output.trim();
         (!name.is_empty()).then(|| name.to_owned())
@@ -243,11 +243,10 @@ impl ProcessTable for LiveProcessTable {
     }
 
     fn controlling_tty(&mut self, pid: u32) -> anyhow::Result<Option<String>> {
-        let output = Command::new("ps")
-            .args(["-o", "tty=", "-p", &pid.to_string()])
-            .output()
+        let output = CommandLine::new("ps", ["-o", "tty=", "-p", &pid.to_string()])
+            .run_for_stdout()
             .with_context(|| format!("reading the terminal of process {pid}"))?;
-        Ok(parse_tty(&String::from_utf8_lossy(&output.stdout)))
+        Ok(parse_tty(&output))
     }
 
     fn application_name(&mut self, bundle_id: &str) -> Option<String> {
@@ -255,6 +254,7 @@ impl ProcessTable for LiveProcessTable {
             return None;
         }
         let query = format!("kMDItemCFBundleIdentifier == '{bundle_id}'");
+        // The name only labels the location, so a failed lookup shows the bundle id instead.
         let found = CommandLine::new("mdfind", [query]).run_for_stdout().ok()?;
         read_bundle_name(first_app_bundle(&found)?)
     }

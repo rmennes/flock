@@ -160,16 +160,11 @@ impl ClaudeProvider {
                 problems.push(format!("{error:#}"));
                 self.last_known_summary(session_id)
             });
-        if transcript.skipped_lines() > 0 {
-            problems.push(format!(
-                "{} transcript lines could not be read",
-                transcript.skipped_lines()
-            ));
-        }
         if let Err(error) = self.read_subagents(session_id) {
             problems.push(format!("{error:#}"));
         }
         let known_subagents = self.subagents_by_session_id.get(session_id);
+        problems.extend(unreadable_lines_problems(&transcript, known_subagents));
         let mut usage = transcript.usage().clone();
         if let Some(known_subagents) = known_subagents {
             usage.add(&known_subagents.totals());
@@ -355,6 +350,21 @@ fn recorded_or<T>(
 
 #[cfg(test)]
 mod test_lines;
+
+fn unreadable_lines_problems(
+    transcript: &TranscriptSummary,
+    subagents: Option<&SessionSubagents>,
+) -> Vec<String> {
+    let skipped_subagent_lines = subagents.map_or(0, SessionSubagents::skipped_lines);
+    [
+        ("transcript", transcript.skipped_lines()),
+        ("subagent transcript", skipped_subagent_lines),
+    ]
+    .into_iter()
+    .filter(|&(_, skipped_lines)| skipped_lines > 0)
+    .map(|(source, skipped_lines)| format!("{skipped_lines} {source} lines could not be read"))
+    .collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -799,6 +809,24 @@ mod tests {
         assert_eq!(
             sessions[0].problems,
             ["2 transcript lines could not be read"]
+        );
+    }
+
+    #[test]
+    fn unreadable_subagent_transcript_lines_are_reported_once_with_a_count() {
+        let config = ConfigRoot::new();
+        config.write_session(
+            "1.json",
+            json!({"pid": own_pid(), "sessionId": "s-1", "cwd": "/tmp/repo"}),
+        );
+        config.write_transcript("/tmp/repo", "s-1", "");
+        config.write_subagent_transcript("/tmp/repo", "s-1", "{broken\n\n   \n{also broken\n");
+
+        let sessions = config.provider().collect().expect("collect");
+
+        assert_eq!(
+            sessions[0].problems,
+            ["2 subagent transcript lines could not be read"]
         );
     }
 

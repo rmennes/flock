@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use crate::fs_util::read_dir_if_present;
 use crate::model::{EpochMillis, Subagent};
 use crate::pending_request::{PendingRequest, RequestOrigin};
 
@@ -48,6 +49,7 @@ struct SubagentActivity {
     has_ended_turn: bool,
     spawn_tool_use_ids: Vec<String>,
     pending_calls: PendingToolCalls,
+    skipped_lines: usize,
 }
 
 pub(super) fn is_spawn_tool(tool_name: &str) -> bool {
@@ -120,6 +122,14 @@ impl SessionSubagents {
         requests
     }
 
+    /// How many transcript lines of all subagents could not be parsed.
+    pub(super) fn skipped_lines(&self) -> usize {
+        self.tracked_by_agent_id
+            .values()
+            .map(|tracked| tracked.activity.skipped_lines)
+            .sum()
+    }
+
     /// Every subagent in spawn order, each followed by the ones it spawned. Subagents run
     /// inside the session's process, so none still runs whose last activity predates the
     /// process start.
@@ -179,10 +189,8 @@ impl SessionSubagents {
 
     fn list_transcripts(&self) -> anyhow::Result<HashMap<String, PathBuf>> {
         let listing_context = || format!("listing {}", self.subagents_dir.display());
-        let entries = match std::fs::read_dir(&self.subagents_dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
-            Err(error) => return Err(error).with_context(listing_context),
+        let Some(entries) = read_dir_if_present(&self.subagents_dir)? else {
+            return Ok(HashMap::new());
         };
         let mut transcripts = HashMap::new();
         for entry in entries {
@@ -268,7 +276,11 @@ impl SubagentActivity {
 
 impl LineSink for SubagentActivity {
     fn apply_line(&mut self, line: &[u8]) {
+        if line.trim_ascii().is_empty() {
+            return;
+        }
         let Some(line) = TranscriptLine::parse(line) else {
+            self.skipped_lines += 1;
             return;
         };
         if let Some(timestamp) = line.timestamp.as_deref().and_then(parse_utc_timestamp) {
