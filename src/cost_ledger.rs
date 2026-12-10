@@ -13,7 +13,7 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::app::known_total_tokens;
-use crate::civil_date::{civil_from_days, days_from_civil};
+use crate::civil_date::{checked_days_from_civil, civil_from_days, days_from_civil};
 use crate::model::Session;
 use crate::seen;
 
@@ -76,10 +76,9 @@ impl FromStr for Day {
                 .with_context(|| format!("invalid date {text:?}"))
         };
         let (year, month, day) = (next_number()?, next_number()?, next_number()?);
-        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-            bail!("invalid date {text:?}");
-        }
-        Ok(Self::from_ymd(year, month, day))
+        let days = checked_days_from_civil(year, month, day)
+            .with_context(|| format!("invalid date {text:?}"))?;
+        Ok(Self(days))
     }
 }
 
@@ -593,5 +592,13 @@ mod tests {
         assert_eq!(day(9).to_string(), "2026-12-09");
         assert_eq!("2026-12-09".parse::<Day>().expect("valid date"), day(9));
         assert_eq!(day(9).short_label(), "Dec 9");
+    }
+
+    #[test]
+    fn a_date_that_does_not_exist_does_not_parse() {
+        for text in ["2026-02-31", "2026-02-29", "2026-04-31", "2026-13-01"] {
+            assert!(text.parse::<Day>().is_err(), "{text}");
+        }
+        assert!("2028-02-29".parse::<Day>().is_ok());
     }
 }

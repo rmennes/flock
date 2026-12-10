@@ -30,10 +30,12 @@ impl CappedText {
         if self.is_truncated {
             return;
         }
-        let budget = self.max_bytes - TRUNCATION_MARKER.len_utf8();
+        let budget = self.max_bytes.saturating_sub(TRUNCATION_MARKER.len_utf8());
         for character in addition.chars().filter_map(displayable) {
             if self.text.len() + character.len_utf8() > budget {
-                self.text.push(TRUNCATION_MARKER);
+                if self.max_bytes >= TRUNCATION_MARKER.len_utf8() {
+                    self.text.push(TRUNCATION_MARKER);
+                }
                 self.is_truncated = true;
                 return;
             }
@@ -62,6 +64,16 @@ mod tests {
         text.push_str("red\x1b[31m\tline\r\nnext\x07");
 
         assert_eq!(text.as_str(), "red[31m line\nnext");
+    }
+
+    #[test]
+    fn a_limit_smaller_than_the_marker_yields_empty_truncated_text() {
+        let mut text = CappedText::new(2);
+
+        text.push_str("abc");
+
+        assert_eq!(text.as_str(), "");
+        assert!(text.is_truncated());
     }
 
     #[test]
