@@ -236,8 +236,11 @@ impl HistoryScreen {
             return;
         }
         self.demanded_count = count;
-        if let Some(demand) = &self.demand {
-            demand.send(count).ok();
+        let Some(demand) = &self.demand else {
+            return;
+        };
+        if demand.send(count).is_err() {
+            self.demand = None;
         }
     }
 }

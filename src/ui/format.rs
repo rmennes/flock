@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -118,13 +117,6 @@ fn split_long_word(word: &str, width: usize, lines: &mut Vec<String>) -> String 
         piece.push(character);
     }
     piece
-}
-
-pub fn now() -> EpochMillis {
-    let since_epoch = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock is after 1970");
-    EpochMillis(since_epoch.as_millis() as u64)
 }
 
 /// Compact elapsed time such as `42s`, `5m`, `3h` or `2d`.

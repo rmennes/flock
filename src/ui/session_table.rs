@@ -8,7 +8,7 @@ use super::format::{self, MISSING};
 use super::{charts, header, panel};
 use crate::app::{
     App, Column, EnabledColumns, Fold, GroupRow, SessionRow, SortColumn, SubagentRow, TableRow,
-    ViewMode, Viewport, known_total_tokens,
+    ViewMode, Viewport,
 };
 use crate::model::{Attention, AttentionSource, EpochMillis, Session, Subagent};
 use crate::search::{self, Field, SessionMatch, SubagentMatch};
@@ -182,11 +182,14 @@ fn panel_title(dropped_count: usize) -> Line<'static> {
 fn render_table(frame: &mut Frame, inner: Rect, app: &App, columns: &[Column]) {
     let widths = column_widths(columns, inner.width);
     let header = Row::new(columns.iter().map(|&column| header_cell(app, column))).bold();
-    let now = format::now();
+    let layout = ColumnLayout {
+        columns,
+        widths: &widths,
+        area: inner,
+    };
+    let now = EpochMillis::now();
     let rows = app.rows().iter().map(|row| match row {
-        TableRow::Session(session_row) => {
-            session_table_row(app, session_row, columns, &widths, now)
-        }
+        TableRow::Session(session_row) => session_table_row(app, session_row, &layout, now),
         TableRow::Group(group_row) => group_table_row(app, group_row, columns),
         TableRow::Subagent(subagent_row) => subagent_table_row(app, subagent_row, columns, now),
         TableRow::EarlierSubagents(_) => Row::new(columns.iter().map(|_| empty_cell())),
@@ -197,16 +200,13 @@ fn render_table(frame: &mut Frame, inner: Rect, app: &App, columns: &[Column]) {
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
     let mut state = TableState::new().with_selected(app.selected_index());
     frame.render_stateful_widget(table, inner, &mut state);
-    let layout = ColumnLayout {
-        columns,
-        widths: &widths,
-    };
-    draw_spanning_text(frame, inner, app, &layout, state.offset());
+    draw_spanning_text(frame, app, &layout, state.offset());
 }
 
 struct ColumnLayout<'a> {
     columns: &'a [Column],
     widths: &'a [u16],
+    area: Rect,
 }
 
 impl ColumnLayout<'_> {
@@ -243,13 +243,8 @@ impl ColumnLayout<'_> {
 
 /// Group, subagent and `+N earlier` rows describe themselves in one line that runs across the
 /// text columns. A table cell cannot span columns, so the line is drawn over the table.
-fn draw_spanning_text(
-    frame: &mut Frame,
-    inner: Rect,
-    app: &App,
-    layout: &ColumnLayout,
-    first_shown_row: usize,
-) {
+fn draw_spanning_text(frame: &mut Frame, app: &App, layout: &ColumnLayout, first_shown_row: usize) {
+    let inner = layout.area;
     let body_top = inner.y + TABLE_HEADER_ROWS;
     let body_height = usize::from(inner.height.saturating_sub(TABLE_HEADER_ROWS));
     let text_end = layout.text_end();
@@ -322,8 +317,7 @@ fn render_empty_state(frame: &mut Frame, area: Rect) {
 fn session_table_row(
     app: &App,
     session_row: &SessionRow,
-    columns: &[Column],
-    widths: &[u16],
+    layout: &ColumnLayout,
     now: EpochMillis,
 ) -> Row<'static> {
     let session = &app.sessions()[session_row.session_index];
@@ -334,9 +328,10 @@ fn session_table_row(
         session_match: &session_row.session_match,
         now,
     };
-    let cells: Vec<Cell> = columns
+    let cells: Vec<Cell> = layout
+        .columns
         .iter()
-        .zip(widths)
+        .zip(layout.widths)
         .map(|(&column, &width)| cell_context.cell(column, width))
         .collect();
     let row = Row::new(cells);
@@ -358,7 +353,7 @@ fn group_table_row(app: &App, group_row: &GroupRow, columns: &[Column]) -> Row<'
             Line::from(format::compact_count(
                 members
                     .iter()
-                    .filter_map(|session| known_total_tokens(session))
+                    .filter_map(|session| session.known_total_tokens())
                     .sum(),
             )),
         ),
@@ -602,7 +597,8 @@ impl CellContext<'_> {
             Column::Tokens => aligned_cell(
                 column,
                 Line::from(
-                    known_total_tokens(session)
+                    session
+                        .known_total_tokens()
                         .map_or_else(|| MISSING.to_owned(), format::compact_count),
                 ),
             ),

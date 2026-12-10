@@ -249,7 +249,7 @@ fn r_sets_a_nickname_that_replaces_the_displayed_name() {
     rename_selected(&mut app, "login fix");
 
     let selected = app.selected_session().expect("a session");
-    assert_eq!(display_name(selected), "login fix");
+    assert_eq!(selected.display_name(), "login fix");
     assert_eq!(selected.name, "a");
 }
 
@@ -264,7 +264,7 @@ fn a_nickname_beats_the_title() {
     rename_selected(&mut app, "mine");
 
     let selected = app.selected_session().expect("a session");
-    assert_eq!(display_name(selected), "mine");
+    assert_eq!(selected.display_name(), "mine");
     assert_eq!(selected.title.as_deref(), Some("Generated title"));
 }
 
@@ -357,7 +357,7 @@ fn a_nickname_survives_a_restart() {
     let restarted = app_storing_marks_at(marks_path(&directory), vec![session("a")]);
 
     let selected = restarted.selected_session().expect("a session");
-    assert_eq!(display_name(selected), "login fix");
+    assert_eq!(selected.display_name(), "login fix");
 }
 
 #[test]

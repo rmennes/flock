@@ -3,6 +3,11 @@
 //!
 //! cargo run --example locate [-- --jump <pid>]
 
+#![expect(
+    clippy::print_stdout,
+    reason = "a command-line tool whose output is its result"
+)]
+
 use std::fs;
 use std::path::PathBuf;
 

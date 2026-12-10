@@ -21,7 +21,7 @@ pub use grouping::Repository;
 pub use panel_visibility::{Panel, PanelVisibility};
 pub use prompt_answers::DecisionRequest;
 pub use rows::{EarlierSubagentsRow, Fold, GroupRow, SessionRow, SubagentRow, TableRow};
-pub use sorting::{SortColumn, SortDirection, SortOrder, display_name, known_total_tokens};
+pub use sorting::{SortColumn, SortDirection, SortOrder};
 pub use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 

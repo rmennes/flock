@@ -102,7 +102,7 @@ fn render_table(frame: &mut Frame, area: Rect, screen: &HistoryScreen) {
         return;
     }
     let has_project_and_branch = inner.width >= WIDTH_FOR_PROJECT_AND_BRANCH;
-    let now = format::now();
+    let now = EpochMillis::now();
     let rows = screen
         .visible_rows()
         .map(|row| table_row(row, has_project_and_branch, now));

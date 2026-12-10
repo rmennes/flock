@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use super::format::{self, COST_PREFIX, MISSING};
-use crate::app::{App, known_total_tokens};
+use crate::app::App;
 use crate::cost_ledger::{CostSummary, WINDOW_DAYS};
 use crate::model::Session;
 
@@ -92,7 +92,7 @@ pub fn total_cost(sessions: &[&Session]) -> String {
         return format!("{COST_PREFIX}{MISSING}");
     }
     let has_unpriced_usage = sessions.iter().any(|session| {
-        session.estimated_cost_usd.is_none() && known_total_tokens(session).is_some()
+        session.estimated_cost_usd.is_none() && session.known_total_tokens().is_some()
     });
     format_cost(known_costs.iter().sum(), has_unpriced_usage)
 }

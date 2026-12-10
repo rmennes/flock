@@ -13,14 +13,20 @@ build:
     cargo build --release
 
 test:
-    cargo test
+    cargo test --locked
 
 fmt:
     cargo fmt
 
 lint:
     cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --locked --all-targets -- -D warnings
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+
+# Apply the formatter and clippy's automatic fixes
+fix:
+    cargo fmt
+    cargo clippy --locked --fix --allow-dirty --allow-staged --all-targets
 
 # Everything CI runs
 check: lint test

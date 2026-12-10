@@ -7,7 +7,7 @@ use ratatui::widgets::Paragraph;
 use super::charts::{self, GraphLayer};
 use super::format::{self, COST_PREFIX, MISSING};
 use super::{numbered_panel, pending_request_view, session_table};
-use crate::app::{App, GroupRow, Panel, Repository, TableRow, display_name, known_total_tokens};
+use crate::app::{App, GroupRow, Panel, Repository, TableRow};
 use crate::model::{ChatEntry, ChatRole, EpochMillis, Session, Subagent, TokenUsage};
 
 pub const LABEL_WIDTH: usize = 8;
@@ -57,14 +57,14 @@ fn render_subagent(frame: &mut Frame, area: Rect, session: &Session, subagent: &
         Panel::Detail,
         Line::from(vec![
             format!(" {} ", subagent.agent_type).into(),
-            format!("· {} ", display_name(session)).dim(),
+            format!("· {} ", session.display_name()).dim(),
         ]),
         BORDER_COLOUR,
     );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     frame.render_widget(
-        Paragraph::new(subagent_lines(subagent, format::now())),
+        Paragraph::new(subagent_lines(subagent, EpochMillis::now())),
         inner,
     );
 }
@@ -136,12 +136,12 @@ fn member_line(session: &Session) -> Line<'static> {
     Line::from(vec![
         format!("{:<11}", session_table::state_label(session)).fg(colour),
         format!("{COST_PREFIX}{cost:<6} ").dim(),
-        display_name(session).to_owned().into(),
+        session.display_name().to_owned().into(),
     ])
 }
 
 pub fn title(session: &Session) -> Line<'static> {
-    let shown_name = display_name(session);
+    let shown_name = session.display_name();
     if shown_name == session.name {
         return Line::from(format!(" {shown_name} "));
     }
@@ -176,8 +176,12 @@ fn panel_lines(
     repository: Option<&Repository>,
     width: u16,
 ) -> Vec<Line<'static>> {
-    let mut lines =
-        pending_request_view::block_lines(session, format::now(), width, PANEL_REQUEST_BODY_LINES);
+    let mut lines = pending_request_view::block_lines(
+        session,
+        EpochMillis::now(),
+        width,
+        PANEL_REQUEST_BODY_LINES,
+    );
     lines.extend(stat_lines(session, repository, width));
     lines
 }
@@ -293,7 +297,7 @@ fn gauge_spans(percent: f64, used_tokens: u64, window: String) -> Vec<Span<'stat
 }
 
 fn tokens_line(session: &Session, width: u16) -> Line<'static> {
-    if known_total_tokens(session).is_none() {
+    if session.known_total_tokens().is_none() {
         return labelled("tokens", MISSING.to_owned());
     }
     let breakdown = token_breakdown(session.tokens);

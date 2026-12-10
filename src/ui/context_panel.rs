@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 
 use super::format::{self, MISSING};
 use super::{charts, numbered_panel};
-use crate::app::{App, Panel, display_name};
+use crate::app::{App, Panel};
 use crate::model::Session;
 
 const NAME_WIDTH: usize = 14;
@@ -40,7 +40,11 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn context_line(session: &Session, bar_width: usize) -> Line<'static> {
-    let name: String = display_name(session).chars().take(NAME_WIDTH - 1).collect();
+    let name: String = session
+        .display_name()
+        .chars()
+        .take(NAME_WIDTH - 1)
+        .collect();
     let mut spans = vec![Span::raw(format!("{name:<NAME_WIDTH$}"))];
     let Some(context) = session.context else {
         spans.push(MISSING.dim());

@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::NotifyState;
-use crate::app::display_name;
 use crate::model::Session;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +66,7 @@ impl NotificationPlanner {
             else {
                 continue;
             };
-            let name = display_name(session).to_owned();
+            let name = session.display_name().to_owned();
             let watched = match previous.remove(&session.session_id) {
                 Some(existing) if existing.state == state => WatchedSession { name, ..existing },
                 _ => WatchedSession {

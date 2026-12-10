@@ -211,22 +211,6 @@ pub fn base_model_id(model: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn tokens(
-        input: u64,
-        output: u64,
-        cache_read: u64,
-        cache_write_5m: u64,
-        cache_write_1h: u64,
-    ) -> ReplyTokens {
-        ReplyTokens {
-            input,
-            output,
-            cache_read,
-            cache_write_5m,
-            cache_write_1h,
-        }
-    }
-
     fn assert_close(actual: Option<f64>, expected: f64) {
         let actual = actual.expect("model is priced");
         assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
@@ -237,11 +221,23 @@ mod tests {
         let million = 1_000_000;
 
         assert_close(
-            reply_cost_usd("claude-opus-5-5", tokens(0, 0, 0, million, 0)),
+            reply_cost_usd(
+                "claude-opus-5-5",
+                ReplyTokens {
+                    cache_write_5m: million,
+                    ..ReplyTokens::default()
+                },
+            ),
             5.0,
         );
         assert_close(
-            reply_cost_usd("claude-opus-5-5", tokens(0, 0, 0, 0, million)),
+            reply_cost_usd(
+                "claude-opus-5-5",
+                ReplyTokens {
+                    cache_write_1h: million,
+                    ..ReplyTokens::default()
+                },
+            ),
             8.0,
         );
     }
@@ -250,7 +246,13 @@ mod tests {
     fn every_token_kind_is_priced_at_its_own_rate() {
         let cost = reply_cost_usd(
             "claude-sonnet-5-5",
-            tokens(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000),
+            ReplyTokens {
+                input: 1_000_000,
+                output: 1_000_000,
+                cache_read: 1_000_000,
+                cache_write_5m: 1_000_000,
+                cache_write_1h: 1_000_000,
+            },
         );
 
         assert_close(cost, 2.0 + 10.0 + 0.10 + 2.5 + 4.0);
@@ -258,18 +260,50 @@ mod tests {
 
     #[test]
     fn unknown_model_has_no_price() {
-        assert_eq!(reply_cost_usd("gpt-5", tokens(10, 10, 0, 0, 0)), None);
-        assert_eq!(reply_cost_usd("<synthetic>", tokens(10, 10, 0, 0, 0)), None);
+        assert_eq!(
+            reply_cost_usd(
+                "gpt-5",
+                ReplyTokens {
+                    input: 10,
+                    output: 10,
+                    ..ReplyTokens::default()
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            reply_cost_usd(
+                "<synthetic>",
+                ReplyTokens {
+                    input: 10,
+                    output: 10,
+                    ..ReplyTokens::default()
+                }
+            ),
+            None
+        );
     }
 
     #[test]
     fn dated_snapshot_and_1m_marker_price_as_the_base_model() {
         assert_close(
-            reply_cost_usd("claude-haiku-4-5-20251001", tokens(1_000_000, 0, 0, 0, 0)),
+            reply_cost_usd(
+                "claude-haiku-4-5-20251001",
+                ReplyTokens {
+                    input: 1_000_000,
+                    ..ReplyTokens::default()
+                },
+            ),
             1.0,
         );
         assert_close(
-            reply_cost_usd("claude-sonnet-5[1m]", tokens(0, 1_000_000, 0, 0, 0)),
+            reply_cost_usd(
+                "claude-sonnet-5[1m]",
+                ReplyTokens {
+                    output: 1_000_000,
+                    ..ReplyTokens::default()
+                },
+            ),
             10.0,
         );
     }
@@ -277,11 +311,23 @@ mod tests {
     #[test]
     fn a_dated_snapshot_never_matches_a_shorter_model_id() {
         assert_close(
-            reply_cost_usd("claude-opus-5-5", tokens(1_000_000, 0, 0, 0, 0)),
+            reply_cost_usd(
+                "claude-opus-5-5",
+                ReplyTokens {
+                    input: 1_000_000,
+                    ..ReplyTokens::default()
+                },
+            ),
             4.0,
         );
         assert_close(
-            reply_cost_usd("claude-opus-5", tokens(1_000_000, 0, 0, 0, 0)),
+            reply_cost_usd(
+                "claude-opus-5",
+                ReplyTokens {
+                    input: 1_000_000,
+                    ..ReplyTokens::default()
+                },
+            ),
             5.0,
         );
     }
@@ -289,11 +335,25 @@ mod tests {
     #[test]
     fn haiku_5_5_prompt_over_100k_uses_the_long_prompt_rates() {
         assert_close(
-            reply_cost_usd("claude-haiku-5-5", tokens(100_000, 1_000_000, 0, 0, 0)),
+            reply_cost_usd(
+                "claude-haiku-5-5",
+                ReplyTokens {
+                    input: 100_000,
+                    output: 1_000_000,
+                    ..ReplyTokens::default()
+                },
+            ),
             0.01 + 0.50,
         );
         assert_close(
-            reply_cost_usd("claude-haiku-5-5", tokens(100_001, 1_000_000, 0, 0, 0)),
+            reply_cost_usd(
+                "claude-haiku-5-5",
+                ReplyTokens {
+                    input: 100_001,
+                    output: 1_000_000,
+                    ..ReplyTokens::default()
+                },
+            ),
             0.0500005 + 2.50,
         );
     }

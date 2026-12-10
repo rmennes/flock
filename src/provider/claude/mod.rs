@@ -186,26 +186,24 @@ impl ClaudeProvider {
         if let Some(known_subagents) = known_subagents {
             pending_candidates.extend(known_subagents.pending_requests(process_started_at));
         }
-        for model in usage.unpriced_models() {
-            collect_errors.push(format!(
-                "no list price known for model {model}, so the cost is not estimated"
-            ));
-        }
-        let settings = settings::read_session_settings(
-            &live.discovered.config_root,
-            &live.discovered.file.cwd,
-        )
-        .unwrap_or_else(|error| {
-            collect_errors.push(format!("reading Claude Code settings: {error:#}"));
-            SessionSettings::default()
-        });
-        let location = self
-            .locations
-            .locate(&live.process, processes)
-            .unwrap_or_else(|error| {
-                collect_errors.push(format!("locating the window: {error:#}"));
-                Location::Unknown
-            });
+        collect_errors.extend(usage.unpriced_models().iter().map(|model| {
+            format!("no list price known for model {model}, so the cost is not estimated")
+        }));
+        let settings = recorded_or(
+            settings::read_session_settings(
+                &live.discovered.config_root,
+                &live.discovered.file.cwd,
+            ),
+            SessionSettings::default(),
+            "reading Claude Code settings",
+            &mut collect_errors,
+        );
+        let location = recorded_or(
+            self.locations.locate(&live.process, processes),
+            Location::Unknown,
+            "locating the window",
+            &mut collect_errors,
+        );
         Session {
             process_start_time: Some(live.process.start_time.clone()),
             tokens: usage.tokens(),
@@ -427,10 +425,24 @@ fn session_name(file: &SessionFile) -> String {
         .unwrap_or_else(|| file.cwd.display().to_string())
 }
 
+/// Keeps a failed read from hiding the session: the error goes on the session and `fallback` stands in.
+fn recorded_or<T>(
+    result: anyhow::Result<T>,
+    fallback: T,
+    action: &str,
+    collect_errors: &mut Vec<String>,
+) -> T {
+    result.unwrap_or_else(|error| {
+        collect_errors.push(format!("{action}: {error:#}"));
+        fallback
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
+    use super::usage::ReplyTokens;
     use super::*;
     use crate::model::{Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource};
 
@@ -502,16 +514,16 @@ mod tests {
         }
     }
 
-    fn reply_with_usage(id: &str, model: &str, input: u64, cache_read: u64, output: u64) -> String {
+    fn reply_with_usage(id: &str, model: &str, tokens: ReplyTokens) -> String {
         json!({
             "type": "assistant",
             "message": {
                 "id": id, "model": model,
                 "content": [{"type": "text", "text": "done"}],
                 "usage": {
-                    "input_tokens": input,
-                    "cache_read_input_tokens": cache_read,
-                    "output_tokens": output,
+                    "input_tokens": tokens.input,
+                    "cache_read_input_tokens": tokens.cache_read,
+                    "output_tokens": tokens.output,
                 },
             },
         })
@@ -557,8 +569,24 @@ mod tests {
     #[test]
     fn session_totals_include_subagent_tokens_and_cost() {
         let config = ConfigRoot::new();
-        let main_reply = reply_with_usage("msg_1", "claude-opus-5-5", 1_000, 0, 100);
-        let subagent_reply = reply_with_usage("msg_9", "claude-haiku-5-5", 10_000, 0, 1_000);
+        let main_reply = reply_with_usage(
+            "msg_1",
+            "claude-opus-5-5",
+            ReplyTokens {
+                input: 1_000,
+                output: 100,
+                ..ReplyTokens::default()
+            },
+        );
+        let subagent_reply = reply_with_usage(
+            "msg_9",
+            "claude-haiku-5-5",
+            ReplyTokens {
+                input: 10_000,
+                output: 1_000,
+                ..ReplyTokens::default()
+            },
+        );
         config.write_live_session("s-1", &main_reply);
         config.write_subagent_transcript(&config.cwd(), "s-1", &subagent_reply);
 
@@ -585,12 +613,30 @@ mod tests {
         let prompt = json!({"type": "user", "message": {"role": "user", "content": "explore"}});
         config.write_live_session(
             "s-1",
-            &(prompt.to_string() + "\n" + &reply_with_usage("msg_1", "claude-opus-5-5", 1, 0, 1)),
+            &(prompt.to_string()
+                + "\n"
+                + &reply_with_usage(
+                    "msg_1",
+                    "claude-opus-5-5",
+                    ReplyTokens {
+                        input: 1,
+                        output: 1,
+                        ..ReplyTokens::default()
+                    },
+                )),
         );
         config.write_subagent_transcript(
             &config.cwd(),
             "s-1",
-            &reply_with_usage("msg_9", "claude-haiku-5-5", 10, 0, 1),
+            &reply_with_usage(
+                "msg_9",
+                "claude-haiku-5-5",
+                ReplyTokens {
+                    input: 10,
+                    output: 1,
+                    ..ReplyTokens::default()
+                },
+            ),
         );
         let meta_path = config
             .root()
@@ -619,7 +665,16 @@ mod tests {
         let config = ConfigRoot::new();
         config.write_live_session(
             "s-1",
-            &reply_with_usage("msg_1", "claude-haiku-4-5-20251001", 10, 49_990, 5),
+            &reply_with_usage(
+                "msg_1",
+                "claude-haiku-4-5-20251001",
+                ReplyTokens {
+                    input: 10,
+                    cache_read: 49_990,
+                    output: 5,
+                    ..ReplyTokens::default()
+                },
+            ),
         );
         let standard = config.provider().collect().expect("collect").remove(0);
         config.write_user_settings(json!({"model": "haiku[1m]"}));
@@ -634,7 +689,19 @@ mod tests {
     }
 
     fn auto_compact_window_of(config: &ConfigRoot, model: &str) -> Option<AutoCompactWindow> {
-        config.write_live_session("s-1", &reply_with_usage("msg_1", model, 10, 100_000, 5));
+        config.write_live_session(
+            "s-1",
+            &reply_with_usage(
+                "msg_1",
+                model,
+                ReplyTokens {
+                    input: 10,
+                    cache_read: 100_000,
+                    output: 5,
+                    ..ReplyTokens::default()
+                },
+            ),
+        );
         let session = config.provider().collect().expect("collect").remove(0);
         session.context.map(|context| context.auto_compact_window)
     }
@@ -668,7 +735,16 @@ mod tests {
         config.write_user_settings(json!({"autoCompactWindow": 600_000}));
         config.write_live_session(
             "s-1",
-            &reply_with_usage("msg_1", "claude-opus-5-5", 10, 100_000, 5),
+            &reply_with_usage(
+                "msg_1",
+                "claude-opus-5-5",
+                ReplyTokens {
+                    input: 10,
+                    cache_read: 100_000,
+                    output: 5,
+                    ..ReplyTokens::default()
+                },
+            ),
         );
         let mut provider = config.provider();
         provider.auto_compact_window_override = Some(300_000);
@@ -687,9 +763,33 @@ mod tests {
     fn unknown_model_leaves_the_cost_unknown_and_is_reported_once() {
         let config = ConfigRoot::new();
         let transcript = [
-            reply_with_usage("msg_1", "claude-opus-5-5", 10, 0, 1),
-            reply_with_usage("msg_2", "claude-unreleased", 10, 0, 1),
-            reply_with_usage("msg_3", "claude-unreleased", 10, 0, 1),
+            reply_with_usage(
+                "msg_1",
+                "claude-opus-5-5",
+                ReplyTokens {
+                    input: 10,
+                    output: 1,
+                    ..ReplyTokens::default()
+                },
+            ),
+            reply_with_usage(
+                "msg_2",
+                "claude-unreleased",
+                ReplyTokens {
+                    input: 10,
+                    output: 1,
+                    ..ReplyTokens::default()
+                },
+            ),
+            reply_with_usage(
+                "msg_3",
+                "claude-unreleased",
+                ReplyTokens {
+                    input: 10,
+                    output: 1,
+                    ..ReplyTokens::default()
+                },
+            ),
         ]
         .concat();
         config.write_live_session("s-1", &transcript);
