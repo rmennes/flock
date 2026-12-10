@@ -5,10 +5,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::{env, fs, io, process};
+use std::{env, fs, io};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
+
+use crate::state_file::write_atomically;
 
 use crate::model::{Attention, AttentionSource, EpochMillis, Session};
 
@@ -105,24 +107,12 @@ impl SeenStore {
             .collect();
         self.seen
             .retain(|session_id, _| live_ids.contains(session_id.as_str()));
-        self.write()
-            .with_context(|| format!("writing {}", self.path.display()))?;
-        Ok(())
-    }
-
-    fn write(&self) -> anyhow::Result<()> {
-        let directory = self.path.parent().context("path has no parent directory")?;
-        fs::create_dir_all(directory).context("creating the state directory")?;
-        let text = serde_json::to_string(&SeenFile {
+        let file = SeenFile {
             version: FORMAT_VERSION,
             seen: self.seen.clone(),
-        })?;
-        let temporary_path = self
-            .path
-            .with_extension(format!("json.{}.tmp", process::id()));
-        fs::write(&temporary_path, text)
-            .with_context(|| format!("writing {}", temporary_path.display()))?;
-        fs::rename(&temporary_path, &self.path).context("replacing the seen file")
+        };
+        write_atomically(&self.path, &file)
+            .with_context(|| format!("writing {}", self.path.display()))
     }
 }
 
@@ -375,6 +365,25 @@ mod tests {
 
         assert!(format!("{error:#}").contains("writing"));
         assert!(!store.is_unread(&live[0]));
+    }
+
+    #[test]
+    fn a_failed_replace_leaves_no_temporary_file_behind() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut store = store_in(&directory);
+        let path = seen_path(&directory);
+        fs::create_dir_all(&path).expect("directory in the way");
+
+        let error = store.save(&[]).expect_err("rename onto a directory fails");
+
+        assert!(format!("{error:#}").contains(&path.display().to_string()));
+        let leftovers = fs::read_dir(path.parent().expect("parent"))
+            .expect("read state directory")
+            .filter(|entry| {
+                entry.as_ref().expect("entry").path().extension() == Some("tmp".as_ref())
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     #[test]

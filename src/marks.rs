@@ -2,14 +2,15 @@
 //! survive restarts. The file holds only keys and the nicknames the user typed.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::{fs, io, process};
+use std::path::PathBuf;
+use std::{fs, io};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Session;
 use crate::seen;
+use crate::state_file::write_atomically;
 
 const FORMAT_VERSION: u32 = 1;
 const SESSION_KEY_PREFIX: &str = "session:";
@@ -120,22 +121,12 @@ impl MarksStore {
         let Some(path) = self.path.as_ref() else {
             return Ok(());
         };
-        self.write(path)
-            .with_context(|| format!("writing {}", path.display()))
-    }
-
-    fn write(&self, path: &Path) -> anyhow::Result<()> {
-        let directory = path.parent().context("path has no parent directory")?;
-        fs::create_dir_all(directory).context("creating the state directory")?;
-        let text = serde_json::to_string(&MarksFile {
+        let file = MarksFile {
             version: FORMAT_VERSION,
             pins: self.pins.clone(),
             nicknames: self.nicknames.clone(),
-        })?;
-        let temporary_path = path.with_extension(format!("json.{}.tmp", process::id()));
-        fs::write(&temporary_path, text)
-            .with_context(|| format!("writing {}", temporary_path.display()))?;
-        fs::rename(&temporary_path, path).context("replacing the marks file")
+        };
+        write_atomically(path, &file).with_context(|| format!("writing {}", path.display()))
     }
 }
 
@@ -327,6 +318,25 @@ mod tests {
 
         assert!(format!("{error:#}").contains("writing"));
         assert_eq!(store.nickname("a"), Some("login fix"));
+    }
+
+    #[test]
+    fn a_failed_replace_leaves_no_temporary_file_behind() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut store = store_in(&directory);
+        let path = marks_path(&directory);
+        fs::create_dir_all(&path).expect("directory in the way");
+
+        let error = store.save(&[]).expect_err("rename onto a directory fails");
+
+        assert!(format!("{error:#}").contains(&path.display().to_string()));
+        let leftovers = fs::read_dir(path.parent().expect("parent"))
+            .expect("read state directory")
+            .filter(|entry| {
+                entry.as_ref().expect("entry").path().extension() == Some("tmp".as_ref())
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     #[test]

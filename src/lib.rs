@@ -18,6 +18,7 @@ mod pending_request;
 mod provider;
 mod search;
 mod seen;
+mod state_file;
 mod tui;
 mod ui;
 
