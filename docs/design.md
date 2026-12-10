@@ -23,7 +23,7 @@ flowchart LR
   T[Transcript tail] --> M
   M --> A[Attention state]
   A --> UI[TUI: inbox, list, search]
-  UI --> J[Jump adapters]
+  UI --> J[Jump]
 ```
 
 The process scan says which agents are alive. Claude Code's per-process session files supply identity and the agent's own status, including *why* it is waiting. The transcript adds detail: current tool, prompts, tokens. The **attention state** is what the UI is organised around.
@@ -53,6 +53,8 @@ stateDiagram-v2
   Ended --> [*]
 ```
 
+`Errored` and `Ended` are reserved. The Claude provider never produces them: a reported status maps only to working, idle, needs-permission or needs-answer, and a session whose process is gone drops out of the table rather than turning `Ended`. They exist in the model, the sort order and the notification setting so a future provider can report them, and the demo uses `Errored` to show how it renders. Until then, notifying on `error` has nothing to fire on. Finished sessions that did end badly are visible only in [history](#history-of-finished-sessions).
+
 `NeedsPermission` and `NeedsAnswer` make up the inbox. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
 
 Claude Code reports `idle` the moment a turn ends, even while a background command or async agent is still running. flock reads the transcript for those: a background start result opens a task, and its queued task notification with a terminal status closes it. An open task turns a reported `idle` into `Background`, ranked just below working. The state is shown without the guess mark because the transcript states it outright, and it is never unread. When the task finishes, Claude Code starts a turn to handle the notification and reports `busy` again.
@@ -79,19 +81,23 @@ Claude Code hooks (a notification hook for permission prompts, stop and prompt-s
 
 ## Search
 
-`/` opens incremental fuzzy search over the session name and title, working directory, git branch, first and latest prompt, and current task. The match narrows the list live, and Enter jumps to the selected session. Only live sessions are searched. History search across finished transcripts is out of scope for v1.
+`/` opens incremental fuzzy search over the session name and title, working directory, git branch, first and latest prompt, and current task. The match is fuzzy and ranked, narrows the list live, and Enter jumps to the selected session. Live search only covers live sessions.
+
+The [history screen](#history-of-finished-sessions) has its own, simpler filter: a case-insensitive substring match over the session id, title, first prompt, branch and directory. Rows load lazily, so a row that has not been read yet matches only on its id.
 
 ## Jumping to an agent
 
 Enter brings the agent's window to the front. Where the agent lives is read from the agent process's **environment**, which it inherits from whatever launched it. That works without any cooperation from the terminal itself.
 
-A chain of **jump adapters** is tried from most specific to least specific. Each one either declines, succeeds, or fails with a message:
+Jumping is two steps. First, flock **locates** the agent once: it reads the process environment and, when that carries no marker, the nearest ancestor's, and ends up with a single location. Then one decision on that location picks the way to bring the window forward. There is no chain of adapters tried in turn.
 
-- **Rex** — the process carries its Rex block ID. flock focuses that block, so the jump lands on the exact pane.
-- **cmux** and **tmux** — the workspace or pane is found the same way abtop does it.
-- **JetBrains IDEs** (GoLand and friends) — the process carries the IDE's bundle identifier and a JetBrains terminal marker. flock brings forward the IDE window for the session's project directory. Selecting the exact terminal tab inside the IDE is out of scope.
-- **iTerm2** — matched on the controlling TTY.
-- **Desktop apps** (Claude Desktop, SDK hosts) — the owning app is activated as a best effort.
+- **Rex**: the process carries its Rex block ID. flock focuses that block, so the jump lands on the exact pane, then asks the Rex app to show the block's session.
+- **cmux** and **tmux**: the workspace or pane is found the same way abtop does it.
+- **JetBrains IDEs** (GoLand and friends): the process carries the IDE's bundle identifier and a JetBrains terminal marker. flock brings forward the IDE window for the session's project directory. Selecting the exact terminal tab inside the IDE is out of scope.
+- **iTerm2**: matched on the controlling TTY.
+- **Desktop apps** (Claude Desktop, SDK hosts): the owning app is activated as a best effort.
+
+Bringing an app to the front uses the macOS `open` command. That step is part of the Rex and cmux jumps too, so those two work fully on macOS only. tmux uses its own commands and works wherever tmux does.
 
 Sessions with no reachable window, such as headless SDK workers, are marked as non-jumpable instead of failing silently.
 
@@ -176,7 +182,7 @@ Nothing runs through a shell. The configured command is split into arguments bef
 
 Jumping to a window just to press "yes" is the most common reason to leave the dashboard, so an opt-in setting lets the user allow or deny the selected session's prompt in place. It is the only case where flock writes to an agent's input, which is why it is off by default and why it has no confirmation step but several guards instead.
 
-The answer is a single key sent to the terminal host the agent runs in, through the same adapter seam jumping uses. Allow presses the prompt's first option, so it can only ever allow one call; widening options such as "don't ask again" are never chosen. Deny presses Escape, which rejects the prompt and stops the turn, rather than trying to find a numbered "No".
+The answer is a single key sent to the terminal host the agent runs in, to the same located window jumping uses. Allow presses the prompt's first option, so it can only ever allow one call; widening options such as "don't ask again" are never chosen. Deny presses Escape, which rejects the prompt and stops the turn, rather than trying to find a numbered "No".
 
 The guards exist because the transcript does not say which call a prompt belongs to, and the terminal moves on without warning:
 
@@ -185,7 +191,7 @@ The guards exist because the transcript does not say which call a prompt belongs
 - A request cut off at the size cap cannot be allowed until the full detail view is open. Denying is always safe, so it stays available.
 - Just before sending, the session is read again and must still wait on the same call the user saw.
 
-Every outcome, including a refusal or an adapter failure, shows in the footer.
+Every outcome, including a refusal or a delivery failure, shows in the footer.
 
 ## History of finished sessions
 
@@ -202,7 +208,7 @@ flock never resumes a session itself. It copies the shell command that does, and
 ## Key decisions
 
 - **New codebase, abtop as reference.** flock is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.
-- **Claude Code only in v1.** Provider logic sits behind a provider abstraction, so Codex and OpenCode can follow. Claude is the only agent with an authoritative waiting signal today.
+- **Claude Code only in v1.** Provider logic sits behind a provider trait. It is a seam for tests and a hook where Codex and OpenCode could attach later, not a promise of a plugin system; there is exactly one implementation today. Claude is the only agent with an authoritative waiting signal.
 - **Alerts live in the TUI, with opt-in notifications.** The inbox count and highlighting are the alert. Desktop notifications are off by default and only run inside the open dashboard: no daemon, so flock stays passive unless asked. They wait out a grace period, stay silent while the terminal has focus, and coalesce sessions that come due together. Commands run without a shell so session names are never interpreted as syntax.
 - **No hooks in v1.** The session file already reports why an agent is waiting, so flock needs no changes to the user's Claude settings.
 - **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Pins and nicknames are flock's own state and are written only when set. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
@@ -210,7 +216,7 @@ flock never resumes a session itself. It copies the shell command that does, and
 
 ## Out of scope for v1
 
-Codex/OpenCode, Claude Code hooks, a background notification daemon, history search over finished sessions, resuming dead sessions, selecting a terminal tab inside an IDE, quota/rate-limit panels, remote/SSH hosts.
+Codex/OpenCode, Claude Code hooks, a background notification daemon, fuzzy search over finished sessions, resuming dead sessions, selecting a terminal tab inside an IDE, quota/rate-limit panels, remote/SSH hosts.
 
 ## Related
 
