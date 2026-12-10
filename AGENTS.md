@@ -4,7 +4,7 @@ flock is a terminal dashboard for AI coding agents (Claude Code today). It is a 
 
 ## The gate
 
-`just check` is what CI runs: formatting, clippy with warnings denied, rustdoc with warnings denied, then the tests. Run it before you finish. `just fix` applies the formatter and clippy's automatic fixes.
+`just check` is what CI runs: formatting, clippy with warnings denied, rustdoc with warnings denied, then the tests. Run it before you finish. `just fix` applies the formatter and clippy's automatic fixes. CI also runs `just coverage`, which fails when line coverage falls under the floor set in the `justfile`; it needs `cargo-llvm-cov` and is not part of `just check`.
 
 `tests/architecture.rs` enforces rules clippy cannot express, on production code only (everything before a file's first `#[cfg(test)]`):
 

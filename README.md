@@ -215,6 +215,7 @@ just demo           # run on fictional sessions, no live agents needed
 just test
 just fix            # apply the formatter and clippy's automatic fixes
 just check          # formatting, clippy, docs and tests, as CI runs them
+just coverage       # fail under the line-coverage floor; needs cargo-llvm-cov
 just screenshots    # re-record the README screenshots (needs vhs)
 ```
 
