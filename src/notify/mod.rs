@@ -7,8 +7,9 @@ mod planner;
 use std::time::Duration;
 
 use crate::model::Attention;
+use crate::named_choice::NamedChoice;
 
-pub(crate) use delivery::{Delivery, split_command};
+pub(crate) use delivery::Delivery;
 pub use notifier::{Notifier, PendingNotification};
 pub(crate) use planner::{Notification, NotificationPlanner};
 
@@ -21,15 +22,15 @@ pub enum NotifyState {
     Finished,
 }
 
-impl NotifyState {
-    pub const ALL: [NotifyState; 4] = [
+impl NamedChoice for NotifyState {
+    const ALL: &'static [Self] = &[
         NotifyState::Permission,
         NotifyState::Answer,
         NotifyState::Error,
         NotifyState::Finished,
     ];
 
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             NotifyState::Permission => "permission",
             NotifyState::Answer => "answer",
@@ -37,11 +38,9 @@ impl NotifyState {
             NotifyState::Finished => "finished",
         }
     }
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.name() == name)
-    }
-
+impl NotifyState {
     fn of(attention: Attention) -> Option<Self> {
         match attention {
             Attention::NeedsPermission => Some(NotifyState::Permission),
@@ -68,7 +67,7 @@ pub struct NotifyConfig {
     pub on: Vec<NotifyState>,
     pub after: Duration,
     pub bell: bool,
-    pub command: String,
+    pub command: Vec<String>,
 }
 
 impl Default for NotifyConfig {
@@ -82,7 +81,7 @@ impl Default for NotifyConfig {
             ],
             after: Duration::from_secs(10),
             bell: false,
-            command: String::new(),
+            command: Vec::new(),
         }
     }
 }

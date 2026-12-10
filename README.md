@@ -162,7 +162,7 @@ The `a allow  D deny` hints appear in the footer only while every guard passes.
 
 #### Open and copy
 
-`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. The command is split on whitespace into a program and arguments, and `{dir}` is replaced inside each argument; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
+`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. The command is split on whitespace into a program and arguments (unlike `[notify] command`, quotes do not group words here), and `{dir}` is replaced inside each argument; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
 
 `y` opens a menu to copy the path, branch, PR URL or a shell-quoted `cd <path>`; entries the session has no data for are dimmed. Copying uses `pbcopy` on macOS and the first of `wl-copy`, `xclip` and `xsel` found on Linux. The footer reports `copied`, or why it couldn't.
 

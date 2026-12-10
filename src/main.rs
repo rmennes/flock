@@ -49,7 +49,7 @@ fn main() -> anyhow::Result<()> {
         app = app.track_cost(cost_ledger::state_path());
     }
     if config.notify.enabled {
-        app = app.with_notifier(Notifier::new(&config.notify).context("setting up notifications")?);
+        app = app.with_notifier(Notifier::new(&config.notify));
     }
     if cli.exit_on_jump {
         app = app.exit_on_jump();

@@ -18,7 +18,7 @@ pub struct JumpRequest {
 
 impl App {
     pub(super) fn request_kill(&mut self, request: KillRequest) {
-        self.is_killing = true;
+        self.in_flight.is_killing = true;
         self.show_action_status(
             ActionStatusKind::Running,
             format!("killing {}…", request.session_name),
@@ -32,7 +32,7 @@ impl App {
     }
 
     pub fn finish_kill(&mut self, request: &KillRequest, result: anyhow::Result<()>) {
-        self.is_killing = false;
+        self.in_flight.is_killing = false;
         let (kind, message) = match result {
             Ok(()) => (
                 ActionStatusKind::Succeeded,
@@ -50,10 +50,10 @@ impl App {
     }
 
     pub(super) fn request_action(&mut self, request: ActionRequest) {
-        if self.is_running_action {
+        if self.in_flight.is_running_action {
             return;
         }
-        self.is_running_action = true;
+        self.in_flight.is_running_action = true;
         self.show_action_status(
             ActionStatusKind::Running,
             request.task.running_message().to_owned(),
@@ -67,7 +67,7 @@ impl App {
     }
 
     pub fn finish_action(&mut self, request: &ActionRequest, result: anyhow::Result<()>) {
-        self.is_running_action = false;
+        self.in_flight.is_running_action = false;
         match result {
             Ok(()) => {
                 self.succeed(request.success_message.clone());
@@ -79,7 +79,7 @@ impl App {
     }
 
     pub(super) fn request_jump_to_selected(&mut self) {
-        if self.running_jump_target.is_some() {
+        if self.in_flight.jump_target.is_some() {
             return;
         }
         let Some(session) = self.selected_session() else {
@@ -91,7 +91,7 @@ impl App {
             cwd: session.cwd.clone(),
         });
         self.show_action_status(ActionStatusKind::Running, format!("jumping to {target}…"));
-        self.running_jump_target = Some(target);
+        self.in_flight.jump_target = Some(target);
         self.mark_selected_session_seen();
     }
 
@@ -101,7 +101,7 @@ impl App {
     }
 
     pub fn finish_jump(&mut self, result: anyhow::Result<JumpOutcome>) {
-        let target = self.running_jump_target.take().unwrap_or_default();
+        let target = self.in_flight.jump_target.take().unwrap_or_default();
         let (kind, message) = match result {
             Ok(JumpOutcome::Focused) => {
                 (ActionStatusKind::Succeeded, format!("jumped to {target}"))

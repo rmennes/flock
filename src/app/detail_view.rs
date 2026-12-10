@@ -3,6 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::App;
+use super::mode::Mode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailView {
@@ -29,13 +30,9 @@ impl App {
     /// Clamps the scroll position to content that may have shrunk since the last draw.
     pub fn set_viewport(&mut self, viewport: Viewport) {
         self.viewport = viewport;
-        if let Some(view) = self.detail_view.as_mut() {
+        if let Mode::Detail(view) = &mut self.mode {
             view.scroll_offset = view.scroll_offset.min(viewport.max_scroll_offset);
         }
-    }
-
-    pub fn detail_view(&self) -> Option<&DetailView> {
-        self.detail_view.as_ref()
     }
 
     pub(super) fn handle_detail_view_key(&mut self, key: KeyEvent) {
@@ -44,7 +41,7 @@ impl App {
         }
         let page_height = i32::from(self.viewport.page_height.max(1));
         match key.code {
-            KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.detail_view = None,
+            KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.enter_mode(Mode::Browse),
             KeyCode::Enter => self.request_jump_to_selected(),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_detail_view_by(1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll_detail_view_by(-1),
@@ -62,25 +59,24 @@ impl App {
         let Some(session_id) = self.selected_session_id() else {
             return self.fail("select a single session to open its detail");
         };
-        self.detail_view = Some(DetailView {
+        self.enter_mode(Mode::Detail(DetailView {
             session_id,
             scroll_offset: 0,
-        });
+        }));
     }
 
     pub(super) fn close_detail_view_if_its_session_ended(&mut self) {
         let selected_session_id = self.selected_session_id();
         let has_session_ended = self
-            .detail_view
-            .as_ref()
+            .detail_view()
             .is_some_and(|view| Some(&view.session_id) != selected_session_id.as_ref());
         if has_session_ended {
-            self.detail_view = None;
+            self.enter_mode(Mode::Browse);
         }
     }
 
     fn scroll_detail_view_by(&mut self, lines: i32) {
-        let Some(view) = self.detail_view.as_ref() else {
+        let Some(view) = self.detail_view() else {
             return;
         };
         let target = (i32::from(view.scroll_offset) + lines).max(0);
@@ -89,7 +85,7 @@ impl App {
 
     fn scroll_detail_view_to(&mut self, offset: u16) {
         let max_scroll_offset = self.viewport.max_scroll_offset;
-        if let Some(view) = self.detail_view.as_mut() {
+        if let Mode::Detail(view) = &mut self.mode {
             view.scroll_offset = offset.min(max_scroll_offset);
         }
     }

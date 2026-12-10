@@ -6,6 +6,7 @@ use super::super::*;
 use super::support::*;
 use crate::app::{Column, EnabledColumns, ViewMode};
 use crate::model::{Attention, AttentionSource, Location, Session, Subagent};
+use crate::named_choice::NamedChoice;
 use crate::provider::FixedProvider;
 
 #[test]
@@ -221,7 +222,7 @@ fn a_selected_group_of_several_sessions_lists_its_members() {
 
 #[test]
 fn every_view_renders_on_tiny_terminals() {
-    for view in ViewMode::ALL {
+    for &view in ViewMode::ALL {
         for (width, height) in [(1, 1), (10, 5), (20, 8), (40, 12)] {
             let mut app = app_in_view(view, demo_sessions_without_requests());
             render_to_text(&mut app, Size::new(width, height));

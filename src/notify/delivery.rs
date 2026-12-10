@@ -1,9 +1,8 @@
-use std::io::{self, Write};
-use std::process::{Command, Stdio};
-
 use anyhow::{Context, bail};
+use std::io::{self, Write};
 
 use super::Notification;
+use crate::command_line::CommandLine;
 
 const BELL: &[u8] = b"\x07";
 
@@ -16,11 +15,11 @@ pub struct Delivery {
 
 impl Delivery {
     /// An empty `command` selects the platform's default notifier.
-    pub fn new(bell: bool, command: &str) -> anyhow::Result<Self> {
-        Ok(Self {
+    pub fn new(bell: bool, command: Vec<String>) -> Self {
+        Self {
             bell,
-            command_template: split_command(command)?,
-        })
+            command_template: command,
+        }
     }
 
     pub fn deliver(&self, notification: &Notification) -> anyhow::Result<()> {
@@ -41,42 +40,6 @@ impl Delivery {
             .map(|argument| substitute_placeholders(argument, notification))
             .collect())
     }
-}
-
-/// Splits on whitespace, honouring single and double quotes. No shell is involved, so a
-/// session name substituted later can never be interpreted as syntax.
-pub(crate) fn split_command(command: &str) -> anyhow::Result<Vec<String>> {
-    let mut arguments = Vec::new();
-    let mut current = String::new();
-    let mut has_argument = false;
-    let mut open_quote: Option<char> = None;
-    for character in command.chars() {
-        match (open_quote, character) {
-            (Some(quote), character) if character == quote => open_quote = None,
-            (Some(_), character) => current.push(character),
-            (None, '\'' | '"') => {
-                open_quote = Some(character);
-                has_argument = true;
-            }
-            (None, character) if character.is_whitespace() => {
-                if has_argument {
-                    arguments.push(std::mem::take(&mut current));
-                    has_argument = false;
-                }
-            }
-            (None, character) => {
-                current.push(character);
-                has_argument = true;
-            }
-        }
-    }
-    if open_quote.is_some() {
-        bail!("unterminated quote in {command:?}");
-    }
-    if has_argument {
-        arguments.push(current);
-    }
-    Ok(arguments)
 }
 
 fn substitute_placeholders(argument: &str, notification: &Notification) -> String {
@@ -124,27 +87,17 @@ fn run(argv: &[String]) -> anyhow::Result<()> {
     let (program, arguments) = argv
         .split_first()
         .context("the notification command is empty")?;
-    let output = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .with_context(|| format!("running notification command `{program}`"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    bail!(
-        "notification command `{program}` failed ({}): {}",
-        output.status,
-        stderr.trim()
-    )
+    CommandLine::new(program, arguments).run_and_wait()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command_line::split_command;
+
+    fn delivery_running(bell: bool, command: &str) -> Delivery {
+        Delivery::new(bell, split_command(command).expect("valid command"))
+    }
 
     fn notification(name: &str) -> Notification {
         Notification {
@@ -157,34 +110,8 @@ mod tests {
     }
 
     #[test]
-    fn splitting_honours_quotes_and_collapses_whitespace() {
-        let arguments = split_command("say  -v 'Good News'  \"{name} waits\"").expect("splits");
-
-        assert_eq!(arguments, ["say", "-v", "Good News", "{name} waits"]);
-    }
-
-    #[test]
-    fn splitting_keeps_an_empty_quoted_argument() {
-        assert_eq!(split_command("echo ''").expect("splits"), ["echo", ""]);
-    }
-
-    #[test]
-    fn an_empty_command_splits_into_nothing() {
-        assert!(split_command("  ").expect("splits").is_empty());
-    }
-
-    #[test]
-    fn an_unterminated_quote_is_rejected() {
-        let message = split_command("say 'oops")
-            .expect_err("rejected")
-            .to_string();
-
-        assert!(message.contains("unterminated quote"), "{message}");
-    }
-
-    #[test]
     fn placeholders_are_substituted_per_argument() {
-        let delivery = Delivery::new(false, "say {name} {state} {count}").expect("valid");
+        let delivery = delivery_running(false, "say {name} {state} {count}");
 
         let argv = delivery.argv_for(&notification("webapp")).expect("argv");
 
@@ -193,7 +120,7 @@ mod tests {
 
     #[test]
     fn a_session_name_with_shell_syntax_stays_one_literal_argument() {
-        let delivery = Delivery::new(false, "say {name}").expect("valid");
+        let delivery = delivery_running(false, "say {name}");
 
         let argv = delivery
             .argv_for(&notification("a; rm -rf ~ 'b'"))
@@ -205,7 +132,7 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn an_empty_command_uses_the_platform_notifier_with_title_and_body_as_arguments() {
-        let delivery = Delivery::new(false, "").expect("valid");
+        let delivery = delivery_running(false, "");
 
         let argv = delivery.argv_for(&notification("a")).expect("argv");
 
@@ -243,7 +170,7 @@ mod tests {
     fn delivering_runs_the_command_with_each_placeholder_in_its_own_argument() {
         let directory = tempfile::tempdir().expect("temp dir");
         let (command, target) = written_by(directory.path());
-        let delivery = Delivery::new(false, &command).expect("valid");
+        let delivery = delivery_running(false, &command);
 
         delivery
             .deliver(&notification("web app"))
@@ -259,7 +186,7 @@ mod tests {
     fn delivering_with_the_bell_still_runs_the_command() {
         let directory = tempfile::tempdir().expect("temp dir");
         let (command, target) = written_by(directory.path());
-        let delivery = Delivery::new(true, &command).expect("valid");
+        let delivery = delivery_running(true, &command);
 
         delivery.deliver(&notification("web")).expect("delivers");
 
@@ -268,20 +195,20 @@ mod tests {
 
     #[test]
     fn delivering_surfaces_the_failure_of_the_command() {
-        let delivery = Delivery::new(false, "sh -c 'echo no display >&2; exit 4'").expect("valid");
+        let delivery = delivery_running(false, "sh -c 'echo no display >&2; exit 4'");
 
         let error = delivery
             .deliver(&notification("web"))
             .expect_err("command fails");
 
         let message = format!("{error:#}");
-        assert!(message.contains("`sh` failed"), "{message}");
+        assert!(message.contains("sh failed"), "{message}");
         assert!(message.contains("no display"), "{message}");
     }
 
     #[test]
     fn delivering_surfaces_a_command_that_does_not_exist() {
-        let delivery = Delivery::new(false, "flock-no-such-program {name}").expect("valid");
+        let delivery = delivery_running(false, "flock-no-such-program {name}");
 
         let error = delivery
             .deliver(&notification("web"))

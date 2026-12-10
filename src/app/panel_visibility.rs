@@ -1,3 +1,5 @@
+use crate::named_choice::NamedChoice;
+
 /// A dashboard panel the user can show or hide with its number key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -6,22 +8,20 @@ pub enum Panel {
     Detail,
 }
 
-impl Panel {
-    pub const ALL: [Panel; 3] = [Panel::Usage, Panel::Context, Panel::Detail];
+impl NamedChoice for Panel {
+    const ALL: &'static [Self] = &[Panel::Usage, Panel::Context, Panel::Detail];
 
     /// The name used in the config file and the footer.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Panel::Usage => "usage",
             Panel::Context => "context",
             Panel::Detail => "detail",
         }
     }
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|panel| panel.name() == name)
-    }
-
+impl Panel {
     pub fn digit(self) -> char {
         match self {
             Panel::Usage => '1',
@@ -39,7 +39,10 @@ impl Panel {
     }
 
     pub fn from_digit(digit: char) -> Option<Self> {
-        Self::ALL.into_iter().find(|panel| panel.digit() == digit)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|panel| panel.digit() == digit)
     }
 }
 
@@ -77,7 +80,7 @@ mod tests {
 
     #[test]
     fn every_panel_round_trips_through_its_name_and_digit() {
-        for panel in Panel::ALL {
+        for &panel in Panel::ALL {
             assert_eq!(Panel::from_name(panel.name()), Some(panel));
             assert_eq!(Panel::from_digit(panel.digit()), Some(panel));
         }
@@ -96,7 +99,8 @@ mod tests {
 
         assert!(
             Panel::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .all(|panel| visibility.is_visible(panel))
         );
     }

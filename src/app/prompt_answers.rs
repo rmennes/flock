@@ -26,7 +26,7 @@ impl App {
     }
 
     pub fn finish_decision(&mut self, request: &DecisionRequest, result: anyhow::Result<()>) {
-        self.is_sending_decision = false;
+        self.in_flight.is_sending_decision = false;
         let (kind, message) = match result {
             Ok(()) => (
                 ActionStatusKind::Succeeded,
@@ -57,7 +57,7 @@ impl App {
     }
 
     pub(super) fn answer_selected(&mut self, decision: Decision) {
-        if self.is_sending_decision {
+        if self.in_flight.is_sending_decision {
             return;
         }
         let displayed = match self.check_selected_request(decision, Instant::now()) {
@@ -81,7 +81,7 @@ impl App {
         let session = self
             .selected_session()
             .ok_or(Refusal::NoSessionRowSelected)?;
-        let visibility = if self.detail_view.is_some() {
+        let visibility = if self.detail_view().is_some() {
             RequestVisibility::FullDetail
         } else if self.is_request_on_screen(now) {
             RequestVisibility::Visible
@@ -94,7 +94,7 @@ impl App {
     /// The panel or full view shows the request, and with the panel hidden the footer
     /// summary does unless a message of higher rank takes the line.
     fn is_request_on_screen(&self, now: Instant) -> bool {
-        self.detail_view.is_some()
+        self.detail_view().is_some()
             || self.panel_visibility.is_visible(Panel::Detail)
             || self.footer_message(now).is_none()
     }
@@ -103,7 +103,7 @@ impl App {
     /// caught, and returns the session as it is now.
     fn reread_session_for(&mut self, displayed: &DisplayedRequest) -> Result<Session, String> {
         self.refresh();
-        if let Some(error) = &self.refresh_error {
+        if let Some(error) = &self.diagnostics.refresh_error {
             return Err(format!("can't re-read the session: {error}"));
         }
         let session = self
@@ -121,7 +121,7 @@ impl App {
             ActionStatusKind::Running,
             format!("sending {} to {}…", decision.verb(), session.name),
         );
-        self.is_sending_decision = true;
+        self.in_flight.is_sending_decision = true;
         self.requested_decision = Some(DecisionRequest {
             session_name: session.name,
             location: session.location,

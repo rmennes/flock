@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::model::{Attention, Session};
+use crate::named_choice::NamedChoice;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortColumn {
@@ -14,8 +15,8 @@ pub enum SortColumn {
     Cost,
 }
 
-impl SortColumn {
-    pub const ALL: [SortColumn; 7] = [
+impl NamedChoice for SortColumn {
+    const ALL: &'static [Self] = &[
         SortColumn::Attention,
         SortColumn::Name,
         SortColumn::Age,
@@ -26,7 +27,7 @@ impl SortColumn {
     ];
 
     /// The name used in the header and the config file.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             SortColumn::Attention => "attention",
             SortColumn::Name => "name",
@@ -37,14 +38,13 @@ impl SortColumn {
             SortColumn::Cost => "cost",
         }
     }
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|column| column.name() == name)
-    }
-
+impl SortColumn {
     fn next(self) -> Self {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .cycle()
             .skip_while(|&column| column != self)
             .nth(1)

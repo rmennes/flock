@@ -316,6 +316,19 @@ pub enum Location {
     Unknown,
 }
 
+impl Location {
+    /// Whether a prompt answer can be sent as a key press to the agent's window.
+    pub(crate) fn supports_prompt_keys(&self) -> bool {
+        match self {
+            Location::Rex { .. } | Location::Cmux { .. } | Location::Tmux { .. } => true,
+            Location::JetBrains { .. }
+            | Location::ITerm { .. }
+            | Location::App { .. }
+            | Location::Unknown => false,
+        }
+    }
+}
+
 pub(crate) fn sort_by_attention(sessions: &mut [Session]) {
     sessions.sort_by_key(|session| session.attention.sort_rank());
 }

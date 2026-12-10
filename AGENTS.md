@@ -19,7 +19,7 @@ Data flows one way: provider reads, model, app state and keys, ui render.
 
 - `provider`: reads the machine (processes, Claude's session files and transcripts) into model sessions. A trait that is a test seam and a hook for future providers; Claude is the only implementation.
 - `model`: the plain data every other layer shares, including the attention states.
-- `app`: the dashboard state and key handling, split by concern (sorting, grouping, folding, marking, prompt answers, history).
+- `app`: the dashboard state and key handling, split by concern (sorting, grouping, folding, marking, prompt answers, history). `app/mode.rs` holds the `Mode` (browse, search, rename, detail, history) and the `Overlay` popup (help, copy menu, kill confirmation) that takes keys first.
 - `ui`: rendering only; it reads app state and never changes it.
 - `tui`: the terminal event loop that ties app, providers and background work together.
 - `jump`: locates an agent's window once, then acts on that location. `actions` covers kill, open and copy; `notify` desktop notifications; `search` fuzzy live search; `history` the finished-sessions screen.

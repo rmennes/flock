@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::jump::{self, PromptKey};
+use crate::jump::PromptKey;
 use crate::model::{Attention, Session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub(crate) fn check_displayed(
     if session.attention != Attention::NeedsPermission {
         return Err(Refusal::NotWaitingForPermission);
     }
-    if !jump::supports_prompt_keys(&session.location) {
+    if !session.location.supports_prompt_keys() {
         return Err(Refusal::UnsupportedTerminal);
     }
     let request = session

@@ -4,6 +4,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::actions::OpenCommandTemplate;
+use crate::app::mode::Overlay;
 use crate::app::scripted_provider::ScriptedProvider;
 use crate::app::{ActionStatus, App, KillRequest, Panel, PanelVisibility, TableRow, ViewMode};
 use crate::jump::JumpOutcome;
@@ -240,19 +241,6 @@ fn help_popup_swallows_keys_but_closes_on_q_and_still_quits_on_ctrl_c() {
 }
 
 #[test]
-fn kill_confirmation_takes_precedence_over_the_help_popup() {
-    let mut app = app_with(vec![Session {
-        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
-        ..session("a")
-    }]);
-    app.handle_key(press(KeyCode::Char('x')));
-    app.handle_key(press(KeyCode::Char('?')));
-
-    assert!(!app.is_help_open());
-    assert_eq!(app.kill_confirmation(), None);
-}
-
-#[test]
 fn number_keys_toggle_their_panel() {
     let mut app = app_with_sessions(1);
 
@@ -304,12 +292,12 @@ fn digits_do_nothing_in_the_full_detail_view_or_the_help_popup() {
 #[test]
 fn digits_do_nothing_while_a_kill_awaits_confirmation() {
     let mut app = app_with_sessions(1);
-    app.kill_confirmation = Some(KillRequest {
+    app.overlay = Some(Overlay::KillConfirmation(KillRequest {
         session_name: "s1".into(),
         pid: 1,
         process_start_time: "t".into(),
         subagent_type: None,
-    });
+    }));
 
     app.handle_key(press(KeyCode::Char('3')));
 

@@ -71,10 +71,10 @@ impl App {
         }
         let notification_error = self.notifier.as_ref().and_then(Notifier::delivery_error);
         let standing_errors = [
-            self.refresh_error.as_deref(),
-            self.seen_error.as_deref(),
-            self.marks_error.as_deref(),
-            self.cost_error.as_deref(),
+            self.diagnostics.refresh_error.as_deref(),
+            self.diagnostics.seen_error.as_deref(),
+            self.diagnostics.marks_error.as_deref(),
+            self.diagnostics.cost_error.as_deref(),
             notification_error,
         ];
         let error = standing_errors
@@ -86,7 +86,8 @@ impl App {
                 severity: ErrorSeverity::Error,
             });
         error.or_else(|| {
-            self.watch_error
+            self.diagnostics
+                .watch_error
                 .as_deref()
                 .map(|text| FooterMessage::Error {
                     text,

@@ -73,7 +73,7 @@ fn app_showing_every_footer_message() -> App {
         ..session("a")
     }]);
     app.report_watch_error(&anyhow::anyhow!("watch broke"));
-    app.refresh_error = Some("refresh broke".into());
+    app.diagnostics.refresh_error = Some("refresh broke".into());
     app.handle_key(press(KeyCode::Char('x')));
     app.show_action_status(ActionStatusKind::Failed, "jump broke".into());
     app
@@ -92,7 +92,7 @@ fn a_kill_confirmation_beats_every_other_footer_message() {
 #[test]
 fn an_action_status_beats_a_refresh_error() {
     let mut app = app_showing_every_footer_message();
-    app.kill_confirmation = None;
+    app.overlay = None;
 
     assert!(matches!(
         app.footer_message(Instant::now()),
@@ -103,7 +103,7 @@ fn an_action_status_beats_a_refresh_error() {
 #[test]
 fn a_refresh_error_beats_the_watch_warning_and_is_an_error() {
     let mut app = app_showing_every_footer_message();
-    app.kill_confirmation = None;
+    app.overlay = None;
     app.action_status = None;
 
     assert!(matches!(
@@ -118,9 +118,9 @@ fn a_refresh_error_beats_the_watch_warning_and_is_an_error() {
 #[test]
 fn the_watch_warning_shows_alone_with_warning_severity() {
     let mut app = app_showing_every_footer_message();
-    app.kill_confirmation = None;
+    app.overlay = None;
     app.action_status = None;
-    app.refresh_error = None;
+    app.diagnostics.refresh_error = None;
 
     assert!(matches!(
         app.footer_message(Instant::now()),

@@ -1,14 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use super::JumpOutcome;
-use super::command::CommandLine;
+use super::command;
+use crate::command_line::CommandLine;
 
 /// Opening a project that is already open brings its window forward. Opening a
 /// subdirectory would start a new project window instead, so the jump targets the
 /// directory holding `.idea`, and only activates the IDE when there is none.
 pub(super) fn focus(bundle_id: &str, cwd: &Path) -> anyhow::Result<JumpOutcome> {
     let project_root = find_project_root(cwd);
-    focus_command(bundle_id, project_root.as_deref()).run()?;
+    focus_command(bundle_id, project_root.as_deref()).run_and_wait()?;
     Ok(match project_root {
         Some(_) => JumpOutcome::Focused,
         None => JumpOutcome::AppActivated,
@@ -23,8 +24,8 @@ fn find_project_root(cwd: &Path) -> Option<PathBuf> {
 
 fn focus_command(bundle_id: &str, project_root: Option<&Path>) -> CommandLine {
     match project_root {
-        Some(project_root) => CommandLine::open_in_app(bundle_id, project_root),
-        None => CommandLine::activate_app(bundle_id),
+        Some(project_root) => command::open_in_app(bundle_id, project_root),
+        None => command::activate_app(bundle_id),
     }
 }
 

@@ -13,11 +13,10 @@ use std::path::Path;
 
 use anyhow::bail;
 
-pub(crate) use command::CommandLine;
 #[cfg(test)]
 pub(crate) use locate::Environment;
 pub(crate) use locate::{LiveProcessTable, ProcessTable, locate_in};
-pub(crate) use prompt_key::{PromptKey, send_prompt_key, supports_prompt_keys};
+pub(crate) use prompt_key::{PromptKey, send_prompt_key};
 
 use crate::model::Location;
 
@@ -41,7 +40,7 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),
         Location::ITerm { tty } => iterm::focus(tty)?,
         Location::App { bundle_id, .. } => {
-            CommandLine::activate_app(bundle_id).run()?;
+            command::activate_app(bundle_id).run_and_wait()?;
             return Ok(JumpOutcome::AppActivated);
         }
         Location::Unknown => bail!("no window found for this session"),

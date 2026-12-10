@@ -1,0 +1,9 @@
+//! What the event loop is running off the UI thread, so a second request waits for it.
+
+#[derive(Debug, Default)]
+pub(super) struct InFlightWork {
+    pub(super) is_running_action: bool,
+    pub(super) is_killing: bool,
+    pub(super) is_sending_decision: bool,
+    pub(super) jump_target: Option<String>,
+}

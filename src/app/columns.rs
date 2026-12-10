@@ -1,3 +1,5 @@
+use crate::named_choice::NamedChoice;
+
 /// A session table column, declared in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Column {
@@ -16,8 +18,8 @@ pub enum Column {
     Task,
 }
 
-impl Column {
-    pub const ALL: [Column; 13] = [
+impl NamedChoice for Column {
+    const ALL: &'static [Self] = &[
         Column::State,
         Column::Name,
         Column::Repository,
@@ -34,7 +36,7 @@ impl Column {
     ];
 
     /// The name used in the config file.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Column::State => "state",
             Column::Name => "name",
@@ -51,11 +53,9 @@ impl Column {
             Column::Task => "task",
         }
     }
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|column| column.name() == name)
-    }
-
+impl Column {
     /// A row without its state and name would not say what it is.
     pub fn is_always_shown(self) -> bool {
         matches!(self, Column::State | Column::Name)
@@ -79,7 +79,8 @@ impl Default for EnabledColumns {
 impl EnabledColumns {
     pub fn with_changes(shown: &[Column], hidden: &[Column]) -> Self {
         let enabled = Column::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|column| column.is_shown_by_default() || shown.contains(column))
             .filter(|column| column.is_always_shown() || !hidden.contains(column))
             .collect();
@@ -101,7 +102,7 @@ mod tests {
 
     #[test]
     fn every_column_is_found_by_its_name() {
-        for column in Column::ALL {
+        for &column in Column::ALL {
             assert_eq!(Column::from_name(column.name()), Some(column));
         }
     }
