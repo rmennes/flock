@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -6,57 +6,23 @@ use crate::model::ChatEntry;
 use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::attention::TranscriptActivity;
-use super::capped_text::{CappedText, TRUNCATION_MARKER};
+use super::background_tasks::BackgroundTasks;
+use super::capped_text::CappedText;
 use super::chat::{ChatTail, LAST_ANSWER_MAX_BYTES, REPLY_TEXT_SEPARATOR};
 use super::jsonl_follower::{JsonlFollower, LineSink};
 use super::pending_tool_calls::PendingToolCalls;
+use super::prompt_text::{single_line_excerpt, typed_text};
 use super::request_capture::{ToolCall, capture_request};
+use super::tool_description::{TOOL_ARGUMENT_KEYS, describe_tool_call};
 use super::transcript_line::{
-    AssistantBlock, AssistantMessage, TranscriptLine, UserBlock, UserContent, is_same_reply,
+    AssistantBlock, AssistantMessage, BlockKind, LineKind, TranscriptLine, UserBlock, UserContent,
+    is_same_reply,
 };
 use super::usage::{UsageLedger, UsageTotals};
 
 const PROMPT_MAX_CHARS: usize = 200;
-const TOOL_ARGUMENT_MAX_CHARS: usize = 60;
 const RECENT_TURNS_KEPT: usize = 40;
 const COMPACT_BOUNDARY_SUBTYPE: &str = "compact_boundary";
-
-/// Prefixes of user-role text that Claude Code or another harness wrote: local commands,
-/// shell escapes, interruptions, reminders and messages from other agents. None of it is text
-/// the user typed to the model.
-const HARNESS_TEXT_PREFIXES: [&str; 16] = [
-    "<local-command-stdout>",
-    "<local-command-stderr>",
-    "<local-command-caveat>",
-    "<command-name>",
-    "<command-message>",
-    "<bash-input>",
-    "<bash-stdout>",
-    "<bash-stderr>",
-    "<task-notification>",
-    "<teammate-message",
-    "<system-reminder>",
-    "<new-diagnostics>",
-    "<tools-used-before-summary>",
-    "<fork-boilerplate>",
-    "<total_tokens>",
-    "[Request interrupted",
-];
-
-const TERMINAL_TASK_STATUSES: [&str; 4] = ["completed", "failed", "killed", "stopped"];
-
-/// Tool input keys that best describe what a tool call is doing, most descriptive first.
-const TOOL_ARGUMENT_KEYS: [&str; 9] = [
-    "file_path",
-    "notebook_path",
-    "path",
-    "command",
-    "pattern",
-    "url",
-    "query",
-    "skill",
-    "description",
-];
 
 /// What flock needs from a session transcript, kept current as lines are appended.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -77,7 +43,7 @@ pub(crate) struct TranscriptSummary {
     last_answer: LastAnswer,
     chat: ChatTail,
     pending_tools: PendingToolCalls,
-    background_task_ids: HashSet<String>,
+    background_tasks: BackgroundTasks,
     is_awaiting_reply: bool,
     skipped_lines: usize,
 }
@@ -117,7 +83,7 @@ impl TranscriptSummary {
 
     /// Whether a background command or async agent has started and not yet reported back.
     pub(crate) fn has_background_work(&self) -> bool {
-        !self.background_task_ids.is_empty()
+        self.background_tasks.has_open()
     }
 
     pub(crate) fn activity(&self) -> TranscriptActivity {
@@ -180,19 +146,19 @@ impl TranscriptSummary {
         if let Some(version) = line.version.as_deref() {
             replace_if_changed(&mut self.version, version);
         }
-        match line.kind.as_ref() {
-            "user" => self.apply_user_line(&line),
-            "queue-operation" if line.operation.as_deref() == Some("enqueue") => {
+        match line.kind {
+            LineKind::User => self.apply_user_line(&line),
+            LineKind::QueueOperation if line.operation.as_deref() == Some("enqueue") => {
                 self.apply_queued_message(&line)
             }
-            "assistant" => self.apply_assistant_line(&line),
-            "system" if line.subtype.as_deref() == Some(COMPACT_BOUNDARY_SUBTYPE) => {
+            LineKind::Assistant => self.apply_assistant_line(&line),
+            LineKind::System if line.subtype.as_deref() == Some(COMPACT_BOUNDARY_SUBTYPE) => {
                 self.apply_compaction(&line)
             }
-            "custom-title" => self.titles.custom = non_empty(line.custom_title),
-            "ai-title" => self.titles.generated = non_empty(line.ai_title),
-            "agent-name" => self.titles.agent_name = non_empty(line.agent_name),
-            "pr-link" => {
+            LineKind::CustomTitle => self.titles.custom = non_empty(line.custom_title),
+            LineKind::AiTitle => self.titles.generated = non_empty(line.ai_title),
+            LineKind::AgentName => self.titles.agent_name = non_empty(line.agent_name),
+            LineKind::PrLink => {
                 if let Some(pr_url) = non_empty(line.pr_url) {
                     self.pr_url = Some(pr_url);
                 }
@@ -210,7 +176,7 @@ impl TranscriptSummary {
             replace_if_changed(&mut self.git_branch, branch);
         }
         if let Some(task_id) = line.started_background_task_id() {
-            self.background_task_ids.insert(task_id);
+            self.background_tasks.started(task_id);
         }
         let Some(content) = line.user_message().and_then(|message| message.content()) else {
             return;
@@ -238,9 +204,7 @@ impl TranscriptSummary {
         let Some(text) = line.queued_text() else {
             return;
         };
-        if let Some(task_id) = finished_task_id(&text) {
-            self.background_task_ids.remove(task_id);
-        }
+        self.background_tasks.finished(&text);
     }
 
     fn apply_assistant_line(&mut self, line: &TranscriptLine) {
@@ -286,15 +250,15 @@ impl TranscriptSummary {
             self.last_answer.add_reply_text(reply_id, &answer_texts);
         }
         for block in &blocks {
-            match block.kind.as_ref() {
-                "text" => {
+            match block.kind {
+                BlockKind::Text => {
                     if let Some(text) = block.text.as_deref().map(str::trim)
                         && !text.is_empty()
                     {
                         self.chat.add_reply_text(reply_id, text);
                     }
                 }
-                "tool_use" => self.apply_tool_call(block, cwd),
+                BlockKind::ToolUse => self.apply_tool_call(block, cwd),
                 _ => {}
             }
         }
@@ -380,7 +344,7 @@ pub(crate) fn preferred_title<'a>(
 pub(crate) fn answer_texts<'a>(blocks: &'a [AssistantBlock<'_>]) -> Vec<&'a str> {
     blocks
         .iter()
-        .filter(|block| block.kind == "text")
+        .filter(|block| block.kind == BlockKind::Text)
         .filter_map(|block| block.text.as_deref())
         .filter(|text| !text.trim().is_empty())
         .collect()
@@ -399,89 +363,8 @@ fn non_empty(value: Option<String>) -> Option<String> {
 pub(super) fn tool_result_ids<'a>(blocks: &'a [UserBlock]) -> impl Iterator<Item = &'a str> {
     blocks
         .iter()
-        .filter(|block| block.kind == "tool_result")
+        .filter(|block| block.kind == BlockKind::ToolResult)
         .filter_map(|block| block.tool_use_id.as_deref())
-}
-
-/// The id of the task a notification reports as finished. Notifications without a terminal
-/// status, such as monitor events, leave their task running.
-fn finished_task_id(notification: &str) -> Option<&str> {
-    let status = tag_text(notification, "status")?;
-    if !TERMINAL_TASK_STATUSES.contains(&status) {
-        return None;
-    }
-    tag_text(notification, "task-id")
-}
-
-fn tag_text<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
-    let (_, after_open) = text.split_once(&format!("<{tag}>"))?;
-    let (inner, _) = after_open.split_once(&format!("</{tag}>"))?;
-    Some(inner.trim())
-}
-
-/// The text the user typed, or `None` for tool results and text a harness wrote.
-pub(crate) fn typed_text(content: &UserContent) -> Option<String> {
-    let typed_text = match content {
-        UserContent::Text(text) if is_harness_text(text) => return None,
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter(|block| block.kind == "text")
-            .filter_map(|block| block.text.as_deref())
-            .filter(|text| !is_harness_text(text))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
-    let trimmed = typed_text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(trimmed.to_owned())
-}
-
-fn is_harness_text(text: &str) -> bool {
-    let trimmed = text.trim_start();
-    HARNESS_TEXT_PREFIXES
-        .iter()
-        .any(|prefix| trimmed.starts_with(prefix))
-}
-
-fn describe_tool_call(tool_name: &str, argument: Option<(&str, String)>) -> String {
-    match argument {
-        Some((key, path)) if key.ends_with("path") => {
-            format!("{tool_name} {}", last_two_path_components(&path))
-        }
-        Some((_, text)) => format!(
-            "{tool_name} {}",
-            single_line_excerpt(
-                text.lines().next().unwrap_or_default(),
-                TOOL_ARGUMENT_MAX_CHARS
-            )
-        ),
-        None => tool_name.to_owned(),
-    }
-}
-
-fn last_two_path_components(path: &str) -> String {
-    let components: Vec<&str> = path.rsplit('/').take(2).collect();
-    components.into_iter().rev().collect::<Vec<_>>().join("/")
-}
-
-/// Collapses whitespace, drops terminal control characters and truncates to `max_chars`.
-pub(crate) fn single_line_excerpt(text: &str, max_chars: usize) -> String {
-    let flattened: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .filter(|character| !character.is_control())
-        .collect();
-    if flattened.chars().count() <= max_chars {
-        return flattened;
-    }
-    let mut truncated: String = flattened.chars().take(max_chars - 1).collect();
-    truncated.push(TRUNCATION_MARKER);
-    truncated
 }
 
 /// Follows one transcript file. The first read streams the whole file once, so cumulative
@@ -523,25 +406,16 @@ mod tests {
     use super::*;
     use crate::model::{ChatRole, TokenUsage};
     use crate::pending_request::RequestDetail;
+    use crate::provider::claude::capped_text::TRUNCATION_MARKER;
     use crate::provider::claude::chat::{CHAT_ENTRIES_KEPT, CHAT_ENTRY_MAX_BYTES};
+    use crate::provider::claude::test_lines::{
+        append, assistant_reply, jsonl, text_block, tool_result, tool_use, usage_json, user_prompt,
+    };
     use crate::provider::claude::transcript_line::SYNTHETIC_MODEL;
 
     const FIXTURE: &str =
         include_str!("../../../tests/fixtures/claude/transcripts/conversation.jsonl");
     const MODEL: &str = "claude-opus-5-5";
-
-    fn jsonl(value: serde_json::Value) -> String {
-        value.to_string() + "\n"
-    }
-
-    fn user_prompt(text: &str) -> String {
-        jsonl(json!({
-            "type": "user",
-            "gitBranch": "main",
-            "version": "2.1.337",
-            "message": {"role": "user", "content": text},
-        }))
-    }
 
     fn user_blocks(texts: &[&str]) -> String {
         let blocks: Vec<serde_json::Value> = texts
@@ -549,24 +423,6 @@ mod tests {
             .map(|text| json!({"type": "text", "text": text}))
             .collect();
         jsonl(json!({"type": "user", "message": {"role": "user", "content": blocks}}))
-    }
-
-    fn tool_use(id: &str, name: &str, input: serde_json::Value) -> String {
-        jsonl(json!({
-            "type": "assistant",
-            "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": id, "name": name, "input": input}
-            ]},
-        }))
-    }
-
-    fn tool_result(id: &str) -> String {
-        jsonl(json!({
-            "type": "user",
-            "message": {"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": id, "content": "ok"}
-            ]},
-        }))
     }
 
     fn background_bash_started(task_id: &str) -> String {
@@ -602,45 +458,8 @@ mod tests {
         }))
     }
 
-    fn usage(input: u64, output: u64, cache_read: u64, cache_write: u64) -> serde_json::Value {
-        json!({
-            "input_tokens": input,
-            "output_tokens": output,
-            "cache_read_input_tokens": cache_read,
-            "cache_creation_input_tokens": cache_write,
-            "cache_creation": {
-                "ephemeral_5m_input_tokens": cache_write,
-                "ephemeral_1h_input_tokens": 0
-            },
-        })
-    }
-
-    fn reply_line(
-        id: &str,
-        model: &str,
-        usage: serde_json::Value,
-        block: serde_json::Value,
-    ) -> String {
-        jsonl(json!({
-            "type": "assistant",
-            "isSidechain": false,
-            "message": {
-                "id": id, "model": model, "role": "assistant",
-                "content": [block], "usage": usage,
-            },
-        }))
-    }
-
-    fn text_block(text: &str) -> serde_json::Value {
-        json!({"type": "text", "text": text})
-    }
-
     fn thinking_block() -> serde_json::Value {
         json!({"type": "thinking", "thinking": ""})
-    }
-
-    fn append(path: &Path, text: &str) {
-        append_bytes(path, text.as_bytes());
     }
 
     fn append_bytes(path: &Path, bytes: &[u8]) {
@@ -907,9 +726,19 @@ mod tests {
     #[test]
     fn a_reply_split_over_lines_is_counted_once() {
         let transcript = [
-            reply_line("msg_1", MODEL, usage(10, 5, 100, 20), thinking_block()),
-            reply_line("msg_1", MODEL, usage(10, 5, 100, 20), text_block("Done.")),
-            reply_line("msg_2", MODEL, usage(1, 2, 130, 0), text_block("Next.")),
+            assistant_reply("msg_1", MODEL, usage_json(10, 5, 100, 20), thinking_block()),
+            assistant_reply(
+                "msg_1",
+                MODEL,
+                usage_json(10, 5, 100, 20),
+                text_block("Done."),
+            ),
+            assistant_reply(
+                "msg_2",
+                MODEL,
+                usage_json(1, 2, 130, 0),
+                text_block("Next."),
+            ),
         ]
         .concat();
 
@@ -931,21 +760,21 @@ mod tests {
     fn context_and_model_follow_the_latest_main_thread_reply() {
         let sidechain_reply = jsonl(json!({
             "type": "assistant", "isSidechain": true,
-            "message": {"id": "msg_side", "model": "claude-haiku-5-5", "usage": usage(1, 1, 999_999, 0)},
+            "message": {"id": "msg_side", "model": "claude-haiku-5-5", "usage": usage_json(1, 1, 999_999, 0)},
         }));
         let transcript = [
-            reply_line(
+            assistant_reply(
                 "msg_1",
                 "claude-sonnet-5-5",
-                usage(10, 5, 100, 20),
+                usage_json(10, 5, 100, 20),
                 text_block("a"),
             ),
-            reply_line("msg_2", MODEL, usage(3, 5, 400, 50), text_block("b")),
+            assistant_reply("msg_2", MODEL, usage_json(3, 5, 400, 50), text_block("b")),
             sidechain_reply,
-            reply_line(
+            assistant_reply(
                 "msg_3",
                 SYNTHETIC_MODEL,
-                usage(0, 0, 0, 0),
+                usage_json(0, 0, 0, 0),
                 text_block("No response requested."),
             ),
         ]
@@ -1005,9 +834,19 @@ mod tests {
             }))
         };
         let transcript = [
-            reply_line("msg_1", MODEL, usage(10, 5, 180_000, 0), text_block("a")),
+            assistant_reply(
+                "msg_1",
+                MODEL,
+                usage_json(10, 5, 180_000, 0),
+                text_block("a"),
+            ),
             compaction(12_000),
-            reply_line("msg_2", MODEL, usage(10, 5, 150_000, 0), text_block("b")),
+            assistant_reply(
+                "msg_2",
+                MODEL,
+                usage_json(10, 5, 150_000, 0),
+                text_block("b"),
+            ),
             compaction(9_000),
         ]
         .concat();
@@ -1068,10 +907,25 @@ mod tests {
     fn last_answer_joins_the_text_of_one_reply_and_is_truncated() {
         let long_text = "y".repeat(LAST_ANSWER_MAX_BYTES);
         let transcript = [
-            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("old answer")),
-            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("first part")),
-            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), thinking_block()),
-            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("second part")),
+            assistant_reply(
+                "msg_1",
+                MODEL,
+                usage_json(1, 1, 0, 0),
+                text_block("old answer"),
+            ),
+            assistant_reply(
+                "msg_2",
+                MODEL,
+                usage_json(1, 1, 0, 0),
+                text_block("first part"),
+            ),
+            assistant_reply("msg_2", MODEL, usage_json(1, 1, 0, 0), thinking_block()),
+            assistant_reply(
+                "msg_2",
+                MODEL,
+                usage_json(1, 1, 0, 0),
+                text_block("second part"),
+            ),
         ]
         .concat();
 
@@ -1079,10 +933,10 @@ mod tests {
             summary_of(&transcript).last_answer(),
             Some("first part\n\nsecond part")
         );
-        let truncated = summary_of(&reply_line(
+        let truncated = summary_of(&assistant_reply(
             "msg_3",
             MODEL,
-            usage(1, 1, 0, 0),
+            usage_json(1, 1, 0, 0),
             text_block(&long_text),
         ));
         let answer = truncated.last_answer().expect("answer");
@@ -1126,15 +980,20 @@ mod tests {
                 ],
             ),
             tool_result("t1"),
-            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("Found it.")),
-            reply_line(
+            assistant_reply(
                 "msg_2",
                 MODEL,
-                usage(1, 1, 0, 0),
+                usage_json(1, 1, 0, 0),
+                text_block("Found it."),
+            ),
+            assistant_reply(
+                "msg_2",
+                MODEL,
+                usage_json(1, 1, 0, 0),
                 tool_use_block("t2", "Edit", json!({"file_path": "/repo/src/main.rs"})),
             ),
             tool_result("t2"),
-            reply_line("msg_3", MODEL, usage(1, 1, 0, 0), text_block("Fixed.")),
+            assistant_reply("msg_3", MODEL, usage_json(1, 1, 0, 0), text_block("Fixed.")),
         ]
         .concat();
 
@@ -1154,27 +1013,37 @@ mod tests {
     #[test]
     fn chat_joins_text_of_one_reply_until_a_tool_call_comes_between() {
         let transcript = [
-            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("First part.")),
-            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), thinking_block()),
-            reply_line(
+            assistant_reply(
                 "msg_1",
                 MODEL,
-                usage(1, 1, 0, 0),
+                usage_json(1, 1, 0, 0),
+                text_block("First part."),
+            ),
+            assistant_reply("msg_1", MODEL, usage_json(1, 1, 0, 0), thinking_block()),
+            assistant_reply(
+                "msg_1",
+                MODEL,
+                usage_json(1, 1, 0, 0),
                 text_block("Second part."),
             ),
-            reply_line(
+            assistant_reply(
                 "msg_1",
                 MODEL,
-                usage(1, 1, 0, 0),
+                usage_json(1, 1, 0, 0),
                 tool_use_block("t1", "Read", json!({"file_path": "a/b/c.rs"})),
             ),
-            reply_line(
+            assistant_reply(
                 "msg_1",
                 MODEL,
-                usage(1, 1, 0, 0),
+                usage_json(1, 1, 0, 0),
                 text_block("After the call."),
             ),
-            reply_line("msg_2", MODEL, usage(1, 1, 0, 0), text_block("Next reply.")),
+            assistant_reply(
+                "msg_2",
+                MODEL,
+                usage_json(1, 1, 0, 0),
+                text_block("Next reply."),
+            ),
         ]
         .concat();
 
@@ -1206,13 +1075,13 @@ mod tests {
             meta_prompt,
             tool_result("t9"),
             sidechain_reply,
-            reply_line(
+            assistant_reply(
                 "msg_9",
                 SYNTHETIC_MODEL,
-                usage(0, 0, 0, 0),
+                usage_json(0, 0, 0, 0),
                 text_block("No response requested."),
             ),
-            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("  \n ")),
+            assistant_reply("msg_1", MODEL, usage_json(1, 1, 0, 0), text_block("  \n ")),
         ]
         .concat();
 
@@ -1243,8 +1112,13 @@ mod tests {
         let long_reply = "z".repeat(CHAT_ENTRY_MAX_BYTES);
         let transcript = [
             user_prompt("colour \u{1b}[31mred\u{7}\nnext line"),
-            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block(&long_reply)),
-            reply_line("msg_1", MODEL, usage(1, 1, 0, 0), text_block("more")),
+            assistant_reply(
+                "msg_1",
+                MODEL,
+                usage_json(1, 1, 0, 0),
+                text_block(&long_reply),
+            ),
+            assistant_reply("msg_1", MODEL, usage_json(1, 1, 0, 0), text_block("more")),
         ]
         .concat();
 
@@ -1262,10 +1136,10 @@ mod tests {
     fn recent_turns_keep_only_the_latest_replies() {
         let transcript: String = (0..RECENT_TURNS_KEPT as u64 + 5)
             .map(|index| {
-                reply_line(
+                assistant_reply(
                     &format!("msg_{index}"),
                     MODEL,
-                    usage(index, 0, 0, 0),
+                    usage_json(index, 0, 0, 0),
                     thinking_block(),
                 )
             })
@@ -1283,12 +1157,12 @@ mod tests {
         let transcript = [
             FIXTURE.to_owned(),
             jsonl(json!({"type": "ai-title", "aiTitle": "Login form"})),
-            reply_line("msg_a", MODEL, usage(10, 5, 100, 20), thinking_block()),
-            reply_line("msg_a", MODEL, usage(10, 5, 100, 20), text_block("Part one.")),
-            reply_line("msg_a", MODEL, usage(10, 5, 100, 20), text_block("Part two.")),
+            assistant_reply("msg_a", MODEL, usage_json(10, 5, 100, 20), thinking_block()),
+            assistant_reply("msg_a", MODEL, usage_json(10, 5, 100, 20), text_block("Part one.")),
+            assistant_reply("msg_a", MODEL, usage_json(10, 5, 100, 20), text_block("Part two.")),
             jsonl(json!({"type": "system", "subtype": "compact_boundary", "compactMetadata": {"postTokens": 50}})),
             user_prompt("continue"),
-            reply_line("msg_b", "claude-haiku-5-5", usage(3, 4, 5, 6), text_block("Done.")),
+            assistant_reply("msg_b", "claude-haiku-5-5", usage_json(3, 4, 5, 6), text_block("Done.")),
         ]
         .concat();
         let full = summary_of(&transcript);
@@ -1313,7 +1187,7 @@ mod tests {
         let started = [
             user_prompt("run it"),
             background_bash_started("b1"),
-            reply_line("r1", "m", json!({}), text_block("Started it.")),
+            assistant_reply("r1", "m", json!({}), text_block("Started it.")),
         ]
         .concat();
         assert_eq!(

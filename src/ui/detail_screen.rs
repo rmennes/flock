@@ -7,8 +7,8 @@ use ratatui::widgets::{Block, Paragraph};
 use super::fields;
 use super::format::{self, MISSING};
 use super::{
-    FOOTER_ROWS, HEADER_ROWS, detail_panel, footer, header, panel, pending_request_view,
-    session_table, theme,
+    FOOTER_ROWS, HEADER_ROWS, attention, detail_panel, footer, header, panel, pending_request_view,
+    theme,
 };
 use crate::app::{App, Viewport};
 use crate::model::{ChatEntry, EpochMillis, Session};
@@ -73,10 +73,10 @@ fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>>
 }
 
 fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
-    let state_colour = session_table::attention_colour(session.attention);
+    let state_colour = attention::attention_colour(session.attention);
     let mut state = vec![
         fields::label("state"),
-        session_table::state_label(session).fg(state_colour).bold(),
+        attention::state_label(session).fg(state_colour).bold(),
     ];
     if let Some(reason) = &session.waiting_reason {
         state.push(format!("  {reason}").into());

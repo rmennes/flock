@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
-use super::pending_request_view;
+use super::{Screen, active_screen, pending_request_view};
 use crate::app::{
     ActionStatus, ActionStatusKind, App, ErrorSeverity, FooterMessage, KillRequest, Panel, TableRow,
 };
@@ -72,18 +72,18 @@ fn key_hints(app: &App, now: Instant) -> String {
     if app.rename_input().is_some() {
         return RENAME_KEY_HINTS.to_owned();
     }
-    if let Some(screen) = app.history() {
-        return history_key_hints(screen).to_owned();
+    let screen = active_screen(app);
+    if let Some(history) = app.history() {
+        return history_key_hints(history).to_owned();
     }
-    if app.detail_view().is_none() && app.search_query().is_some() {
+    if screen == Screen::Dashboard && app.search_query().is_some() {
         return SEARCH_KEY_HINTS.to_owned();
     }
     let approval_hints = app.approval_hints(now);
     let mut hints: Vec<&str> = approval_hints.as_deref().into_iter().collect();
-    if app.detail_view().is_some() {
-        hints.extend(detail_view_hints(app));
-    } else {
-        hints.extend(browse_hints(app));
+    match screen {
+        Screen::Detail => hints.extend(detail_view_hints(app)),
+        _ => hints.extend(browse_hints(app)),
     }
     hints.join("  ")
 }

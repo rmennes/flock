@@ -71,10 +71,8 @@ impl JsonlFollower {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::OpenOptions;
-    use std::io::Write;
-
     use super::*;
+    use crate::provider::claude::test_lines::append;
 
     #[derive(Default)]
     struct RecordedLines {
@@ -91,15 +89,6 @@ mod tests {
             self.lines.clear();
             self.resets += 1;
         }
-    }
-
-    fn append(path: &Path, text: &str) {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .expect("open file");
-        file.write_all(text.as_bytes()).expect("append");
     }
 
     #[test]

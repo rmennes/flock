@@ -9,16 +9,15 @@ use crate::model::{EpochMillis, Subagent};
 use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::layout;
 use super::pending_tool_calls::PendingToolCalls;
 use super::request_capture::{ToolCall, capture_request};
 use super::subagent_meta::SubagentMetaFile;
 use super::timestamp::parse_utc_timestamp;
 use super::transcript::tool_result_ids;
-use super::transcript_line::{AssistantMessage, TranscriptLine, UserContent};
+use super::transcript_line::{AssistantMessage, BlockKind, LineKind, TranscriptLine, UserContent};
 use super::usage::{UsageLedger, UsageTotals};
 
-const SUBAGENT_FILE_PREFIX: &str = "agent-";
-const SUBAGENT_FILE_EXTENSION: &str = "jsonl";
 const META_FILE_EXTENSION: &str = "meta.json";
 const END_TURN_STOP_REASON: &str = "end_turn";
 /// `Agent` spawns a subagent; Claude Code versions before its rename called the tool `Task`.
@@ -58,7 +57,7 @@ pub(super) fn is_spawn_tool(tool_name: &str) -> bool {
 impl SessionSubagents {
     pub(super) fn of_session_transcript(session_transcript: &Path) -> Self {
         Self {
-            subagents_dir: session_transcript.with_extension("").join("subagents"),
+            subagents_dir: layout::subagents_dir(session_transcript),
             tracked_by_agent_id: HashMap::new(),
         }
     }
@@ -188,23 +187,12 @@ impl SessionSubagents {
         let mut transcripts = HashMap::new();
         for entry in entries {
             let path = entry.with_context(listing_context)?.path();
-            if let Some(agent_id) = subagent_id_of_transcript(&path) {
+            if let Some(agent_id) = layout::subagent_id_of_transcript(&path) {
                 transcripts.insert(agent_id, path);
             }
         }
         Ok(transcripts)
     }
-}
-
-fn subagent_id_of_transcript(path: &Path) -> Option<String> {
-    if path
-        .extension()
-        .is_none_or(|extension| extension != SUBAGENT_FILE_EXTENSION)
-    {
-        return None;
-    }
-    let file_stem = path.file_stem()?.to_str()?;
-    Some(file_stem.strip_prefix(SUBAGENT_FILE_PREFIX)?.to_owned())
 }
 
 impl TrackedSubagent {
@@ -246,7 +234,7 @@ impl SubagentActivity {
         }
         self.has_ended_turn = message.stop_reason.as_deref() == Some(END_TURN_STOP_REASON);
         for block in message.blocks() {
-            if block.kind != "tool_use" {
+            if block.kind != BlockKind::ToolUse {
                 continue;
             }
             let (Some(id), Some(name)) = (block.id.as_deref(), block.name.as_deref()) else {
@@ -287,9 +275,9 @@ impl LineSink for SubagentActivity {
             self.started_at.get_or_insert(timestamp);
             self.last_activity_at = self.last_activity_at.max(Some(timestamp));
         }
-        match line.kind.as_ref() {
-            "user" => self.apply_user_line(&line),
-            "assistant" => {
+        match line.kind {
+            LineKind::User => self.apply_user_line(&line),
+            LineKind::Assistant => {
                 if let Some(message) = line
                     .assistant_message()
                     .filter(|message| !message.is_synthetic())
@@ -379,12 +367,10 @@ impl SpawnTree<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::OpenOptions;
-    use std::io::Write;
-
     use serde_json::json;
 
     use super::*;
+    use crate::provider::claude::test_lines::{append, jsonl};
 
     const HAIKU: &str = "claude-haiku-5-5";
 
@@ -416,13 +402,10 @@ mod tests {
         }
 
         fn append(&self, agent_id: &str, lines: &[String]) {
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.path_of(&format!("agent-{agent_id}.jsonl")))
-                .expect("open subagent transcript");
-            file.write_all(lines.concat().as_bytes())
-                .expect("append subagent transcript");
+            append(
+                &self.path_of(&format!("agent-{agent_id}.jsonl")),
+                &lines.concat(),
+            );
         }
 
         /// A subagent the main thread spawned with the `tool_use_id` call, which has received
@@ -444,10 +427,6 @@ mod tests {
             );
             self.append(agent_id, &[prompt_at(timestamp)]);
         }
-    }
-
-    fn jsonl(value: serde_json::Value) -> String {
-        value.to_string() + "\n"
     }
 
     fn prompt_at(timestamp: &str) -> String {

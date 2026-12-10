@@ -7,7 +7,7 @@ use ratatui::widgets::Paragraph;
 use super::charts::{self, GraphLayer};
 use super::fields::{CHAT_LABEL_WIDTH, LABEL_WIDTH, chat_heading, chat_label, label, labelled};
 use super::format::{self, COST_PREFIX, MISSING};
-use super::{numbered_panel, pending_request_view, session_table, theme};
+use super::{attention, numbered_panel, pending_request_view, theme};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow};
 use crate::model::{ChatEntry, EpochMillis, Session, Subagent, TokenUsage};
 
@@ -124,10 +124,10 @@ fn render_group(frame: &mut Frame, area: Rect, app: &App, group_row: &GroupRow) 
 }
 
 fn member_line(session: &Session) -> Line<'static> {
-    let colour = session_table::attention_colour(session.attention);
+    let colour = attention::attention_colour(session.attention);
     let cost = format::cost_or_missing(session.estimated_cost_usd);
     Line::from(vec![
-        format!("{:<11}", session_table::state_label(session)).fg(colour),
+        format!("{:<11}", attention::state_label(session)).fg(colour),
         format!("{COST_PREFIX}{cost:<6} ").dim(),
         session.display_name().to_owned().into(),
     ])

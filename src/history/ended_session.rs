@@ -6,11 +6,10 @@ use super::transcript_ends::TranscriptEnds;
 use crate::model::EpochMillis;
 use crate::provider::claude::capped_text::CappedText;
 use crate::provider::claude::chat::{LAST_ANSWER_MAX_BYTES, REPLY_TEXT_SEPARATOR};
+use crate::provider::claude::prompt_text::{single_line_excerpt, typed_text};
 use crate::provider::claude::timestamp::parse_utc_timestamp;
-use crate::provider::claude::transcript::{
-    answer_texts, preferred_title, single_line_excerpt, typed_text,
-};
-use crate::provider::claude::transcript_line::{TranscriptLine, UserContent};
+use crate::provider::claude::transcript::{answer_texts, preferred_title};
+use crate::provider::claude::transcript_line::{BlockKind, LineKind, TranscriptLine, UserContent};
 
 const FIRST_PROMPT_MAX_CHARS: usize = 600;
 
@@ -142,7 +141,7 @@ fn timestamp_of(line: &TranscriptLine) -> Option<EpochMillis> {
 }
 
 fn typed_prompt(line: &TranscriptLine) -> Option<String> {
-    if line.kind != "user" || line.is_meta {
+    if line.kind != LineKind::User || line.is_meta {
         return None;
     }
     let content = line.user_message()?.content()?;
@@ -151,7 +150,7 @@ fn typed_prompt(line: &TranscriptLine) -> Option<String> {
 }
 
 fn answer_text(line: &TranscriptLine) -> Option<String> {
-    if line.kind != "assistant" || line.is_api_error_message {
+    if line.kind != LineKind::Assistant || line.is_api_error_message {
         return None;
     }
     let message = line.assistant_message()?;
@@ -171,8 +170,8 @@ fn infer_ending(tail_lines: &[TranscriptLine]) -> Option<Ending> {
     let last_entry = tail_lines
         .iter()
         .rev()
-        .find(|line| line.kind == "user" || line.kind == "assistant")?;
-    if last_entry.kind == "assistant" {
+        .find(|line| matches!(line.kind, LineKind::User | LineKind::Assistant))?;
+    if last_entry.kind == LineKind::Assistant {
         return Some(ending_of_assistant_entry(last_entry));
     }
     if has_failed_tool_result(last_entry) {
@@ -202,7 +201,7 @@ fn has_failed_tool_result(line: &TranscriptLine) -> bool {
     };
     blocks
         .iter()
-        .any(|block| block.kind == "tool_result" && block.is_error)
+        .any(|block| block.kind == BlockKind::ToolResult && block.is_error)
 }
 
 #[cfg(test)]

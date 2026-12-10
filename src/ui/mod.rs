@@ -1,3 +1,4 @@
+mod attention;
 mod charts;
 mod context_panel;
 mod copy_menu;
@@ -28,13 +29,28 @@ use crate::app::{App, Panel, PanelVisibility, Viewport};
 const HEADER_ROWS: u16 = 1;
 const FOOTER_ROWS: u16 = 1;
 
-pub(crate) fn render(frame: &mut Frame, app: &App) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Dashboard,
+    Detail,
+    History,
+}
+
+fn active_screen(app: &App) -> Screen {
     if app.history().is_some() {
-        history_view::render(frame, app);
+        Screen::History
     } else if app.detail_view().is_some() {
-        detail_screen::render(frame, app);
+        Screen::Detail
     } else {
-        render_dashboard(frame, app);
+        Screen::Dashboard
+    }
+}
+
+pub(crate) fn render(frame: &mut Frame, app: &App) {
+    match active_screen(app) {
+        Screen::History => history_view::render(frame, app),
+        Screen::Detail => detail_screen::render(frame, app),
+        Screen::Dashboard => render_dashboard(frame, app),
     }
     if app.is_copy_menu_open() {
         copy_menu::render(frame, app);
@@ -47,13 +63,11 @@ pub(crate) fn render(frame: &mut Frame, app: &App) {
 /// What the screen's scrollable content looks like at `frame_area`, so the app can page by
 /// the visible rows and clamp the detail view's scrolling.
 pub(crate) fn viewport(app: &App, frame_area: Rect) -> Viewport {
-    if app.history().is_some() {
-        return history_view::viewport(frame_area);
+    match active_screen(app) {
+        Screen::History => history_view::viewport(frame_area),
+        Screen::Detail => detail_screen::viewport(app, frame_area),
+        Screen::Dashboard => session_table::viewport(dashboard_areas(app, frame_area).table),
     }
-    if app.detail_view().is_some() {
-        return detail_screen::viewport(app, frame_area);
-    }
-    session_table::viewport(dashboard_areas(app, frame_area).table)
 }
 
 struct DashboardAreas {

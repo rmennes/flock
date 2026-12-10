@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use super::{ActionStatusKind, App, Panel, TableRow};
-use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestView};
+use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
 use crate::model::{Location, Session};
 
 /// An answer the event loop should send off the UI thread, then report with
@@ -81,11 +81,14 @@ impl App {
         let session = self
             .selected_session()
             .ok_or(Refusal::NoSessionRowSelected)?;
-        let view = RequestView {
-            is_on_screen: self.is_request_on_screen(now),
-            is_full_detail_view: self.detail_view.is_some(),
+        let visibility = if self.detail_view.is_some() {
+            RequestVisibility::FullDetail
+        } else if self.is_request_on_screen(now) {
+            RequestVisibility::Visible
+        } else {
+            RequestVisibility::Hidden
         };
-        approval::check_displayed(session, view, decision)
+        approval::check_displayed(session, visibility, decision)
     }
 
     /// The panel or full view shows the request, and with the panel hidden the footer
