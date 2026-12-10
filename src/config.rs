@@ -1,9 +1,9 @@
-//! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
-//! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
-//! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
-//! whether to `track_unread` and `track_cost`, under `[panels]` which dashboard panels to `hide`, under
-//! `[actions]` whether to `allow_from_dashboard`, and how far back the `history_days` and `history_limit` of the
-//! history screen reach. flock only reads it.
+//! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or `~/.config/flock/config.toml`.
+//! flock only reads it. Unknown keys are rejected so a typo is reported instead of ignored.
+//!
+//! Top-level keys choose the starting view and sort and the history window; the `[columns]`,
+//! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See the Configuration section
+//! of the README for every key.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

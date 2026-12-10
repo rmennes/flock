@@ -30,9 +30,9 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 
 ## Requirements
 
-- macOS or Linux. On Linux, jumping works for Rex, tmux and cmux; the iTerm2, JetBrains and desktop-app adapters drive macOS apps.
+- macOS or Linux. Jumping to a tmux pane works on both. The Rex and cmux jumps focus the pane through their own CLIs, then bring the app forward with the macOS `open` command, so on Linux that last step fails and the jump reports an error. iTerm2, JetBrains and desktop-app jumps are macOS only.
 - Claude Code.
-- A recent stable Rust toolchain to build from source.
+- Rust 1.88 or newer to build from source.
 
 ## Install
 
@@ -74,10 +74,13 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | --- | --- |
 | `j` / `k` | Move the selection |
 | `pgup` / `pgdn` | Move the selection a page |
+| `l` / `right` | Expand the selected group or subagent tree |
+| `h` / `left` | Collapse it, or select the parent row |
+| `+` / `-` | Expand / collapse every group and tree |
 | `enter` | Jump to the selected agent |
 | `n` / `N` | Next / previous session waiting for you, or unread with `track_unread` |
 | `/` | Search |
-| `tab` | Open the full detail view |
+| `tab` / `i` | Open the full detail view |
 | `v` | Cycle the view |
 | `space` | Fold or unfold a group or subagent tree |
 | `s` / `S` | Cycle the sort column / reverse it |
@@ -93,6 +96,8 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `H` | Browse sessions that have ended (see [History](#history)) |
 | `?` | Show every key |
 | `q` | Quit |
+
+In the full detail view, `j` / `k` scroll by line, `pgup` / `pgdn` by page, `g` / `G` (or `home` / `end`) jump to the top or bottom, and `esc`, `tab` or `q` go back. In history, `g` / `G` select the first or last session.
 
 The footer shows only the keys that work for the selected row, most useful first, and clips at the end of a narrow terminal; `?` lists every key. A message about what a key did, such as `copied path`, stays until you press a key or a few seconds pass. A jump or an answer still in flight stays until it finishes.
 
@@ -133,7 +138,7 @@ The number keys only change the current session; `[panels]` sets which panels st
 
 #### Notifications
 
-With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, waiting for an answer, or errored. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
+With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, waiting for an answer, or errored. Claude Code sessions are never reported as errored today, so `error` is accepted in `on` but does not fire yet. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
 
 Notifications only come from a running flock; there is no background mode. Answering a session within the grace period means no notification, and a session notifies once per time it enters the state. Sessions that come due together share one notification, such as "3 sessions need you". Sessions already waiting when flock starts are not notified about.
 
@@ -175,7 +180,7 @@ A pinned row stays above everything else in its view, sessions that need you inc
 
 A nickname replaces the name shown in the table, the detail pane and notifications, and search matches it. It wins over the title Claude Code generated and over the directory name. `--json` keeps the real `name` and adds the nickname as `nickname`.
 
-`p` and `r` are no longer typed into a new search; press `/` first. flock keeps both in `$XDG_STATE_HOME/flock/marks.json`, or `~/.local/state/flock/marks.json`, and writes it only when you pin or rename. Session pins and nicknames are pruned to the live sessions on every write; project and host pins stay until you unpin them. A file flock can't read is shown in the footer, pins and nicknames stay off, and the file is left alone.
+flock keeps both in `$XDG_STATE_HOME/flock/marks.json`, or `~/.local/state/flock/marks.json`, and writes it only when you pin or rename. Session pins and nicknames are pruned to the live sessions on every write; project and host pins stay until you unpin them. A file flock can't read is shown in the footer, pins and nicknames stay off, and the file is left alone.
 
 #### Observed cost
 
@@ -208,9 +213,14 @@ The common tasks are in the [justfile](justfile):
 just run            # run against the agents on this machine
 just demo           # run on fictional sessions, no live agents needed
 just test
-just check          # formatting, clippy and tests, as CI runs them
+just fix            # apply the formatter and clippy's automatic fixes
+just check          # formatting, clippy, docs and tests, as CI runs them
 just screenshots    # re-record the README screenshots (needs vhs)
 ```
+
+`just demo` builds the example behind the `demo-support` Cargo feature, which exposes fictional sessions that the normal build leaves out.
+
+Contributors, human or AI, should start with [AGENTS.md](AGENTS.md): the module layout, the rules the architecture test enforces, and the conventions to keep.
 
 Releases are cut by merging the release PR; see [docs/releasing.md](docs/releasing.md).
 

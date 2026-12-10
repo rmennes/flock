@@ -2,6 +2,7 @@
 name = "flock"
 version = "0.4.0"
 edition = "2024"
+rust-version = "1.88"
 description = "A terminal dashboard for AI coding agents: see what each one is doing, which are waiting for you, and jump to them"
 license = "MIT"
 repository = "https://github.com/rmennes/flock"
