@@ -144,7 +144,7 @@ Notifications only come from a running flock; there is no background mode. Answe
 
 flock stays silent while its terminal window has focus, whichever row is selected. It learns about focus from the terminal's focus reporting, which iTerm2, Rex, kitty, WezTerm, Alacritty and tmux (with `focus-events on`) send. If your terminal never reports focus, flock counts as unfocused and always notifies.
 
-By default flock uses `osascript` on macOS and `notify-send` on Linux. With `command` set, flock runs it without a shell: the line is split into arguments, quotes group words, and `{name}`, `{state}` and `{count}` are replaced inside each argument, so a session name can't inject anything. A failed notification is shown in the footer.
+By default flock uses `osascript` on macOS and `notify-send` on Linux. With `command` set, flock runs it without a shell: the line is split into arguments on whitespace, single or double quotes group words (an unterminated quote is a config error, and the same applies to `[actions] open_command`), and `{name}`, `{state}` and `{count}` are replaced inside each argument, so a session name can't inject anything. A failed notification is shown in the footer.
 
 #### Answering permission prompts
 
@@ -162,7 +162,7 @@ The `a allow  D deny` hints appear in the footer only while every guard passes.
 
 #### Open and copy
 
-`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. The command is split on whitespace into a program and arguments (unlike `[notify] command`, quotes do not group words here), and `{dir}` is replaced inside each argument; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
+`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. It is split into a program and arguments the same way as `[notify] command` (see above), and `{dir}` is replaced inside each argument, including a quoted one such as `'--folder={dir}'`; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
 
 `y` opens a menu to copy the path, branch, PR URL or a shell-quoted `cd <path>`; entries the session has no data for are dimmed. Copying uses `pbcopy` on macOS and the first of `wl-copy`, `xclip` and `xsel` found on Linux. The footer reports `copied`, or why it couldn't.
 
