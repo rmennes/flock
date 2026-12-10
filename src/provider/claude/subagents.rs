@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::model::{EpochMillis, Subagent};
+use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::request_capture::{ToolCall, capture_request};
 use super::subagent_meta::SubagentMetaFile;
 use super::timestamp::parse_utc_timestamp;
-use super::transcript_line::{AssistantMessage, TranscriptLine};
+use super::transcript::tool_result_ids;
+use super::transcript_line::{AssistantMessage, TranscriptLine, UserContent};
 use super::usage::{UsageLedger, UsageTotals};
 
 const SUBAGENT_FILE_PREFIX: &str = "agent-";
@@ -44,6 +47,11 @@ struct SubagentActivity {
     last_activity_at: Option<EpochMillis>,
     has_ended_turn: bool,
     spawn_tool_use_ids: Vec<String>,
+    pending_calls: Vec<PendingRequest>,
+}
+
+pub fn is_spawn_tool(tool_name: &str) -> bool {
+    SPAWN_TOOL_NAMES.contains(&tool_name)
 }
 
 impl SessionSubagents {
@@ -85,6 +93,36 @@ impl SessionSubagents {
             totals.add(tracked.activity.usage.totals());
         }
         totals
+    }
+
+    /// Tool calls without a result in subagents that are still running, spawning calls
+    /// excluded, each labelled with the subagent that made it.
+    pub fn pending_requests(&self, process_started_at: EpochMillis) -> Vec<PendingRequest> {
+        let mut requests = Vec::new();
+        for (agent_id, tracked) in &self.tracked_by_agent_id {
+            if !tracked.is_running(process_started_at) {
+                continue;
+            }
+            let name = tracked
+                .meta_file
+                .meta()
+                .agent_type
+                .clone()
+                .filter(|agent_type| !agent_type.is_empty())
+                .unwrap_or_else(|| agent_id.clone());
+            requests.extend(
+                tracked
+                    .activity
+                    .pending_calls
+                    .iter()
+                    .filter(|call| !is_spawn_tool(&call.tool_name))
+                    .map(|call| PendingRequest {
+                        origin: RequestOrigin::Subagent { name: name.clone() },
+                        ..call.clone()
+                    }),
+            );
+        }
+        requests
     }
 
     /// Every subagent in spawn order, each followed by the ones it spawned. Subagents run
@@ -197,7 +235,7 @@ impl TrackedSubagent {
 }
 
 impl SubagentActivity {
-    fn apply_reply(&mut self, message: &AssistantMessage) {
+    fn apply_reply(&mut self, message: &AssistantMessage, cwd: Option<&str>) {
         if let Some(model) = message.model.as_deref()
             && self.model.as_deref() != Some(model)
         {
@@ -211,18 +249,36 @@ impl SubagentActivity {
             );
         }
         self.has_ended_turn = message.stop_reason.as_deref() == Some(END_TURN_STOP_REASON);
-        let spawn_ids = message
-            .blocks()
-            .into_iter()
-            .filter(|block| {
-                block.kind == "tool_use"
-                    && block
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| SPAWN_TOOL_NAMES.contains(&name))
-            })
-            .filter_map(|block| block.id.map(|id| id.into_owned()));
-        self.spawn_tool_use_ids.extend(spawn_ids);
+        for block in message.blocks() {
+            if block.kind != "tool_use" {
+                continue;
+            }
+            let (Some(id), Some(name)) = (block.id.as_deref(), block.name.as_deref()) else {
+                continue;
+            };
+            if is_spawn_tool(name) {
+                self.spawn_tool_use_ids.push(id.to_owned());
+            }
+            self.pending_calls.push(capture_request(&ToolCall {
+                id,
+                name,
+                input_json: block.input_json(),
+                cwd,
+            }));
+        }
+    }
+
+    fn apply_user_line(&mut self, line: &TranscriptLine) {
+        self.has_ended_turn = false;
+        let Some(UserContent::Blocks(blocks)) =
+            line.user_message().and_then(|message| message.content())
+        else {
+            return;
+        };
+        for answered_id in tool_result_ids(&blocks) {
+            self.pending_calls
+                .retain(|call| call.tool_use_id != answered_id);
+        }
     }
 }
 
@@ -236,13 +292,13 @@ impl LineSink for SubagentActivity {
             self.last_activity_at = self.last_activity_at.max(Some(timestamp));
         }
         match line.kind.as_ref() {
-            "user" => self.has_ended_turn = false,
+            "user" => self.apply_user_line(&line),
             "assistant" => {
                 if let Some(message) = line
                     .assistant_message()
                     .filter(|message| !message.is_synthetic())
                 {
-                    self.apply_reply(&message);
+                    self.apply_reply(&message, line.cwd.as_deref());
                 }
             }
             _ => {}
@@ -644,6 +700,79 @@ mod tests {
         let subagents = read(&mut fixture.tracker());
 
         assert!(subagents[0].is_running);
+    }
+
+    fn bash_call_at(timestamp: &str, tool_use_id: &str) -> String {
+        reply_at(
+            timestamp,
+            "tool_use",
+            json!({"type": "tool_use", "id": tool_use_id, "name": "Bash",
+                   "input": {"command": "ls"}}),
+        )
+    }
+
+    fn result_of(tool_use_id: &str) -> String {
+        jsonl(json!({
+            "type": "user", "isSidechain": true,
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": tool_use_id, "content": "ok"}
+            ]},
+        }))
+    }
+
+    #[test]
+    fn a_running_subagents_unanswered_call_is_a_request_labelled_with_its_name() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append("a1", &[bash_call_at("2026-12-07T10:00:01Z", "toolu_x")]);
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        let requests = tracker.pending_requests(EpochMillis(0));
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].tool_use_id, "toolu_x");
+        assert_eq!(
+            requests[0].origin,
+            RequestOrigin::Subagent {
+                name: "Explore".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_subagents_answered_and_spawning_calls_are_not_requests() {
+        let fixture = SubagentsFixture::new();
+        fixture.start("a1", "toolu_1", "2026-12-07T10:00:00Z");
+        fixture.append(
+            "a1",
+            &[
+                bash_call_at("2026-12-07T10:00:01Z", "toolu_x"),
+                result_of("toolu_x"),
+                spawn_call_at("2026-12-07T10:00:02Z", "toolu_y"),
+            ],
+        );
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        assert_eq!(tracker.pending_requests(EpochMillis(0)), vec![]);
+    }
+
+    #[test]
+    fn a_finished_subagents_calls_are_not_requests() {
+        let fixture = SubagentsFixture::new();
+        fixture.write_meta("a1", json!({"agentType": "Explore", "finished": true}));
+        fixture.append(
+            "a1",
+            &[
+                prompt_at("2026-12-07T10:00:00Z"),
+                bash_call_at("2026-12-07T10:00:01Z", "toolu_x"),
+            ],
+        );
+        let mut tracker = fixture.tracker();
+        tracker.read_appended().expect("read subagents");
+
+        assert_eq!(tracker.pending_requests(EpochMillis(0)), vec![]);
     }
 
     #[test]

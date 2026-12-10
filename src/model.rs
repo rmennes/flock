@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use serde::{Serialize, Serializer};
 
+use crate::pending_request::PendingRequests;
+
 const SHELL_TOOL_PREFIX: &str = "Bash ";
 
 /// One live agent session, merged from every signal a provider has about it.
@@ -41,6 +43,9 @@ pub struct Session {
     pub attention_source: AttentionSource,
     /// The agent's own explanation of why it is waiting, verbatim.
     pub waiting_reason: Option<String>,
+    /// What the session waits on; never serialized, since it holds commands and paths.
+    #[serde(skip)]
+    pub pending_requests: PendingRequests,
     /// The pending tool call, such as `Edit src/main.rs`. Serialized without the arguments of
     /// a shell command, which may hold secrets.
     #[serde(serialize_with = "serialize_redacted_task")]

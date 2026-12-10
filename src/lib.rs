@@ -7,6 +7,7 @@ pub mod jump;
 pub mod kill;
 pub mod model;
 pub mod notify;
+pub mod pending_request;
 pub mod provider;
 pub mod search;
 pub mod seen;

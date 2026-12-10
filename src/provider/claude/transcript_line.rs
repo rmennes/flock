@@ -30,6 +30,8 @@ pub struct TranscriptLine<'a> {
     #[serde(borrow)]
     pub timestamp: Option<Cow<'a, str>>,
     #[serde(borrow)]
+    pub cwd: Option<Cow<'a, str>>,
+    #[serde(borrow)]
     pub message: Option<&'a RawValue>,
     #[serde(borrow)]
     pub operation: Option<Cow<'a, str>>,
@@ -126,6 +128,10 @@ pub struct AssistantBlock<'a> {
 }
 
 impl AssistantBlock<'_> {
+    pub fn input_json(&self) -> Option<&str> {
+        self.input.map(RawValue::get)
+    }
+
     /// The first of `keys` that has a string value in the tool call's input, with that value.
     pub fn first_string_input(&self, keys: &[&'static str]) -> Option<(&'static str, String)> {
         let fields: HashMap<Cow<'_, str>, &RawValue> =

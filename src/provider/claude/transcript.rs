@@ -3,11 +3,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::model::ChatEntry;
+use crate::pending_request::PendingRequest;
 
 use super::attention::TranscriptActivity;
 use super::capped_text::{CappedText, TRUNCATION_MARKER};
 use super::chat::ChatTail;
 use super::jsonl_follower::{JsonlFollower, LineSink};
+use super::request_capture::{ToolCall, capture_request};
+use super::subagents::is_spawn_tool;
 use super::transcript_line::{
     AssistantBlock, AssistantMessage, TranscriptLine, UserBlock, UserContent,
 };
@@ -82,7 +85,7 @@ pub struct TranscriptSummary {
 
 #[derive(Debug, Clone, PartialEq)]
 struct PendingTool {
-    id: String,
+    request: PendingRequest,
     description: String,
 }
 
@@ -114,6 +117,17 @@ impl TranscriptSummary {
         self.pending_tools
             .last()
             .map(|tool| tool.description.as_str())
+    }
+
+    /// Main-thread tool calls with no result yet, except those that spawn a subagent: the
+    /// spawning call stays open while the subagent runs, and no prompt is waiting on it.
+    pub fn pending_requests(&self) -> Vec<PendingRequest> {
+        self.pending_tools
+            .iter()
+            .map(|tool| &tool.request)
+            .filter(|request| !is_spawn_tool(&request.tool_name))
+            .cloned()
+            .collect()
     }
 
     /// Whether a background command or async agent has started and not yet reported back.
@@ -213,7 +227,8 @@ impl TranscriptSummary {
         };
         if let UserContent::Blocks(blocks) = &content {
             for answered_id in tool_result_ids(blocks) {
-                self.pending_tools.retain(|tool| tool.id != answered_id);
+                self.pending_tools
+                    .retain(|tool| tool.request.tool_use_id != answered_id);
             }
         }
         if line.is_meta {
@@ -261,7 +276,7 @@ impl TranscriptSummary {
         if !is_same_reply {
             self.current_reply_id = reply_id.map(str::to_owned);
         }
-        self.apply_reply_content(&message);
+        self.apply_reply_content(&message, line.cwd.as_deref());
     }
 
     fn record_turn_tokens(&mut self, is_same_reply: bool, total_tokens: u64) {
@@ -274,7 +289,7 @@ impl TranscriptSummary {
         }
     }
 
-    fn apply_reply_content(&mut self, message: &AssistantMessage) {
+    fn apply_reply_content(&mut self, message: &AssistantMessage, cwd: Option<&str>) {
         let reply_id = message.id.as_deref();
         let blocks = message.blocks();
         let answer_texts: Vec<&str> = blocks
@@ -295,13 +310,13 @@ impl TranscriptSummary {
                         self.chat.add_reply_text(reply_id, text);
                     }
                 }
-                "tool_use" => self.apply_tool_call(block),
+                "tool_use" => self.apply_tool_call(block, cwd),
                 _ => {}
             }
         }
     }
 
-    fn apply_tool_call(&mut self, block: &AssistantBlock) {
+    fn apply_tool_call(&mut self, block: &AssistantBlock, cwd: Option<&str>) {
         let Some(tool_name) = block.name.as_deref() else {
             return;
         };
@@ -309,8 +324,14 @@ impl TranscriptSummary {
             describe_tool_call(tool_name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
         self.chat.add_tool_call(&description);
         if let Some(id) = block.id.as_deref() {
+            let request = capture_request(&ToolCall {
+                id,
+                name: tool_name,
+                input_json: block.input_json(),
+                cwd,
+            });
             self.pending_tools.push(PendingTool {
-                id: id.to_owned(),
+                request,
                 description,
             });
         }
@@ -371,7 +392,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|text| !text.trim().is_empty())
 }
 
-fn tool_result_ids<'a>(blocks: &'a [UserBlock]) -> impl Iterator<Item = &'a str> {
+pub(super) fn tool_result_ids<'a>(blocks: &'a [UserBlock]) -> impl Iterator<Item = &'a str> {
     blocks
         .iter()
         .filter(|block| block.kind == "tool_result")
@@ -497,6 +518,7 @@ mod tests {
 
     use super::*;
     use crate::model::{ChatRole, TokenUsage};
+    use crate::pending_request::RequestDetail;
     use crate::provider::claude::chat::{CHAT_ENTRIES_KEPT, CHAT_ENTRY_MAX_BYTES};
     use crate::provider::claude::transcript_line::SYNTHETIC_MODEL;
 
@@ -722,6 +744,71 @@ mod tests {
         let summary = summary_of(&tool_use("t1", "Agent", json!({"path": ["a", "b"]})));
 
         assert_eq!(summary.current_task(), Some("Agent"));
+    }
+
+    #[test]
+    fn an_unanswered_tool_call_is_a_pending_request() {
+        let summary = summary_of(&tool_use("t1", "Bash", json!({"command": "ls"})));
+
+        let requests = summary.pending_requests();
+
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].tool_use_id, "t1");
+        assert_eq!(requests[0].tool_name, "Bash");
+    }
+
+    #[test]
+    fn spawning_calls_are_not_pending_requests() {
+        let transcript = [
+            tool_use("t1", "Agent", json!({"prompt": "dig"})),
+            tool_use("t2", "Task", json!({"prompt": "dig"})),
+        ]
+        .concat();
+
+        assert_eq!(summary_of(&transcript).pending_requests(), vec![]);
+    }
+
+    #[test]
+    fn answered_tool_calls_are_no_longer_pending_requests() {
+        let transcript = [
+            tool_use("t1", "Bash", json!({"command": "ls"})),
+            tool_result("t1"),
+        ]
+        .concat();
+
+        assert_eq!(summary_of(&transcript).pending_requests(), vec![]);
+    }
+
+    #[test]
+    fn a_new_prompt_clears_pending_requests() {
+        let transcript = [
+            tool_use("t1", "Bash", json!({"command": "ls"})),
+            user_prompt("never mind"),
+        ]
+        .concat();
+
+        assert_eq!(summary_of(&transcript).pending_requests(), vec![]);
+    }
+
+    #[test]
+    fn the_bash_working_directory_comes_from_the_transcript_line() {
+        let line = jsonl(json!({
+            "type": "assistant",
+            "cwd": "/work/app",
+            "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
+            ]},
+        }));
+
+        let requests = summary_of(&line).pending_requests();
+
+        assert_eq!(
+            requests[0].detail,
+            RequestDetail::Command {
+                text: "ls".into(),
+                cwd: Some("/work/app".into())
+            }
+        );
     }
 
     #[test]
