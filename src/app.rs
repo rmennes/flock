@@ -67,7 +67,7 @@ pub struct App {
     token_rates: TokenRateHistory,
     /// `Some` while the full-screen view of the selected session is open.
     detail_view: Option<DetailView>,
-    detail_viewport: DetailViewport,
+    viewport: Viewport,
     is_help_open: bool,
     is_copy_menu_open: bool,
     open_command: Option<OpenCommandTemplate>,
@@ -130,10 +130,11 @@ impl DetailView {
     }
 }
 
-/// How the detail view's content fits on screen, measured by the UI after each draw so key
-/// handling can clamp scrolling and page by the visible height.
+/// How the screen's scrollable content fits, measured by the UI after each draw so key
+/// handling can page by the visible height and the detail view can clamp its scrolling.
+/// `page_height` is the detail view's lines, or the visible table rows elsewhere.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DetailViewport {
+pub struct Viewport {
     pub page_height: u16,
     pub max_scroll_offset: u16,
 }
@@ -179,7 +180,7 @@ impl App {
             open_command: None,
             requested_action: None,
             history: HistoryState::default(),
-            detail_viewport: DetailViewport::default(),
+            viewport: Viewport::default(),
             refresh_error: None,
             watch_error: None,
             seen_store: None,
@@ -348,8 +349,8 @@ impl App {
     }
 
     /// Clamps the scroll position to content that may have shrunk since the last draw.
-    pub fn set_detail_viewport(&mut self, viewport: DetailViewport) {
-        self.detail_viewport = viewport;
+    pub fn set_viewport(&mut self, viewport: Viewport) {
+        self.viewport = viewport;
         if let Some(view) = self.detail_view.as_mut() {
             view.scroll_offset = view.scroll_offset.min(viewport.max_scroll_offset);
         }
@@ -644,6 +645,8 @@ impl App {
             KeyCode::Char('?') => self.is_help_open = true,
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
+            KeyCode::PageDown => self.select_page_down(),
+            KeyCode::PageUp => self.select_page_up(),
             KeyCode::Char('n') => self.select_next_needing_you(),
             KeyCode::Char('N') => self.select_previous_needing_you(),
             KeyCode::Char('d') => self.dismiss_selected_if_unread(),
@@ -938,7 +941,7 @@ impl App {
     }
 
     fn handle_detail_view_key(&mut self, key: KeyEvent) {
-        let page_height = i32::from(self.detail_viewport.page_height.max(1));
+        let page_height = i32::from(self.viewport.page_height.max(1));
         match key.code {
             KeyCode::Esc | KeyCode::Tab | KeyCode::Char('q') => self.detail_view = None,
             KeyCode::Enter => self.request_jump_to_selected(),
@@ -955,7 +958,7 @@ impl App {
             KeyCode::PageUp => self.scroll_detail_view_by(-page_height),
             KeyCode::Char('g') | KeyCode::Home => self.scroll_detail_view_to(0),
             KeyCode::Char('G') | KeyCode::End => {
-                self.scroll_detail_view_to(self.detail_viewport.max_scroll_offset);
+                self.scroll_detail_view_to(self.viewport.max_scroll_offset);
             }
             _ => {}
         }
@@ -991,7 +994,7 @@ impl App {
     }
 
     fn scroll_detail_view_to(&mut self, offset: u16) {
-        let max_scroll_offset = self.detail_viewport.max_scroll_offset;
+        let max_scroll_offset = self.viewport.max_scroll_offset;
         if let Some(view) = self.detail_view.as_mut() {
             view.scroll_offset = offset.min(max_scroll_offset);
         }
@@ -1015,6 +1018,8 @@ impl App {
             }
             KeyCode::Down => self.select_next(),
             KeyCode::Up => self.select_previous(),
+            KeyCode::PageDown => self.select_page_down(),
+            KeyCode::PageUp => self.select_page_up(),
             _ if is_ctrl(key, 'n') => self.select_next(),
             _ if is_ctrl(key, 'p') => self.select_previous(),
             _ => self.edit_query(key),
@@ -1307,6 +1312,20 @@ impl App {
 
     fn select_previous(&mut self) {
         self.selected_row = self.selected_row.saturating_sub(1);
+    }
+
+    fn select_page_down(&mut self) {
+        let last_row = self.rows.len().saturating_sub(1);
+        self.selected_row = (self.selected_row + self.table_page_height()).min(last_row);
+    }
+
+    fn select_page_up(&mut self) {
+        self.selected_row = self.selected_row.saturating_sub(self.table_page_height());
+    }
+
+    /// Rows visible in the table on screen, at least one before the first draw.
+    fn table_page_height(&self) -> usize {
+        usize::from(self.viewport.page_height.max(1))
     }
 
     fn select_next_needing_you(&mut self) {
@@ -2116,6 +2135,58 @@ mod tests {
         }
     }
 
+    fn with_page_height(mut app: App, page_height: u16) -> App {
+        app.set_viewport(Viewport {
+            page_height,
+            max_scroll_offset: 0,
+        });
+        app
+    }
+
+    #[test]
+    fn page_down_and_page_up_move_the_selection_by_the_visible_rows() {
+        let mut app = with_page_height(app_with_sessions(10), 4);
+
+        app.handle_key(press(KeyCode::PageDown));
+        assert_eq!(app.selected_index(), Some(4));
+        app.handle_key(press(KeyCode::PageUp));
+
+        assert_eq!(app.selected_index(), Some(0));
+    }
+
+    #[test]
+    fn paging_stops_at_both_ends_of_the_table() {
+        let mut app = with_page_height(app_with_sessions(5), 4);
+
+        app.handle_key(press(KeyCode::PageDown));
+        app.handle_key(press(KeyCode::PageDown));
+        assert_eq!(app.selected_index(), Some(4));
+        app.handle_key(press(KeyCode::PageUp));
+        app.handle_key(press(KeyCode::PageUp));
+
+        assert_eq!(app.selected_index(), Some(0));
+    }
+
+    #[test]
+    fn paging_moves_one_row_before_the_table_has_been_drawn() {
+        let mut app = app_with_sessions(3);
+
+        app.handle_key(press(KeyCode::PageDown));
+
+        assert_eq!(app.selected_index(), Some(1));
+    }
+
+    #[test]
+    fn page_down_moves_among_the_matches_while_searching() {
+        let mut app = with_page_height(app_with_sessions(10), 3);
+        app.handle_key(press(KeyCode::Char('/')));
+        app.handle_key(press(KeyCode::Char('s')));
+
+        app.handle_key(press(KeyCode::PageDown));
+
+        assert_eq!(app.selected_index(), Some(3));
+    }
+
     fn press_times(app: &mut App, letter: char, times: usize) {
         for _ in 0..times {
             app.handle_key(press(KeyCode::Char(letter)));
@@ -2238,11 +2309,11 @@ mod tests {
         assert_eq!(app.sort_order(), SortOrder::default());
     }
 
-    fn app_in_detail_view(viewport: DetailViewport) -> App {
+    fn app_in_detail_view(viewport: Viewport) -> App {
         let mut app = app_with_sessions(2);
         app.handle_key(press(KeyCode::Char('j')));
         app.handle_key(press(KeyCode::Tab));
-        app.set_detail_viewport(viewport);
+        app.set_viewport(viewport);
         app
     }
 
@@ -2250,7 +2321,7 @@ mod tests {
         app.detail_view().map(DetailView::scroll_offset)
     }
 
-    const TALL_CONTENT: DetailViewport = DetailViewport {
+    const TALL_CONTENT: Viewport = Viewport {
         page_height: 10,
         max_scroll_offset: 25,
     };
@@ -2295,7 +2366,7 @@ mod tests {
         let mut app = app_in_detail_view(TALL_CONTENT);
         app.handle_key(press(KeyCode::Char('G')));
 
-        app.set_detail_viewport(DetailViewport {
+        app.set_viewport(Viewport {
             page_height: 10,
             max_scroll_offset: 4,
         });

@@ -44,6 +44,7 @@ const BROWSE_KEY_GROUPS: &[KeyGroup] = &[
         title: "Navigate",
         bindings: &[
             binding("j/k  ↑/↓", "move the selection"),
+            binding("pgup/pgdn", "move the selection a page"),
             binding("n/N", "next / previous session waiting for you"),
             binding("/", "search"),
         ],
@@ -122,7 +123,12 @@ const HISTORY_KEY_GROUPS: &[KeyGroup] = &[
         title: "Navigate",
         bindings: &[
             binding("j/k  ↑/↓", "move the selection"),
+            binding("pgup/pgdn", "move the selection a page"),
             binding("g/G", "jump to the first / last session"),
+            binding(
+                "/",
+                "filter by title, project, branch or id; enter keeps it",
+            ),
         ],
     },
     KeyGroup {

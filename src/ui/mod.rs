@@ -20,7 +20,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
-use crate::app::{App, DetailViewport, Panel, PanelVisibility};
+use crate::app::{App, Panel, PanelVisibility, Viewport};
 
 const HEADER_ROWS: u16 = 1;
 const FOOTER_ROWS: u16 = 1;
@@ -41,40 +41,70 @@ pub fn render(frame: &mut Frame, app: &App) {
     }
 }
 
-/// What the full detail view shows for `frame_area`, so the app can clamp its scrolling.
-pub fn detail_viewport(app: &App, frame_area: Rect) -> DetailViewport {
-    detail_view::viewport(app, frame_area)
+/// What the screen's scrollable content looks like at `frame_area`, so the app can page by
+/// the visible rows and clamp the detail view's scrolling.
+pub fn viewport(app: &App, frame_area: Rect) -> Viewport {
+    if app.history().is_some() {
+        return history_view::viewport(frame_area);
+    }
+    if app.detail_view().is_some() {
+        return detail_view::viewport(app, frame_area);
+    }
+    session_table::viewport(dashboard_areas(app, frame_area).table)
 }
 
-fn render_dashboard(frame: &mut Frame, app: &App) {
+struct DashboardAreas {
+    header: Rect,
+    overview: Rect,
+    table: Rect,
+    search_bar: Rect,
+    detail: Rect,
+    footer: Rect,
+    drawn_panels: PanelVisibility,
+}
+
+fn dashboard_areas(app: &App, area: Rect) -> DashboardAreas {
     let search_bar_height = u16::from(app.search_query().is_some() || app.rename_input().is_some());
-    let [header_area, body_area, search_bar_area, footer_area] = Layout::vertical([
+    let [header, body_area, search_bar, footer] = Layout::vertical([
         Constraint::Length(HEADER_ROWS),
         Constraint::Fill(1),
         Constraint::Length(search_bar_height),
         Constraint::Length(FOOTER_ROWS),
     ])
-    .areas(frame.area());
+    .areas(area);
     let table_rows = u16::try_from(app.rows().len()).unwrap_or(u16::MAX);
     let drawn_panels = layout::drawn_panels(app.panel_visibility(), body_area.width);
     let heights = layout::dashboard_heights(body_area.height, table_rows, drawn_panels);
-    let [overview_area, table_area, detail_area] = Layout::vertical([
+    let [overview, table, detail] = Layout::vertical([
         Constraint::Length(heights.overview),
         Constraint::Length(heights.table),
         Constraint::Length(heights.detail),
     ])
     .areas(body_area);
-
-    header::render(frame, header_area, app);
-    render_overview(frame, overview_area, app, drawn_panels);
-    session_table::render(frame, table_area, app);
-    if let Some(nickname) = app.rename_input() {
-        search_bar::render_rename(frame, search_bar_area, nickname);
-    } else if let Some(query) = app.search_query() {
-        search_bar::render(frame, search_bar_area, app, query);
+    DashboardAreas {
+        header,
+        overview,
+        table,
+        search_bar,
+        detail,
+        footer,
+        drawn_panels,
     }
-    detail::render(frame, detail_area, app);
-    footer::render(frame, footer_area, app);
+}
+
+fn render_dashboard(frame: &mut Frame, app: &App) {
+    let areas = dashboard_areas(app, frame.area());
+    header::render(frame, areas.header, app);
+    render_overview(frame, areas.overview, app, areas.drawn_panels);
+    session_table::render(frame, areas.table, app);
+    if let Some(nickname) = app.rename_input() {
+        search_bar::render_rename(frame, areas.search_bar, nickname);
+    } else if let Some(query) = app.search_query() {
+        let match_count = (app.visible_sessions().count(), app.sessions().len());
+        search_bar::render(frame, areas.search_bar, query, match_count);
+    }
+    detail::render(frame, areas.detail, app);
+    footer::render(frame, areas.footer, app);
 }
 
 fn render_overview(frame: &mut Frame, area: Rect, app: &App, drawn_panels: PanelVisibility) {

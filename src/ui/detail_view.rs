@@ -8,7 +8,7 @@ use super::format::{self, MISSING};
 use super::{
     FOOTER_ROWS, HEADER_ROWS, detail, footer, header, panel, pending_request_view, session_table,
 };
-use crate::app::{App, DetailViewport};
+use crate::app::{App, Viewport};
 use crate::model::{ChatEntry, EpochMillis, Session};
 
 const BORDER_COLOUR: Color = Color::Gray;
@@ -36,15 +36,15 @@ pub fn render(frame: &mut Frame, app: &App) {
     );
 }
 
-pub fn viewport(app: &App, frame_area: Rect) -> DetailViewport {
+pub fn viewport(app: &App, frame_area: Rect) -> Viewport {
     let Some(session) = app.selected_session() else {
-        return DetailViewport::default();
+        return Viewport::default();
     };
     let [_, body_area, _] = split_screen(frame_area);
     let inner = Block::bordered().inner(body_area);
     let line_count = content_lines(app, session, inner.width).len();
     let line_count = u16::try_from(line_count).unwrap_or(u16::MAX);
-    DetailViewport {
+    Viewport {
         page_height: inner.height,
         max_scroll_offset: line_count.saturating_sub(inner.height),
     }

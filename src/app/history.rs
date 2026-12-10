@@ -74,14 +74,23 @@ impl App {
     }
 
     pub(super) fn handle_history_key(&mut self, key: KeyEvent) {
+        let page_height = self.table_page_height();
         let Some(screen) = self.history.screen.as_mut() else {
             return;
         };
+        if screen.is_editing_query() {
+            handle_history_query_key(screen, key, page_height);
+            return;
+        }
         match key.code {
+            KeyCode::Esc if screen.is_filtered() => screen.clear_query(),
             KeyCode::Esc | KeyCode::Char('q' | 'H') => self.close_history(),
             KeyCode::Char('?') => self.is_help_open = true,
+            KeyCode::Char('/') => screen.start_editing_query(),
             KeyCode::Char('j') | KeyCode::Down => screen.select_next(),
             KeyCode::Char('k') | KeyCode::Up => screen.select_previous(),
+            KeyCode::PageDown => screen.select_page_down(page_height),
+            KeyCode::PageUp => screen.select_page_up(page_height),
             KeyCode::Char('g') | KeyCode::Home => screen.select_first(),
             KeyCode::Char('G') | KeyCode::End => screen.select_last(),
             KeyCode::Char('y') => self.copy_resume_command(),
@@ -128,6 +137,18 @@ impl App {
             task: ActionTask::Copy(command.clone()),
             success_message: format!("copied: {command}"),
         });
+    }
+}
+
+fn handle_history_query_key(screen: &mut HistoryScreen, key: KeyEvent, page_height: usize) {
+    match key.code {
+        KeyCode::Esc => screen.clear_query(),
+        KeyCode::Enter => screen.keep_filter(),
+        KeyCode::Down => screen.select_next(),
+        KeyCode::Up => screen.select_previous(),
+        KeyCode::PageDown => screen.select_page_down(page_height),
+        KeyCode::PageUp => screen.select_page_up(page_height),
+        _ => screen.edit_query(key),
     }
 }
 
@@ -197,6 +218,109 @@ mod tests {
 
         let screen = app.history().expect("history is open");
         assert_eq!(screen.selected_index(), Some(1));
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        text.chars()
+            .for_each(|typed| press(app, KeyCode::Char(typed)));
+    }
+
+    fn visible_session_ids(app: &App) -> Vec<String> {
+        app.history()
+            .expect("history is open")
+            .visible_rows()
+            .map(|row| row.file.session_id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn page_keys_move_the_history_selection_by_the_visible_rows() {
+        let mut app = app_with_demo_history();
+        app.set_viewport(crate::app::Viewport {
+            page_height: 2,
+            max_scroll_offset: 0,
+        });
+        press(&mut app, KeyCode::Char('H'));
+
+        press(&mut app, KeyCode::PageDown);
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(app.history().expect("open").selected_index(), Some(4));
+        press(&mut app, KeyCode::PageUp);
+
+        assert_eq!(app.history().expect("open").selected_index(), Some(2));
+    }
+
+    #[test]
+    fn slash_filters_the_history_live_and_escape_clears_the_filter_before_leaving() {
+        let (mut app, _home) = app_with_home_containing(&["alpha-1", "beta-2", "alpha-3"]);
+        app.open_history_with(None);
+
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "alpha");
+        let mut matches = visible_session_ids(&app);
+        matches.sort();
+        assert_eq!(matches, ["alpha-1", "alpha-3"]);
+        press(&mut app, KeyCode::Esc);
+
+        assert_eq!(visible_session_ids(&app).len(), 3);
+        assert!(app.history().is_some());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.history().is_none());
+    }
+
+    #[test]
+    fn enter_keeps_the_filter_and_returns_to_navigating_it() {
+        let (mut app, _home) = app_with_home_containing(&["alpha-1", "beta-2", "alpha-3"]);
+        app.open_history_with(None);
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "alpha");
+
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('j'));
+
+        let screen = app.history().expect("history is open");
+        assert_eq!(screen.selected_index(), Some(1));
+        assert_eq!(screen.visible_count(), 2);
+    }
+
+    #[test]
+    fn keys_typed_into_the_history_query_do_not_navigate_or_close() {
+        let (mut app, _home) = app_with_home_containing(&["ended-one"]);
+        app.open_history_with(None);
+
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "qjy");
+
+        assert!(app.history().is_some());
+        assert_eq!(app.history().expect("open").query().text(), "qjy");
+    }
+
+    #[test]
+    fn copying_acts_on_the_filtered_selection() {
+        let (mut app, _home) = app_with_home_containing(&["alpha-1", "beta-2"]);
+        app.open_history_with(None);
+        app.apply_history_chunk(
+            ["alpha-1", "beta-2"]
+                .map(|session_id| ResolvedTranscript {
+                    session_id: session_id.into(),
+                    outcome: Ok(EndedSession {
+                        directory: Some("/work/api".into()),
+                        ..EndedSession::default()
+                    }),
+                })
+                .to_vec(),
+        );
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "beta");
+        press(&mut app, KeyCode::Enter);
+
+        press(&mut app, KeyCode::Char('y'));
+
+        let request = app.take_action_request().expect("a copy was requested");
+        assert_eq!(
+            request.task,
+            ActionTask::Copy("cd /work/api && claude --resume beta-2".into())
+        );
     }
 
     #[test]

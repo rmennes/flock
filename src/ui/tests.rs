@@ -37,7 +37,7 @@ fn render_to_terminal(app: &mut App, size: Size) -> Terminal<TestBackend> {
         .draw(|frame| render(frame, app))
         .expect("draw succeeds")
         .area;
-    app.set_detail_viewport(detail_viewport(app, frame_area));
+    app.set_viewport(viewport(app, frame_area));
     terminal
 }
 
@@ -1904,4 +1904,43 @@ fn help_popup_lists_the_open_and_copy_keys() {
             "copy its path",
         ],
     );
+}
+
+#[test]
+fn the_dashboard_pages_by_the_table_rows_visible_after_a_draw() {
+    let sessions = (1..=30).map(|pid| Session {
+        pid,
+        ..named(&format!("s{pid}"))
+    });
+    let mut app = app_with(sessions.collect());
+    render_to_text(&mut app, Size::new(80, 14));
+
+    press(&mut app, KeyCode::PageDown);
+
+    assert!(app.selected_index().is_some_and(|index| index > 1));
+}
+
+#[test]
+fn history_shows_the_match_count_and_the_query_bar_while_filtering() {
+    let mut app = App::new(Vec::new()).with_fixed_history(crate::demo::history_rows());
+    press(&mut app, KeyCode::Char('H'));
+    search_for(&mut app, "5e1f0a62");
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &["1/5 ended sessions", "/5e1f0a62", "enter keep filter"],
+    );
+}
+
+#[test]
+fn history_without_matches_says_so() {
+    let mut app = App::new(Vec::new()).with_fixed_history(crate::demo::history_rows());
+    press(&mut app, KeyCode::Char('H'));
+    search_for(&mut app, "no-such-session");
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(&screen, &["No ended sessions match the search"]);
 }

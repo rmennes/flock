@@ -88,7 +88,7 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
             .draw(|frame| ui::render(frame, app))
             .context("drawing frame")?
             .area;
-        app.set_detail_viewport(ui::detail_viewport(app, frame_area));
+        app.set_viewport(ui::viewport(app, frame_area));
         next_refresh = handle_next_event(app, &events, next_refresh)?;
         if let Some(request) = app.take_jump_request() {
             run_jump_in_background(request, sender.clone());

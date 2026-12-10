@@ -73,6 +73,7 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | Key | Action |
 | --- | --- |
 | `j` / `k` | Move the selection |
+| `pgup` / `pgdn` | Move the selection a page |
 | `enter` | Jump to the selected agent |
 | `n` / `N` | Next / previous session waiting for you, or unread with `track_unread` |
 | `/` | Search |
@@ -193,7 +194,7 @@ flock books each session's growth in cost on the day it saw it, so a restart doe
 
 `H` opens a list of sessions that have ended, newest first, read from Claude Code's transcripts. It includes sessions that ended while flock was not running, and leaves out subagents and sessions that are still live. Each row shows the title (or the first prompt), project, branch, duration, how it ended and how long ago. The panel below shows the first prompt, the last answer, the directory, the branch and the pull request when known.
 
-Nothing is read until you press `H`. The list appears at once from file names and times, and rows fill in as flock reads the start and end of each transcript, so a row can show `loading…` for a moment. `y` copies the command that resumes the selected session, `cd <directory> && claude --resume <id>`; flock never runs it. `esc`, `q` or `H` goes back.
+Nothing is read until you press `H`. The list appears at once from file names and times, and rows fill in as flock reads the start and end of each transcript, so a row can show `loading…` for a moment. `/` filters the list by title, first prompt, directory, branch or session id, case-insensitively; `enter` keeps the filter and `esc` clears it. `pgup` and `pgdn` move a page. `y` copies the command that resumes the selected session, `cd <directory> && claude --resume <id>`; flock never runs it. `esc`, `q` or `H` goes back.
 
 How a session ended is a guess from the end of its transcript: `finished` when the last turn ended normally, `errored` when it ended in an API or tool failure, and `interrupted` when it stopped mid-turn. The transcript doesn't say why, so `interrupted` makes no claim about the cause.
 
