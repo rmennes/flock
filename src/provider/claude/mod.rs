@@ -1,8 +1,8 @@
 mod attention;
 mod auto_compact;
-mod capped_text;
+pub(crate) mod capped_text;
 mod chat;
-mod config_roots;
+pub(crate) mod config_roots;
 mod jsonl_follower;
 pub(crate) mod liveness;
 mod locations;
@@ -12,9 +12,9 @@ mod session_file;
 mod settings;
 mod subagent_meta;
 mod subagents;
-mod timestamp;
-mod transcript;
-mod transcript_line;
+pub(crate) mod timestamp;
+pub(crate) mod transcript;
+pub(crate) mod transcript_line;
 mod usage;
 
 use std::collections::HashMap;

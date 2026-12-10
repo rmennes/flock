@@ -15,6 +15,7 @@ const SEARCH_KEY_HINTS: &str =
     "esc cancel  enter jump  ↑/↓ move  ranked by relevance; sort returns when cleared";
 
 const RENAME_KEY_HINTS: &str = "esc cancel  enter save  an empty nickname clears it";
+const HISTORY_KEY_HINTS: &str = "? help  esc back  j/k move  y copy resume command";
 
 /// A kill waiting for confirmation wins over everything. A fresh jump or kill outcome wins
 /// over the standing errors, which return once it expires.
@@ -59,7 +60,11 @@ fn render_key_hints(frame: &mut Frame, area: Rect, app: &App) {
     let hints = key_hints(app);
     let hints_width = u16::try_from(hints.chars().count()).unwrap_or(u16::MAX);
     frame.render_widget(Line::from(hints.dim()), area);
-    if app.detail_view().is_some() || app.search_query().is_some() || app.rename_input().is_some() {
+    if app.history().is_some()
+        || app.detail_view().is_some()
+        || app.search_query().is_some()
+        || app.rename_input().is_some()
+    {
         return;
     }
     let strip = panel_strip(app.panel_visibility());
@@ -98,6 +103,9 @@ fn key_hints(app: &App) -> String {
     if app.rename_input().is_some() {
         return RENAME_KEY_HINTS.to_owned();
     }
+    if app.history().is_some() {
+        return HISTORY_KEY_HINTS.to_owned();
+    }
     let mut hints: Vec<&str> = if app.detail_view().is_some() {
         vec!["? help", "esc back", "j/k scroll", "enter jump"]
     } else if app.search_query().is_some() {
@@ -110,7 +118,19 @@ fn key_hints(app: &App) -> String {
     if app.can_kill_selected() {
         hints.push("x kill");
     }
+    hints.extend(session_action_hints(app));
     hints.join("  ")
+}
+
+fn session_action_hints(app: &App) -> Vec<&'static str> {
+    if !app.has_live_selection() {
+        return Vec::new();
+    }
+    let mut hints = vec!["o open", "y copy"];
+    if app.can_open_selected_pull_request() {
+        hints.push("O PR");
+    }
+    hints
 }
 
 fn browse_hints(app: &App) -> Vec<&'static str> {

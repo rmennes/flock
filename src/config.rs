@@ -1,8 +1,9 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or
 //! `~/.config/flock/config.toml`, with the view and sort column to start in and, under
 //! `[columns]`, which table columns to `show` beyond the defaults and which to `hide`, and
-//! whether to `track_unread` and `track_cost`, under `[panels]` which dashboard panels to `hide`, and
-//! under `[actions]` whether to `allow_from_dashboard`. flock only reads it.
+//! whether to `track_unread` and `track_cost`, under `[panels]` which dashboard panels to `hide`, under
+//! `[actions]` whether to `allow_from_dashboard`, and how far back the `history_days` and `history_limit` of the
+//! history screen reach. flock only reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,11 +13,14 @@ use std::{env, fs, io};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
+use crate::actions::OpenCommandTemplate;
 use crate::app::{Column, EnabledColumns, Panel, PanelVisibility, SortColumn, SortOrder, ViewMode};
+use crate::history::HistoryWindow;
 use crate::notify::{NotifyConfig, NotifyState, split_command};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
+    pub history: HistoryWindow,
     pub view: ViewMode,
     pub sort: SortColumn,
     pub columns: EnabledColumns,
@@ -25,6 +29,7 @@ pub struct Config {
     pub track_unread: bool,
     pub track_cost: bool,
     pub allow_from_dashboard: bool,
+    pub open_command: Option<OpenCommandTemplate>,
 }
 
 impl Config {
@@ -50,6 +55,8 @@ struct ConfigFile {
     track_cost: bool,
     #[serde(default)]
     actions: ActionsTable,
+    history_days: Option<u64>,
+    history_limit: Option<usize>,
 }
 
 #[derive(Default, Deserialize)]
@@ -57,6 +64,7 @@ struct ConfigFile {
 struct ActionsTable {
     #[serde(default)]
     allow_from_dashboard: bool,
+    open_command: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -120,11 +128,39 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         sort: sort.unwrap_or_default(),
         columns: parse_columns(&file.columns)?,
         panels: parse_panels(&file.panels)?,
+        history: parse_history_window(&file)?,
         notify: parse_notify(file.notify)?,
         track_unread: file.track_unread,
         track_cost: file.track_cost,
         allow_from_dashboard: file.actions.allow_from_dashboard,
+        open_command: parse_open_command(&file.actions)?,
     })
+}
+
+fn parse_open_command(table: &ActionsTable) -> anyhow::Result<Option<OpenCommandTemplate>> {
+    let Some(template) = table
+        .open_command
+        .as_deref()
+        .filter(|template| !template.is_empty())
+    else {
+        return Ok(None);
+    };
+    let parsed =
+        OpenCommandTemplate::parse(template).context("invalid value for `actions.open_command`")?;
+    Ok(Some(parsed))
+}
+
+fn parse_history_window(file: &ConfigFile) -> anyhow::Result<HistoryWindow> {
+    let defaults = HistoryWindow::default();
+    let days = file.history_days.unwrap_or(defaults.days);
+    let limit = file.history_limit.unwrap_or(defaults.limit);
+    if days == 0 {
+        bail!("`history_days` must be at least 1");
+    }
+    if limit == 0 {
+        bail!("`history_limit` must be at least 1");
+    }
+    Ok(HistoryWindow { days, limit })
 }
 
 fn parse_columns(table: &ColumnsTable) -> anyhow::Result<EnabledColumns> {
@@ -226,6 +262,41 @@ mod tests {
     }
 
     #[test]
+    fn history_defaults_to_seven_days_and_a_hundred_sessions() {
+        let config = parse("").expect("empty config parses");
+
+        assert_eq!(
+            config.history,
+            HistoryWindow {
+                days: 7,
+                limit: 100
+            }
+        );
+    }
+
+    #[test]
+    fn history_days_and_limit_can_be_set() {
+        let config = parse("history_days = 30\nhistory_limit = 20\n").expect("config parses");
+
+        assert_eq!(
+            config.history,
+            HistoryWindow {
+                days: 30,
+                limit: 20
+            }
+        );
+    }
+
+    #[test]
+    fn a_zero_history_window_names_the_key() {
+        for key in ["history_days", "history_limit"] {
+            let message = error_message(&format!("{key} = 0"));
+
+            assert!(message.contains(&format!("`{key}`")), "{message}");
+        }
+    }
+
+    #[test]
     fn an_empty_file_means_tree_view_sorted_by_attention() {
         let config = parse("").expect("empty config parses");
 
@@ -310,6 +381,32 @@ mod tests {
             message.contains("both `columns.show` and `columns.hide`"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn open_command_is_unset_by_default_and_when_empty() {
+        assert_eq!(parse("").expect("parses").open_command, None);
+        let config = parse("[actions]\nopen_command = \"\"").expect("parses");
+
+        assert_eq!(config.open_command, None);
+    }
+
+    #[test]
+    fn open_command_is_parsed_from_the_actions_table() {
+        let config = parse("[actions]\nopen_command = \"goland {dir}\"").expect("parses");
+
+        assert_eq!(
+            config.open_command,
+            Some(OpenCommandTemplate::parse("goland {dir}").expect("valid"))
+        );
+    }
+
+    #[test]
+    fn an_open_command_without_the_placeholder_names_the_key() {
+        let message = error_message("[actions]\nopen_command = \"goland\"");
+
+        assert!(message.contains("`actions.open_command`"), "{message}");
+        assert!(message.contains("{dir}"), "{message}");
     }
 
     #[test]

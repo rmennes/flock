@@ -1,0 +1,306 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use anyhow::Context;
+use crossterm::event::{KeyCode, KeyEvent};
+
+use super::{ActionStatusKind, App};
+use crate::actions::{ActionRequest, ActionTask};
+use crate::history::{
+    HistoryLoad, HistoryRow, HistoryScreen, HistoryWindow, ResolvedTranscript, TranscriptFile,
+    list_recent_transcripts,
+};
+use crate::provider::claude::config_roots::discover_config_roots;
+
+#[derive(Default)]
+pub(super) struct HistoryState {
+    pub(super) screen: Option<HistoryScreen>,
+    requested_load: Option<HistoryLoad>,
+    window: HistoryWindow,
+    fixed_rows: Option<Vec<HistoryRow>>,
+}
+
+impl App {
+    pub fn with_history_window(mut self, window: HistoryWindow) -> Self {
+        self.history.window = window;
+        self
+    }
+
+    /// Makes `H` show these rows instead of reading transcripts, for the demo.
+    pub fn with_fixed_history(mut self, rows: Vec<HistoryRow>) -> Self {
+        self.history.fixed_rows = Some(rows);
+        self
+    }
+
+    /// The history screen, while it is open.
+    pub fn history(&self) -> Option<&HistoryScreen> {
+        self.history.screen.as_ref()
+    }
+
+    /// Hands the event loop the transcripts to read in the background, if the history
+    /// screen was just opened.
+    pub fn take_history_load(&mut self) -> Option<HistoryLoad> {
+        self.history.requested_load.take()
+    }
+
+    pub fn apply_history_chunk(&mut self, chunk: Vec<ResolvedTranscript>) {
+        if let Some(screen) = self.history.screen.as_mut() {
+            screen.apply(chunk);
+        }
+    }
+
+    pub(super) fn open_history(&mut self) {
+        let config_dir_override = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        self.open_history_with(config_dir_override.as_deref());
+    }
+
+    fn open_history_with(&mut self, config_dir_override: Option<&Path>) {
+        if let Some(rows) = self.history.fixed_rows.clone() {
+            self.history.screen = Some(HistoryScreen::resolved(rows));
+            return;
+        }
+        match self.list_history_transcripts(config_dir_override) {
+            Ok(files) => {
+                let (screen, load) = HistoryScreen::lazy(files);
+                self.history.screen = Some(screen);
+                self.history.requested_load = Some(load);
+            }
+            Err(error) => {
+                let message = format!("cannot open history: {error:#}");
+                self.show_action_status(ActionStatusKind::Failed, message);
+            }
+        }
+    }
+
+    pub(super) fn handle_history_key(&mut self, key: KeyEvent) {
+        let Some(screen) = self.history.screen.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'H') => self.close_history(),
+            KeyCode::Char('?') => self.is_help_open = true,
+            KeyCode::Char('j') | KeyCode::Down => screen.select_next(),
+            KeyCode::Char('k') | KeyCode::Up => screen.select_previous(),
+            KeyCode::Char('g') | KeyCode::Home => screen.select_first(),
+            KeyCode::Char('G') | KeyCode::End => screen.select_last(),
+            KeyCode::Char('y') => self.copy_resume_command(),
+            _ => {}
+        }
+    }
+
+    fn close_history(&mut self) {
+        self.history.screen = None;
+        self.history.requested_load = None;
+    }
+
+    fn list_history_transcripts(
+        &self,
+        config_dir_override: Option<&Path>,
+    ) -> anyhow::Result<Vec<TranscriptFile>> {
+        let config_roots = discover_config_roots(self.home.as_deref(), config_dir_override)
+            .context("listing Claude config directories")?;
+        let live_session_ids: HashSet<String> = self
+            .sessions
+            .iter()
+            .map(|session| session.session_id.clone())
+            .collect();
+        list_recent_transcripts(
+            &config_roots,
+            self.history.window,
+            SystemTime::now(),
+            &live_session_ids,
+        )
+    }
+
+    fn copy_resume_command(&mut self) {
+        let command = self
+            .history
+            .screen
+            .as_ref()
+            .and_then(HistoryScreen::selected_resume_command);
+        let Some(command) = command else {
+            let message = "couldn't copy: the session's directory is not known yet".to_owned();
+            self.show_action_status(ActionStatusKind::Failed, message);
+            return;
+        };
+        self.requested_action = Some(ActionRequest {
+            task: ActionTask::Copy(command.clone()),
+            success_message: format!("copied: {command}"),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::KeyModifiers;
+
+    use super::*;
+    use crate::demo;
+    use crate::history::{EndedSession, RowState};
+    use crate::model::Session;
+    use crate::provider::FixedProvider;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn app_with_demo_history() -> App {
+        App::new(Vec::new()).with_fixed_history(demo::history_rows())
+    }
+
+    fn app_with_home_containing(session_ids: &[&str]) -> (App, tempfile::TempDir) {
+        let home = tempfile::tempdir().expect("temp home");
+        let project = home.path().join(".claude/projects/-work-webapp");
+        std::fs::create_dir_all(&project).expect("project dir");
+        for session_id in session_ids {
+            std::fs::write(project.join(format!("{session_id}.jsonl")), "{}\n")
+                .expect("transcript");
+        }
+        let mut app = App::new(Vec::new());
+        app.home = Some(home.path().to_path_buf());
+        (app, home)
+    }
+
+    #[test]
+    fn h_opens_the_history_screen_and_escape_closes_it() {
+        let mut app = app_with_demo_history();
+
+        press(&mut app, KeyCode::Char('H'));
+        assert!(app.history().is_some());
+        press(&mut app, KeyCode::Esc);
+
+        assert!(app.history().is_none());
+    }
+
+    #[test]
+    fn h_and_q_also_close_the_history_screen() {
+        for closing_key in [KeyCode::Char('H'), KeyCode::Char('q')] {
+            let mut app = app_with_demo_history();
+            press(&mut app, KeyCode::Char('H'));
+
+            press(&mut app, closing_key);
+
+            assert!(app.history().is_none());
+            assert!(!app.should_quit());
+        }
+    }
+
+    #[test]
+    fn the_selection_moves_with_j_and_k() {
+        let mut app = app_with_demo_history();
+        press(&mut app, KeyCode::Char('H'));
+
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('k'));
+
+        let screen = app.history().expect("history is open");
+        assert_eq!(screen.selected_index(), Some(1));
+    }
+
+    #[test]
+    fn opening_lists_transcripts_for_the_worker_without_reading_them() {
+        let (mut app, _home) = app_with_home_containing(&["ended-one", "ended-two"]);
+
+        app.open_history_with(None);
+
+        let screen = app.history().expect("history is open");
+        assert_eq!(screen.rows().len(), 2);
+        assert!(
+            screen
+                .rows()
+                .iter()
+                .all(|row| row.state == RowState::Loading)
+        );
+        let load = app.take_history_load().expect("a load was requested");
+        assert_eq!(load.files.len(), 2);
+    }
+
+    #[test]
+    fn a_live_session_is_not_listed() {
+        let (mut app, _home) = app_with_home_containing(&["live-one", "ended-one"]);
+        app.providers = vec![Box::new(FixedProvider(vec![Session {
+            session_id: "live-one".into(),
+            ..Session::default()
+        }]))];
+        app.refresh();
+
+        app.open_history_with(None);
+
+        let screen = app.history().expect("history is open");
+        let listed: Vec<&str> = screen
+            .rows()
+            .iter()
+            .map(|row| row.file.session_id.as_str())
+            .collect();
+        assert_eq!(listed, ["ended-one"]);
+    }
+
+    #[test]
+    fn a_resolved_chunk_fills_in_its_row() {
+        let (mut app, _home) = app_with_home_containing(&["ended-one"]);
+        app.open_history_with(None);
+
+        app.apply_history_chunk(vec![ResolvedTranscript {
+            session_id: "ended-one".into(),
+            outcome: Ok(EndedSession::default()),
+        }]);
+
+        let screen = app.history().expect("history is open");
+        assert!(matches!(screen.rows()[0].state, RowState::Loaded(_)));
+    }
+
+    #[test]
+    fn closing_the_screen_cancels_the_pending_load() {
+        let (mut app, _home) = app_with_home_containing(&["ended-one"]);
+        app.open_history_with(None);
+
+        press(&mut app, KeyCode::Esc);
+
+        assert!(app.take_history_load().is_none());
+    }
+
+    #[test]
+    fn copying_before_the_transcript_is_read_reports_it_could_not_copy() {
+        let (mut app, _home) = app_with_home_containing(&["ended-one"]);
+        app.open_history_with(None);
+
+        press(&mut app, KeyCode::Char('y'));
+
+        let status = app
+            .action_status(std::time::Instant::now())
+            .expect("status");
+        assert_eq!(status.kind, ActionStatusKind::Failed);
+        assert!(
+            status.message.starts_with("couldn't copy"),
+            "{}",
+            status.message
+        );
+    }
+
+    #[test]
+    fn copying_a_loaded_row_requests_the_resume_command_for_the_event_loop() {
+        let (mut app, _home) = app_with_home_containing(&["ended-one"]);
+        app.open_history_with(None);
+        app.apply_history_chunk(vec![ResolvedTranscript {
+            session_id: "ended-one".into(),
+            outcome: Ok(EndedSession {
+                directory: Some("/work/api".into()),
+                ..EndedSession::default()
+            }),
+        }]);
+
+        press(&mut app, KeyCode::Char('y'));
+
+        let request = app.take_action_request().expect("a copy was requested");
+        assert_eq!(
+            request.task,
+            ActionTask::Copy("cd /work/api && claude --resume ended-one".into())
+        );
+        assert_eq!(
+            request.success_message,
+            "copied: cd /work/api && claude --resume ended-one"
+        );
+    }
+}

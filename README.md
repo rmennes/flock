@@ -86,6 +86,10 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `x` | Kill the selected session, after confirmation |
 | `p` | Pin or unpin the selected top-level row (a session in the flat and tree views, a group in the project and host views) |
 | `r` | Set a nickname for the selected session; an empty one clears it |
+| `o` | Open the selected session's directory with `[actions] open_command` |
+| `O` | Open the selected session's pull request in the browser |
+| `y` | Copy the path, branch, PR URL or a `cd` command, from a small menu |
+| `H` | Browse sessions that have ended (see [History](#history)) |
 | `?` | Show every key |
 | `q` | Quit |
 
@@ -98,6 +102,8 @@ view = "tree"        # flat, tree, project or host
 sort = "attention"   # attention, name, age, compaction, context, tokens or cost
 track_unread = false # tell finished-and-unseen sessions apart from idle ones
 track_cost = false   # show the cost flock observed over the last 30 days in the header
+history_days = 7     # how far back the history screen looks
+history_limit = 100  # the most sessions the history screen lists
 
 [columns]
 show = ["repo"]          # turn on columns that are off by default
@@ -115,6 +121,7 @@ command = ""             # custom command; empty uses the platform default
 
 [actions]
 allow_from_dashboard = false  # let a and D answer a permission prompt from the dashboard
+open_command = "goland {dir}"  # what `o` runs; empty by default
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
@@ -145,6 +152,12 @@ With `allow_from_dashboard = true`, `a` allows and `D` denies the permission pro
 
 The `a allow  D deny` hints appear in the footer only while every guard passes.
 
+#### Open and copy
+
+`o` runs `open_command` on the selected live session's directory and leaves flock running, so it suits editors and file managers rather than terminal programs. The command is split on whitespace into a program and arguments, and `{dir}` is replaced inside each argument; no shell is involved, so a path can't inject anything. With no `open_command`, `o` says to set one. `O` opens the session's pull request with `open` on macOS and `xdg-open` on Linux.
+
+`y` opens a menu to copy the path, branch, PR URL or a shell-quoted `cd <path>`; entries the session has no data for are dimmed. Copying uses `pbcopy` on macOS and the first of `wl-copy`, `xclip` and `xsel` found on Linux. The footer reports `copied`, or why it couldn't.
+
 #### Unread sessions
 
 Claude Code reports a session as idle once a turn ends, so an agent that finished, or ended its answer with "Shall I proceed?", looks the same as one you dealt with hours ago. With `track_unread = true`, a session that finished a turn you haven't looked at shows as `unread`, ranked just below errors and above working sessions. `n` / `N` visit unread sessions along with the ones waiting for you.
@@ -173,6 +186,16 @@ This is not the total cost of your Claude usage. It is only the cost flock could
 - It is an estimate at API list prices, like the cost column. A trailing `+` means some usage had no known price, so the real figure is higher.
 
 flock books each session's growth in cost on the day it saw it, so a restart does not count a running session twice. Days are UTC. The figures live in a small file in flock's state directory, next to the unread-tracking file, and are dropped after 30 days. A file flock can't read or write is shown in the footer. With the option off, flock never touches it, and on a terminal too narrow for the figure the header leaves it out.
+
+#### History
+
+`H` opens a list of sessions that have ended, newest first, read from Claude Code's transcripts. It includes sessions that ended while flock was not running, and leaves out subagents and sessions that are still live. Each row shows the title (or the first prompt), project, branch, duration, how it ended and how long ago. The panel below shows the first prompt, the last answer, the directory, the branch and the pull request when known.
+
+Nothing is read until you press `H`. The list appears at once from file names and times, and rows fill in as flock reads the start and end of each transcript, so a row can show `loading…` for a moment. `y` copies the command that resumes the selected session, `cd <directory> && claude --resume <id>`; flock never runs it. `esc`, `q` or `H` goes back.
+
+How a session ended is a guess from the end of its transcript: `finished` when the last turn ended normally, `errored` when it ended in an API or tool failure, and `interrupted` when it stopped mid-turn. The transcript doesn't say why, so `interrupted` makes no claim about the cause.
+
+Copying uses `pbcopy` on macOS, and `wl-copy`, `xclip` or `xsel` on Linux.
 
 ## Development
 

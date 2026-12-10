@@ -9,6 +9,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
 use crate::app::{App, DecisionRequest, JumpRequest};
+use crate::history::{self, ResolvedTranscript};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
 use crate::notify::PendingNotification;
@@ -26,6 +27,7 @@ enum LoopEvent {
     JumpFinished(anyhow::Result<JumpOutcome>),
     NotificationFinished(anyhow::Result<()>),
     DecisionSent(DecisionRequest, anyhow::Result<()>),
+    HistoryResolved(Vec<ResolvedTranscript>),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -97,9 +99,19 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
         if let Some(request) = app.take_decision_request() {
             send_decision_in_background(request, sender.clone());
         }
+        if let Some(load) = app.take_history_load() {
+            let sender = sender.clone();
+            history::loader::spawn(load, move |chunk| {
+                sender.send(LoopEvent::HistoryResolved(chunk)).is_ok()
+            });
+        }
         if let Some(request) = app.take_kill_request() {
             let result = kill::terminate(request.pid, &request.process_start_time);
             app.finish_kill(&request, result);
+        }
+        if let Some(request) = app.take_action_request() {
+            let result = request.task.run();
+            app.finish_action(&request, result);
         }
     }
     Ok(())
@@ -149,6 +161,7 @@ fn handle_next_event(
         Ok(LoopEvent::JumpFinished(outcome)) => app.finish_jump(outcome),
         Ok(LoopEvent::NotificationFinished(result)) => app.finish_notification(result),
         Ok(LoopEvent::DecisionSent(request, result)) => app.finish_decision(&request, result),
+        Ok(LoopEvent::HistoryResolved(chunk)) => app.apply_history_chunk(chunk),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)

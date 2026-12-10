@@ -1,9 +1,11 @@
+pub mod actions;
 pub mod app;
 pub mod approval;
 mod civil_date;
 pub mod config;
 pub mod cost_ledger;
 pub mod demo;
+pub mod history;
 pub mod jump;
 pub mod kill;
 pub mod marks;

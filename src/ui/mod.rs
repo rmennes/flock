@@ -1,11 +1,13 @@
 mod charts;
 mod context_panel;
+mod copy_menu;
 mod detail;
 mod detail_view;
 mod footer;
 mod format;
 mod header;
 mod help_popup;
+mod history_view;
 mod layout;
 mod pending_request_view;
 mod search_bar;
@@ -24,10 +26,15 @@ const HEADER_ROWS: u16 = 1;
 const FOOTER_ROWS: u16 = 1;
 
 pub fn render(frame: &mut Frame, app: &App) {
-    if app.detail_view().is_some() {
+    if app.history().is_some() {
+        history_view::render(frame, app);
+    } else if app.detail_view().is_some() {
         detail_view::render(frame, app);
     } else {
         render_dashboard(frame, app);
+    }
+    if app.is_copy_menu_open() {
+        copy_menu::render(frame, app);
     }
     if app.is_help_open() {
         help_popup::render(frame, app);

@@ -23,14 +23,16 @@ pub struct TranscriptLine<'a> {
     pub is_sidechain: bool,
     #[serde(default)]
     pub is_meta: bool,
+    #[serde(default)]
+    pub is_api_error_message: bool,
+    #[serde(borrow)]
+    pub cwd: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub version: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub git_branch: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub timestamp: Option<Cow<'a, str>>,
-    #[serde(borrow)]
-    pub cwd: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub message: Option<&'a RawValue>,
     #[serde(borrow)]
@@ -162,6 +164,8 @@ pub struct UserBlock<'a> {
     pub text: Option<Cow<'a, str>>,
     #[serde(borrow)]
     pub tool_use_id: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub is_error: bool,
 }
 
 impl<'a> UserMessage<'a> {
