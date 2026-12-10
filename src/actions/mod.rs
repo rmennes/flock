@@ -34,6 +34,13 @@ impl ActionTask {
         }
     }
 
+    pub fn running_message(&self) -> &'static str {
+        match self {
+            Self::Launch(_) => "opening…",
+            Self::Copy(_) => "copying…",
+        }
+    }
+
     pub fn failure_prefix(&self) -> &'static str {
         match self {
             Self::Launch(_) => "couldn't open",

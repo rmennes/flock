@@ -8,7 +8,8 @@ use crossterm::execute;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
-use crate::app::{App, DecisionRequest, JumpRequest};
+use crate::actions::ActionRequest;
+use crate::app::{App, DecisionRequest, JumpRequest, KillRequest};
 use crate::history::{self, ResolvedTranscript};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
@@ -27,6 +28,8 @@ enum LoopEvent {
     JumpFinished(anyhow::Result<JumpOutcome>),
     NotificationFinished(anyhow::Result<()>),
     DecisionSent(DecisionRequest, anyhow::Result<()>),
+    KillFinished(KillRequest, anyhow::Result<()>),
+    ActionFinished(ActionRequest, anyhow::Result<()>),
     HistoryResolved(Vec<ResolvedTranscript>),
 }
 
@@ -96,31 +99,33 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
             .area;
         app.set_viewport(ui::viewport(app, frame_area));
         next_refresh = handle_next_event(app, &events, next_refresh)?;
-        if let Some(request) = app.take_jump_request() {
-            run_jump_in_background(request, sender.clone());
-        }
-        if let Some(pending) = app.take_pending_notification() {
-            deliver_in_background(pending, sender.clone());
-        }
-        if let Some(request) = app.take_decision_request() {
-            send_decision_in_background(request, sender.clone());
-        }
-        if let Some(load) = app.take_history_load() {
-            let sender = sender.clone();
-            history::loader::spawn(load, move |chunk| {
-                sender.send(LoopEvent::HistoryResolved(chunk)).is_ok()
-            });
-        }
-        if let Some(request) = app.take_kill_request() {
-            let result = kill::terminate(request.pid, &request.process_start_time);
-            app.finish_kill(&request, result);
-        }
-        if let Some(request) = app.take_action_request() {
-            let result = request.task.run();
-            app.finish_action(&request, result);
-        }
+        dispatch_requests(app, &sender);
     }
     Ok(())
+}
+
+fn dispatch_requests(app: &mut App, sender: &Sender<LoopEvent>) {
+    if let Some(request) = app.take_jump_request() {
+        run_jump_in_background(request, sender.clone());
+    }
+    if let Some(pending) = app.take_pending_notification() {
+        deliver_in_background(pending, sender.clone());
+    }
+    if let Some(request) = app.take_decision_request() {
+        send_decision_in_background(request, sender.clone());
+    }
+    if let Some(load) = app.take_history_load() {
+        let sender = sender.clone();
+        history::loader::spawn(load, move |chunk| {
+            sender.send(LoopEvent::HistoryResolved(chunk)).is_ok()
+        });
+    }
+    if let Some(request) = app.take_kill_request() {
+        kill_in_background(request, sender.clone());
+    }
+    if let Some(request) = app.take_action_request() {
+        run_action_in_background(request, sender.clone());
+    }
 }
 
 /// Adapters run external commands, several for Rex, so the UI keeps drawing meanwhile.
@@ -146,6 +151,21 @@ fn send_decision_in_background(request: DecisionRequest, sender: Sender<LoopEven
     });
 }
 
+/// Terminating runs `ps` and `kill`, so the UI keeps drawing meanwhile.
+fn kill_in_background(request: KillRequest, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        let result = kill::terminate(request.pid, &request.process_start_time);
+        send_to_loop(&sender, LoopEvent::KillFinished(request, result));
+    });
+}
+
+fn run_action_in_background(request: ActionRequest, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        let result = request.task.run();
+        send_to_loop(&sender, LoopEvent::ActionFinished(request, result));
+    });
+}
+
 /// Waits for one event or the refresh deadline, and returns the possibly earlier deadline.
 fn handle_next_event(
     app: &mut App,
@@ -167,6 +187,8 @@ fn handle_next_event(
         Ok(LoopEvent::JumpFinished(outcome)) => app.finish_jump(outcome),
         Ok(LoopEvent::NotificationFinished(result)) => app.finish_notification(result),
         Ok(LoopEvent::DecisionSent(request, result)) => app.finish_decision(&request, result),
+        Ok(LoopEvent::KillFinished(request, result)) => app.finish_kill(&request, result),
+        Ok(LoopEvent::ActionFinished(request, result)) => app.finish_action(&request, result),
         Ok(LoopEvent::HistoryResolved(chunk)) => app.apply_history_chunk(chunk),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
@@ -211,4 +233,46 @@ fn watch_sessions(app: &App, sender: Sender<LoopEvent>) -> anyhow::Result<Recomm
             .with_context(|| format!("watching {}", path.display()))?;
     }
     Ok(watcher)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::ActionTask;
+
+    fn next_event_applied(app: &mut App, event: LoopEvent) {
+        let (sender, events) = mpsc::channel();
+        sender.send(event).expect("receiver is alive");
+        handle_next_event(app, &events, Instant::now() + TICK).expect("event is handled");
+    }
+
+    #[test]
+    fn a_finished_kill_event_reports_the_result_in_the_status() {
+        let mut app = App::new(Vec::new());
+        let request = KillRequest {
+            session_name: "a".into(),
+            pid: 11,
+            process_start_time: "start".into(),
+            subagent_type: None,
+        };
+
+        next_event_applied(&mut app, LoopEvent::KillFinished(request, Ok(())));
+
+        let status = app.action_status(Instant::now()).expect("kill status");
+        assert_eq!(status.message, "sent SIGTERM to a (pid 11)");
+    }
+
+    #[test]
+    fn a_finished_action_event_reports_the_result_in_the_status() {
+        let mut app = App::new(Vec::new());
+        let request = ActionRequest {
+            task: ActionTask::Copy("text".into()),
+            success_message: "copied".into(),
+        };
+
+        next_event_applied(&mut app, LoopEvent::ActionFinished(request, Ok(())));
+
+        let status = app.action_status(Instant::now()).expect("action status");
+        assert_eq!(status.message, "copied");
+    }
 }
