@@ -20,7 +20,7 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 - **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, JetBrains IDEs and desktop apps.
 - **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
 - **Views.** A flat list, a subagent tree, or sessions grouped by project or by host.
-- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill and, if you turn on `track_unread`, the small file of what you have seen.
+- **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill, if you turn on `track_unread` the small file of what you have seen, and, only if you turn on `[actions] allow_from_dashboard`, answering a permission prompt.
 
 The reasoning behind these choices is in the [design doc](docs/design.md).
 
@@ -82,6 +82,7 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `s` / `S` | Cycle the sort column / reverse it |
 | `1` `2` `3` | Show or hide the usage, context and detail panels |
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
+| `a` / `D` | Allow once / deny the selected session's permission prompt (needs `allow_from_dashboard`) |
 | `x` | Kill the selected session, after confirmation |
 | `?` | Show every key |
 | `q` | Quit |
@@ -109,6 +110,9 @@ on = ["permission", "answer", "error"]   # also: "finished" (needs track_unread)
 after_secs = 10          # a session must stay in the state this long
 bell = false             # also ring the terminal bell
 command = ""             # custom command; empty uses the platform default
+
+[actions]
+allow_from_dashboard = false  # let a and D answer a permission prompt from the dashboard
 ```
 
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
@@ -124,6 +128,20 @@ Notifications only come from a running flock; there is no background mode. Answe
 flock stays silent while its terminal window has focus, whichever row is selected. It learns about focus from the terminal's focus reporting, which iTerm2, Rex, kitty, WezTerm, Alacritty and tmux (with `focus-events on`) send. If your terminal never reports focus, flock counts as unfocused and always notifies.
 
 By default flock uses `osascript` on macOS and `notify-send` on Linux. With `command` set, flock runs it without a shell: the line is split into arguments, quotes group words, and `{name}`, `{state}` and `{count}` are replaced inside each argument, so a session name can't inject anything. A failed notification is shown in the footer.
+
+#### Answering permission prompts
+
+With `allow_from_dashboard = true`, `a` allows and `D` denies the permission prompt of the selected session, without jumping to it. There is no confirmation step, so every answer is guarded, and the footer says why when one is refused.
+
+- `a` presses the first option of the prompt, "Yes", which allows that one call. It never picks "don't ask again" or "allow all edits".
+- `D` presses Escape, which rejects the prompt and stops the turn.
+- Both work only on a session row in the needs-permission state, running in Rex, tmux or cmux. Other terminals and apps show that they are not supported.
+- flock must have identified exactly one pending call. With several pending, or none it can read, the keys do nothing and the footer suggests jumping instead.
+- The request must be on screen: in the detail panel or full detail view, or in the footer summary when the panel is hidden.
+- If the request was cut off at the size cap, `a` is refused until you open the full detail view with `tab`. `D` always works.
+- Just before sending, flock reads the session again. If it no longer waits on the request you saw, nothing is sent and the footer says `request changed — review it`.
+
+The `a allow  D deny` hints appear in the footer only while every guard passes.
 
 #### Unread sessions
 
