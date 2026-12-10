@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 
 use super::format::{self, MISSING};
 use super::{charts, numbered_panel};
-use crate::app::{App, Panel};
+use crate::app::{App, Panel, display_name};
 use crate::model::Session;
 
 const NAME_WIDTH: usize = 14;
@@ -40,7 +40,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn context_line(session: &Session, bar_width: usize) -> Line<'static> {
-    let name: String = session.name.chars().take(NAME_WIDTH - 1).collect();
+    let name: String = display_name(session).chars().take(NAME_WIDTH - 1).collect();
     let mut spans = vec![Span::raw(format!("{name:<NAME_WIDTH$}"))];
     let Some(context) = session.context else {
         spans.push(MISSING.dim());
@@ -61,4 +61,22 @@ fn context_line(session: &Session, bar_width: usize) -> Line<'static> {
     spans.push(compact_text.fg(compact_colour));
     spans.push(format!("{:>PERCENT_WIDTH$}", format::percent(context.percent())).dim());
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nicknamed_session_is_listed_by_its_nickname() {
+        let session = Session {
+            name: "flock".into(),
+            nickname: Some("mine".into()),
+            ..Session::default()
+        };
+
+        let line = context_line(&session, 10).to_string();
+
+        assert!(line.starts_with("mine"), "{line}");
+    }
 }

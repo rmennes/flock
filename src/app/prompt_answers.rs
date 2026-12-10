@@ -93,16 +93,7 @@ impl App {
     fn is_request_on_screen(&self, now: Instant) -> bool {
         self.detail_view.is_some()
             || self.panel_visibility.is_visible(Panel::Detail)
-            || !self.is_footer_occupied(now)
-    }
-
-    fn is_footer_occupied(&self, now: Instant) -> bool {
-        self.kill_confirmation.is_some()
-            || self.action_status(now).is_some()
-            || self.refresh_error.is_some()
-            || self.seen_error.is_some()
-            || self.cost_error.is_some()
-            || self.watch_error.is_some()
+            || self.footer_message(now).is_none()
     }
 
     /// Reads the sessions again, so a prompt replaced a moment before the key press is
@@ -384,6 +375,20 @@ mod tests {
             status_message(&app),
             "request not on screen · show the detail panel or press tab"
         );
+    }
+
+    #[test]
+    fn a_hidden_panel_refuses_while_a_marks_error_covers_the_summary() {
+        let mut app = app_with_session(waiting_session(pending("t1", false)))
+            .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]))
+            .track_marks(None);
+        app.handle_key(press('p'));
+        assert!(app.marks_error().is_some());
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
     }
 
     #[test]
