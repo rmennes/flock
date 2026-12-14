@@ -12,6 +12,14 @@ pub(super) fn send_key(workspace_id: &str, key: PromptKey) -> anyhow::Result<()>
     send_key_command(workspace_id, key).run_and_wait()
 }
 
+pub(super) fn capture_screen(workspace_id: &str) -> anyhow::Result<String> {
+    capture_command(workspace_id).run_for_stdout()
+}
+
+fn capture_command(workspace_id: &str) -> CommandLine {
+    CommandLine::new("cmux", ["read-screen", "--workspace", workspace_id])
+}
+
 fn send_key_command(workspace_id: &str, key: PromptKey) -> CommandLine {
     CommandLine::new(
         "cmux",
@@ -41,6 +49,14 @@ mod tests {
         assert_eq!(
             send_key_command("ws-1", PromptKey::Deny).to_string(),
             "cmux send-key --workspace ws-1 escape"
+        );
+    }
+
+    #[test]
+    fn capture_command_reads_the_workspaces_screen() {
+        assert_eq!(
+            capture_command("ws-1").to_string(),
+            "cmux read-screen --workspace ws-1"
         );
     }
 

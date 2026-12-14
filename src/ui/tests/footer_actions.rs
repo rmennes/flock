@@ -234,3 +234,31 @@ fn footer_offers_the_pull_request_only_when_the_session_has_one() {
 
     assert_shows(&screen, &["O PR"]);
 }
+
+#[test]
+fn allow_on_a_plan_shows_the_two_approval_choices() {
+    let mut app = app_with(vec![demo_location_in_tmux(plan_session())]).allow_answering_prompts();
+    press(&mut app, KeyCode::Char('a'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &[
+            "Approve plan",
+            "1  approve, manually approve edits",
+            "2  approve, use auto mode",
+            "esc  close, nothing is sent",
+        ],
+    );
+    assert!(!screen.contains("bypass"), "{screen}");
+}
+
+#[test]
+fn the_footer_names_the_plan_answers() {
+    let mut app = app_with(vec![demo_location_in_tmux(plan_session())]).allow_answering_prompts();
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(&screen, &["a approve plan", "D cancel plan"]);
+}

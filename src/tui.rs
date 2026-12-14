@@ -146,7 +146,7 @@ fn deliver_in_background(pending: PendingNotification, sender: Sender<LoopEvent>
 
 fn send_decision_in_background(request: DecisionRequest, sender: Sender<LoopEvent>) {
     thread::spawn(move || {
-        let result = jump::send_prompt_key(&request.location, request.decision.prompt_key());
+        let result = request.decision.send(&request.location);
         send_to_loop(&sender, LoopEvent::DecisionSent(request, result));
     });
 }

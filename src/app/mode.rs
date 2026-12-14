@@ -4,6 +4,7 @@
 use super::detail_view::DetailView;
 use super::marking::RenameInput;
 use super::{App, KillRequest};
+use crate::approval::DisplayedRequest;
 use crate::history::HistoryScreen;
 use crate::search::QueryInput;
 
@@ -25,6 +26,7 @@ pub(super) enum Overlay {
     Help,
     CopyMenu,
     KillConfirmation(KillRequest),
+    PlanApproval(DisplayedRequest),
 }
 
 impl Overlay {
@@ -66,6 +68,17 @@ impl App {
 
     pub fn is_copy_menu_open(&self) -> bool {
         self.overlay == Some(Overlay::CopyMenu)
+    }
+
+    pub fn is_plan_approval_open(&self) -> bool {
+        matches!(self.overlay, Some(Overlay::PlanApproval(_)))
+    }
+
+    pub(super) fn plan_approval(&self) -> Option<&DisplayedRequest> {
+        match &self.overlay {
+            Some(Overlay::PlanApproval(displayed)) => Some(displayed),
+            _ => None,
+        }
     }
 
     pub fn kill_confirmation(&self) -> Option<&KillRequest> {

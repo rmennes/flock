@@ -2,8 +2,10 @@
 
 use std::time::Instant;
 
+use super::mode::Overlay;
 use super::{ActionStatusKind, App, Panel, TableRow};
 use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
+use crate::jump::PlanChoice;
 use crate::model::{Location, Session};
 
 /// An answer the event loop should send off the UI thread, then report with
@@ -64,7 +66,26 @@ impl App {
             Ok(displayed) => displayed,
             Err(refusal) => return self.fail(refusal.to_string()),
         };
-        match self.reread_session_for(&displayed) {
+        match (displayed.is_plan(), decision) {
+            (true, Decision::Allow) => self.open_overlay(Overlay::PlanApproval(displayed)),
+            (true, _) => self.send_after_reread(Decision::CancelPlan, &displayed),
+            (false, _) => self.send_after_reread(decision, &displayed),
+        }
+    }
+
+    pub(super) fn approve_plan(&mut self, choice: PlanChoice) {
+        let Some(displayed) = self.plan_approval().cloned() else {
+            return;
+        };
+        self.close_overlay();
+        if self.in_flight.is_sending_decision {
+            return;
+        }
+        self.send_after_reread(Decision::ApprovePlan(choice), &displayed);
+    }
+
+    fn send_after_reread(&mut self, decision: Decision, displayed: &DisplayedRequest) {
+        match self.reread_session_for(displayed) {
             Ok(session) => self.send_decision(decision, session),
             Err(message) => self.fail(message),
         }
@@ -211,21 +232,126 @@ mod tests {
         assert_eq!(request.decision, Decision::Deny);
     }
 
-    #[test]
-    fn a_plan_is_never_answered_from_the_dashboard() {
-        let plan_session = Session {
+    fn plan_session() -> Session {
+        Session {
             attention: Attention::NeedsPlan,
             ..waiting_session(pending("t1", false))
-        };
-        let mut app = app_with_session(plan_session);
+        }
+    }
+
+    fn plan_request(decision: Decision) -> DecisionRequest {
+        DecisionRequest {
+            session_name: "web".into(),
+            location: Location::Tmux { pane: "%1".into() },
+            decision,
+        }
+    }
+
+    #[test]
+    fn allow_on_a_plan_opens_the_choice_and_sends_nothing() {
+        let mut app = app_with_session(plan_session());
 
         app.handle_key(press('a'));
+
+        assert!(app.is_plan_approval_open());
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn choosing_manual_approval_requests_that_option() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(press('1'));
+
+        assert!(!app.is_plan_approval_open());
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::ApprovePlan(
+                PlanChoice::ManuallyApproveEdits
+            )))
+        );
+    }
+
+    #[test]
+    fn choosing_auto_mode_requests_that_option() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(press('2'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::ApprovePlan(PlanChoice::UseAutoMode)))
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_plan_choice_without_sending() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert!(!app.is_plan_approval_open());
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn other_keys_leave_the_plan_choice_open_and_send_nothing() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(press('3'));
+        app.handle_key(press('y'));
+
+        assert!(app.is_plan_approval_open());
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn deny_on_a_plan_cancels_the_dialog() {
+        let mut app = app_with_session(plan_session());
+
         app.handle_key(press('D'));
 
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::CancelPlan))
+        );
+    }
+
+    #[test]
+    fn a_plan_that_changed_while_the_choice_was_open_is_not_approved() {
+        let moved_on = Session {
+            attention: Attention::Working,
+            ..waiting_session(PendingRequests::None)
+        };
+        let mut app = app_showing(vec![vec![plan_session()], vec![moved_on]]);
+        app.handle_key(press('a'));
+
+        app.handle_key(press('2'));
+
         assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "request changed — review it");
+    }
+
+    #[test]
+    fn a_plan_in_an_unsupported_terminal_opens_no_choice() {
+        let in_iterm = Session {
+            location: Location::ITerm {
+                tty: "/dev/ttys001".into(),
+            },
+            ..plan_session()
+        };
+        let mut app = app_with_session(in_iterm);
+
+        app.handle_key(press('a'));
+
+        assert!(!app.is_plan_approval_open());
         assert_eq!(
             status_message(&app),
-            "plan approval needs the terminal · enter to jump"
+            "can't answer prompts in this terminal · enter to jump"
         );
     }
 

@@ -181,7 +181,7 @@ Nothing runs through a shell. The configured command is split into arguments bef
 
 ### Answering permission prompts
 
-Plans are never answered from the dashboard. The first option of the plan dialog is a more consequential choice than a plain yes, such as accepting edits automatically, so a single key press could do more than the user meant. flock refuses both answers for a plan and says to jump to the terminal.
+A plan is answered through a choice rather than a single key. The plan dialog has no stable first option: its numbering and wording vary by terminal, version and mode, and some options are far more consequential than a plain yes, such as bypassing permissions. So `a` on a plan opens a popup with exactly two approvals, and nothing is sent until the user picks one. flock then reads the dialog off the screen, finds the option by its wording and presses that option's number. A dialog that is not showing, an option that is missing or a wording that matches twice means nothing is sent. Options that widen the agent's authority are never matched. Cancelling a plan presses Escape, but only after confirming the plan dialog is the one on screen. Reading the screen happens in the background like sending, so the UI never waits on the terminal.
 
 Jumping to a window just to press "yes" is the most common reason to leave the dashboard, so an opt-in setting lets the user allow or deny the selected session's prompt in place. It is the only case where flock writes to an agent's input, which is why it is off by default and why it has no confirmation step but several guards instead.
 

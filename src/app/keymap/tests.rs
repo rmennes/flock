@@ -8,10 +8,11 @@ use super::{Action, Binding, Key, KeyContext, action_for, bindings};
 use crate::app::mode::Overlay;
 use crate::app::tests::{app_with, session, subagent};
 use crate::app::{App, KillRequest, Panel, ViewMode, Viewport};
+use crate::approval::DisplayedRequest;
 use crate::demo;
 use crate::model::{Attention, Session};
 
-const ALL_CONTEXTS: [KeyContext; 9] = [
+const ALL_CONTEXTS: [KeyContext; 10] = [
     KeyContext::Browse,
     KeyContext::Search,
     KeyContext::Rename,
@@ -21,6 +22,7 @@ const ALL_CONTEXTS: [KeyContext; 9] = [
     KeyContext::Help,
     KeyContext::CopyMenu,
     KeyContext::KillConfirmation,
+    KeyContext::PlanApproval,
 ];
 
 fn press(app: &mut App, code: KeyCode) {
@@ -110,6 +112,13 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
                 pid: 2,
                 process_start_time: "t".into(),
                 subagent_type: None,
+            }));
+        }
+        KeyContext::PlanApproval => {
+            app.open_overlay(Overlay::PlanApproval(DisplayedRequest {
+                session_id: "s2".into(),
+                tool_use_id: "t".into(),
+                attention: Attention::NeedsPlan,
             }));
         }
     }

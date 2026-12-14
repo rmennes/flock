@@ -12,6 +12,7 @@ mod help_popup;
 mod history_view;
 mod layout;
 mod pending_request_view;
+mod plan_approval;
 mod popup;
 mod search_bar;
 mod session_table;
@@ -54,6 +55,9 @@ pub(crate) fn render(frame: &mut Frame, app: &App) {
     }
     if app.is_copy_menu_open() {
         copy_menu::render(frame, app);
+    }
+    if app.is_plan_approval_open() {
+        plan_approval::render(frame);
     }
     if app.is_help_open() {
         help_popup::render(frame, app);
