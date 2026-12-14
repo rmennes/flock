@@ -107,7 +107,7 @@ impl TreeBuilder {
             return;
         };
         let is_followed_by_earlier_line = parent.is_none() && self.has_earlier_line;
-        for (position, &subagent_index) in siblings.iter().rev().enumerate() {
+        for (position, &subagent_index) in siblings.iter().enumerate() {
             let is_last = position + 1 == siblings.len() && !is_followed_by_earlier_line;
             let row = self.session_row + 1 + self.lines.len();
             self.lines.push(TreeLine {
@@ -129,15 +129,28 @@ impl TreeBuilder {
     }
 }
 
+/// Siblings are ordered running first, then newest first. A subagent that is itself finished
+/// but spawned a running one counts as running, so the live work is never buried.
+///
 /// Subagents whose parent is unknown or not shown hang off the session.
 fn children_by_parent(
     subagents: &[Subagent],
     is_shown: &[bool],
 ) -> HashMap<Option<usize>, Vec<usize>> {
+    let is_running = with_ancestors(
+        subagents,
+        subagents
+            .iter()
+            .map(|subagent| subagent.is_running)
+            .collect(),
+    );
     let mut children: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
-    for index in (0..subagents.len()).filter(|&index| is_shown[index]) {
+    for index in (0..subagents.len()).rev().filter(|&index| is_shown[index]) {
         let parent = parent_index(subagents, index).filter(|&parent| is_shown[parent]);
         children.entry(parent).or_default().push(index);
+    }
+    for siblings in children.values_mut() {
+        siblings.sort_by_key(|&index| !is_running[index]);
     }
     children
 }
@@ -295,6 +308,54 @@ mod tests {
         let lines = rendered(&subagents, &[true; 3], 0);
 
         assert_eq!(lines, ["├─ third", "├─ second", "└─ first"]);
+    }
+
+    #[test]
+    fn running_siblings_are_drawn_above_finished_ones() {
+        let subagents = vec![
+            subagent("live_old", true, 1),
+            subagent("done_new", false, 2),
+            subagent("live_new", true, 3),
+            subagent("done_newest", false, 4),
+        ];
+
+        let lines = rendered(&subagents, &[true; 4], 0);
+
+        assert_eq!(
+            lines,
+            [
+                "├─ live_new",
+                "├─ live_old",
+                "├─ done_newest",
+                "└─ done_new"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_finished_parent_of_a_running_subagent_is_drawn_among_the_running_ones() {
+        let subagents = vec![
+            subagent("planner", false, 1),
+            spawned_by("planner", subagent("worker", true, 2)),
+            subagent("done", false, 3),
+        ];
+
+        let lines = rendered(&subagents, &[true; 3], 0);
+
+        assert_eq!(lines, ["├─ planner", "│  └─ worker", "└─ done"]);
+    }
+
+    #[test]
+    fn running_children_are_drawn_above_finished_ones_under_their_parent() {
+        let subagents = vec![
+            subagent("planner", true, 1),
+            spawned_by("planner", subagent("live", true, 2)),
+            spawned_by("planner", subagent("done", false, 3)),
+        ];
+
+        let lines = rendered(&subagents, &[true; 3], 0);
+
+        assert_eq!(lines, ["└─ planner", "   ├─ live", "   └─ done"]);
     }
 
     #[test]
