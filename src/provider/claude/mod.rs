@@ -42,7 +42,7 @@ use discovery::{DiscoveredSession, LiveSession, locate_transcript, read_session_
 use liveness::{ProcessIdentity, ProcessStartTimes};
 use locations::LocationCache;
 use session_file::SessionFile;
-use settings::SessionSettings;
+use settings::{SessionSettings, SettingsCache};
 use subagents::SessionSubagents;
 use transcript::{TranscriptSummary, TranscriptTail};
 
@@ -59,6 +59,7 @@ pub(crate) struct ClaudeProvider {
     transcripts_by_session_id: HashMap<String, TranscriptTail>,
     subagents_by_session_id: HashMap<String, SessionSubagents>,
     locations: LocationCache,
+    settings: SettingsCache,
 }
 
 impl ClaudeProvider {
@@ -82,6 +83,7 @@ impl ClaudeProvider {
             transcripts_by_session_id: HashMap::new(),
             subagents_by_session_id: HashMap::new(),
             locations: LocationCache::default(),
+            settings: SettingsCache::default(),
         }
     }
 
@@ -138,7 +140,8 @@ impl ClaudeProvider {
         if discovered.is_empty() {
             return Ok(Vec::new());
         }
-        let start_times = ProcessStartTimes::of_running_processes()?;
+        let pids: Vec<u32> = discovered.iter().map(|session| session.file.pid).collect();
+        let start_times = ProcessStartTimes::of_processes(&pids)?;
         Ok(discovered
             .into_iter()
             .filter_map(|session| {
@@ -179,10 +182,8 @@ impl ClaudeProvider {
             format!("no list price known for model {model}, so the cost is not estimated")
         }));
         let settings = recorded_or(
-            settings::read_session_settings(
-                &live.discovered.config_root,
-                &live.discovered.file.cwd,
-            ),
+            self.settings
+                .read_session_settings(&live.discovered.config_root, &live.discovered.file.cwd),
             SessionSettings::default(),
             "reading Claude Code settings",
             &mut problems,
