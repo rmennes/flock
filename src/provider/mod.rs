@@ -7,7 +7,7 @@ use anyhow::Context;
 use crate::model::{self, Session};
 
 /// A source of live sessions for one kind of agent.
-pub trait Provider {
+pub trait Provider: Send {
     fn name(&self) -> &'static str;
 
     /// Returns every session this provider currently sees. Called once per tick, so

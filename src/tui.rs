@@ -9,10 +9,11 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
 use crate::actions::ActionRequest;
-use crate::app::{App, DecisionRequest, JumpRequest, KillRequest};
+use crate::app::{App, CollectionRequest, DecisionRequest, JumpRequest, KillRequest};
 use crate::history::{self, ResolvedTranscript};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
+use crate::model::Session;
 use crate::notify::PendingNotification;
 use crate::ui;
 
@@ -31,6 +32,7 @@ enum LoopEvent {
     KillFinished(KillRequest, anyhow::Result<()>),
     ActionFinished(ActionRequest, anyhow::Result<()>),
     HistoryResolved(Vec<ResolvedTranscript>),
+    SessionsCollected(anyhow::Result<Vec<Session>>),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -90,7 +92,8 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
     let mut next_refresh = Instant::now();
     while !app.should_quit() {
         if Instant::now() >= next_refresh {
-            app.refresh();
+            app.request_refresh();
+            dispatch_requests(app, &sender);
             next_refresh = Instant::now() + TICK;
         }
         let frame_area = terminal
@@ -106,6 +109,9 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
 }
 
 fn dispatch_requests(app: &mut App, sender: &Sender<LoopEvent>) {
+    if let Some(request) = app.take_collection_request() {
+        collect_in_background(request, sender.clone());
+    }
     if let Some(request) = app.take_jump_request() {
         run_jump_in_background(request, sender.clone());
     }
@@ -127,6 +133,13 @@ fn dispatch_requests(app: &mut App, sender: &Sender<LoopEvent>) {
     if let Some(request) = app.take_action_request() {
         run_action_in_background(request, sender.clone());
     }
+}
+
+/// Reading processes and transcripts takes a while, so the UI keeps drawing meanwhile.
+fn collect_in_background(request: CollectionRequest, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        send_to_loop(&sender, LoopEvent::SessionsCollected(request.collect()));
+    });
 }
 
 /// Adapters run external commands, several for Rex, so the UI keeps drawing meanwhile.
@@ -191,6 +204,7 @@ fn handle_next_event(
         Ok(LoopEvent::KillFinished(request, result)) => app.finish_kill(&request, result),
         Ok(LoopEvent::ActionFinished(request, result)) => app.finish_action(&request, result),
         Ok(LoopEvent::HistoryResolved(chunk)) => app.apply_history_chunk(chunk),
+        Ok(LoopEvent::SessionsCollected(result)) => app.finish_collection(result),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)
@@ -380,6 +394,23 @@ mod tests {
             status.message,
             "jump to a failed: no window found for this session"
         );
+    }
+
+    #[test]
+    fn a_requested_refresh_collects_in_the_background_and_reports_back() {
+        let session = Session {
+            name: "a".into(),
+            ..Session::default()
+        };
+        let mut app = App::new(vec![Box::new(FixedProvider(vec![session]))]);
+        app.request_refresh();
+        let (sender, events) = mpsc::channel();
+
+        dispatch_requests(&mut app, &sender);
+        handle_next_event(&mut app, &events, Instant::now() + Duration::from_secs(5))
+            .expect("collection result arrives");
+
+        assert_eq!(app.sessions().len(), 1);
     }
 
     #[test]

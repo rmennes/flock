@@ -17,6 +17,7 @@ mod observed_cost;
 mod panel_visibility;
 mod plan_approval;
 mod prompt_answers;
+mod refresh;
 mod rows;
 mod search_bar;
 mod selection;
@@ -39,13 +40,13 @@ pub(crate) use kill::KillRequest;
 pub(crate) use panel_visibility::{Panel, PanelVisibility};
 pub(crate) use plan_approval::PlanOption;
 pub(crate) use prompt_answers::DecisionRequest;
+pub(crate) use refresh::CollectionRequest;
 pub(crate) use rows::{Fold, GroupRow, SessionRow, SubagentRow, TableRow};
 pub(crate) use sorting::{SortColumn, SortDirection, SortOrder};
 pub(crate) use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -54,7 +55,6 @@ use crate::cost_ledger::CostLedger;
 use crate::marks::MarksStore;
 use crate::model::Session;
 use crate::notify::Notifier;
-use crate::provider;
 use crate::provider::Provider;
 use crate::search::{Searcher, SessionMatch};
 use crate::seen::SeenStore;
@@ -67,7 +67,7 @@ use mode::{Mode, Overlay};
 use selection::RowIdentity;
 
 pub struct App {
-    providers: Vec<Box<dyn Provider>>,
+    providers: refresh::SharedProviders,
     sessions: Vec<Session>,
     home: Option<PathBuf>,
     searcher: Searcher,
@@ -91,6 +91,7 @@ pub struct App {
     help_scroll: help_scroll::HelpScroll,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
+    requested_collection: Option<CollectionRequest>,
     in_flight: InFlightWork,
     history: HistoryState,
     diagnostics: Diagnostics,
@@ -113,7 +114,7 @@ impl App {
     pub fn new(providers: Vec<Box<dyn Provider>>) -> Self {
         let home = dirs::home_dir();
         Self {
-            providers,
+            providers: refresh::share(providers),
             sessions: Vec::new(),
             searcher: Searcher::new(home.clone()),
             home,
@@ -131,6 +132,7 @@ impl App {
             token_rates: TokenRateHistory::default(),
             open_command: None,
             requested_action: None,
+            requested_collection: None,
             in_flight: InFlightWork::default(),
             history: HistoryState::default(),
             viewport: Viewport::default(),
@@ -192,37 +194,10 @@ impl App {
         self
     }
 
-    /// Re-collects sessions from every provider. On failure the previous sessions stay on
-    /// screen and the error is kept for the footer. The selection follows the selected
-    /// session to its new position; if it ended, the row at the same position is selected
-    /// and the detail view, if open, closes.
-    pub fn refresh(&mut self) {
-        let selected = self.selected_row_identity();
-        match provider::collect_all(&mut self.providers) {
-            Ok(sessions) => {
-                self.sessions = sessions;
-                self.apply_nicknames();
-                self.seed_seen_store_on_first_run();
-                self.mark_unread_sessions();
-                self.record_observed_cost();
-                self.resolve_repositories();
-                self.diagnostics.refresh_error = None;
-                let now = Instant::now();
-                self.token_rates.record(&self.sessions, now);
-                if let Some(notifier) = self.notifier.as_mut() {
-                    notifier.observe(&self.sessions, now);
-                }
-            }
-            Err(error) => self.diagnostics.refresh_error = Some(format!("{error:#}")),
-        }
-        self.rebuild_rows_keeping_selection(selected);
-        self.close_detail_view_if_its_session_ended();
-    }
-
     /// Paths whose changes mean the sessions should be refreshed right away.
     pub fn watch_paths(&self) -> anyhow::Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
-        for provider in &self.providers {
+        for provider in refresh::lock(&self.providers).iter() {
             paths.extend(provider.watch_paths()?);
         }
         Ok(paths)
