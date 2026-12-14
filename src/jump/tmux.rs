@@ -16,6 +16,15 @@ pub(super) fn send_key(pane: &str, key: PromptKey) -> anyhow::Result<()> {
     send_key_command(pane, key).run_and_wait()
 }
 
+/// The visible screen only: the plan dialog is always on it while it waits.
+pub(super) fn capture_screen(pane: &str) -> anyhow::Result<String> {
+    capture_command(pane).run_for_stdout()
+}
+
+fn capture_command(pane: &str) -> CommandLine {
+    CommandLine::new("tmux", ["capture-pane", "-p", "-t", pane])
+}
+
 fn send_key_command(pane: &str, key: PromptKey) -> CommandLine {
     CommandLine::new("tmux", ["send-keys", "-t", pane, key.tmux_name()])
 }
@@ -48,6 +57,14 @@ mod tests {
         assert_eq!(
             send_key_command("%3", PromptKey::Deny).to_string(),
             "tmux send-keys -t %3 Escape"
+        );
+    }
+
+    #[test]
+    fn capture_command_prints_the_panes_screen() {
+        assert_eq!(
+            capture_command("%3").to_string(),
+            "tmux capture-pane -p -t %3"
         );
     }
 

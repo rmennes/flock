@@ -10,6 +10,7 @@ use super::RowCapability::{
     OpenPullRequest, Pin, Rename, UseLiveSession,
 };
 use super::{Action, Binding, Key};
+use crate::app::plan_approval::PlanOption;
 
 const fn key(code: KeyCode) -> Key {
     Key {
@@ -98,10 +99,13 @@ const KILL_FROM_SUBAGENT_ROW: Binding = bind("x", &[typed('x')], Action::AskToKi
     .footer("x kill session")
     .when(SelectedRowCan(KillViaSubagent));
 const ALLOW_PROMPT: Binding = bind("a", &[typed('a')], Action::AllowPrompt)
-    .described(Sessions, "allow a permission prompt once")
+    .described(
+        Sessions,
+        "allow a permission prompt once; on a plan, choose how to approve it",
+    )
     .when(NeedsPromptAnswers);
 const DENY_PROMPT: Binding = bind("D", &[typed('D')], Action::DenyPrompt)
-    .described(Sessions, "deny a permission prompt")
+    .described(Sessions, "deny a permission prompt; on a plan, cancel it")
     .when(NeedsPromptAnswers);
 
 pub(super) const BROWSE: &[Binding] = &[
@@ -306,6 +310,37 @@ pub(super) const COPY_MENU: &[Binding] = &[bind(
     Action::CloseOverlay,
 )
 .described(Other, "close the menu")];
+
+pub(super) const PLAN_APPROVAL: &[Binding] = &[
+    bind(
+        "↑/↓  j/k",
+        &[DOWN, typed('j')],
+        Action::MovePlanSelectionDown,
+    )
+    .described(Other, "move the highlight"),
+    bind("↑/↓  j/k", &[UP, typed('k')], Action::MovePlanSelectionUp),
+    bind("enter", &[ENTER], Action::ConfirmPlanSelection)
+        .described(Other, "pick the highlighted option"),
+    bind(
+        "1",
+        &[typed('1')],
+        Action::ChoosePlanOption(PlanOption::ApproveManually),
+    )
+    .described(Other, "approve the plan and review each edit"),
+    bind(
+        "2",
+        &[typed('2')],
+        Action::ChoosePlanOption(PlanOption::ApproveWithAutoMode),
+    )
+    .described(Other, "approve the plan and use auto mode"),
+    bind(
+        "3",
+        &[typed('3')],
+        Action::ChoosePlanOption(PlanOption::Decline),
+    )
+    .described(Other, "decline the plan and keep planning"),
+    bind("esc", &[ESC], Action::CloseOverlay).described(Other, "close without sending anything"),
+];
 
 pub(super) const KILL_CONFIRMATION: &[Binding] = &[bind("y", &[typed('y')], Action::ConfirmKill)
     .described(Other, "kill the session; any other key cancels")];

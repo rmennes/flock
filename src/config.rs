@@ -451,6 +451,7 @@ mod tests {
             config.notify.on,
             [
                 NotifyState::Permission,
+                NotifyState::Plan,
                 NotifyState::Answer,
                 NotifyState::Error
             ]
@@ -482,7 +483,7 @@ mod tests {
 
         assert!(message.contains("`notify.on`"), "{message}");
         assert!(
-            message.contains("permission, answer, error, finished"),
+            message.contains("permission, plan, answer, error, finished"),
             "{message}"
         );
     }

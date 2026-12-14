@@ -3,20 +3,26 @@
 
 use std::fmt;
 
-use crate::jump::PromptKey;
-use crate::model::{Attention, Session};
+use crate::jump::{PlanChoice, PromptKey, approve_plan, cancel_plan, send_prompt_key};
+use crate::model::{Attention, Location, Session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
     Deny,
+    /// Picks the plan dialog option that matches the choice, wherever the host numbers it.
+    ApprovePlan(PlanChoice),
+    /// Escape on the plan dialog: the agent stays in plan mode.
+    CancelPlan,
 }
 
 impl Decision {
-    pub fn prompt_key(self) -> PromptKey {
+    pub fn send(self, location: &Location) -> anyhow::Result<()> {
         match self {
-            Self::Allow => PromptKey::AllowOnce,
-            Self::Deny => PromptKey::Deny,
+            Self::Allow => send_prompt_key(location, PromptKey::AllowOnce),
+            Self::Deny => send_prompt_key(location, PromptKey::Deny),
+            Self::ApprovePlan(choice) => approve_plan(location, choice),
+            Self::CancelPlan => cancel_plan(location),
         }
     }
 
@@ -24,6 +30,8 @@ impl Decision {
         match self {
             Self::Allow => "allow",
             Self::Deny => "deny",
+            Self::ApprovePlan(_) => "approve plan",
+            Self::CancelPlan => "cancel plan",
         }
     }
 
@@ -31,6 +39,8 @@ impl Decision {
         match self {
             Self::Allow => "allowed",
             Self::Deny => "denied",
+            Self::ApprovePlan(_) => "approved the plan of",
+            Self::CancelPlan => "cancelled the plan of",
         }
     }
 }
@@ -86,6 +96,13 @@ impl fmt::Display for Refusal {
 pub(crate) struct DisplayedRequest {
     pub session_id: String,
     pub tool_use_id: String,
+    pub attention: Attention,
+}
+
+impl DisplayedRequest {
+    pub(crate) fn is_plan(&self) -> bool {
+        self.attention == Attention::NeedsPlan
+    }
 }
 
 /// Checks that `decision` may be sent for what `session` shows right now.
@@ -94,7 +111,10 @@ pub(crate) fn check_displayed(
     visibility: RequestVisibility,
     decision: Decision,
 ) -> Result<DisplayedRequest, Refusal> {
-    if session.attention != Attention::NeedsPermission {
+    if !matches!(
+        session.attention,
+        Attention::NeedsPermission | Attention::NeedsPlan
+    ) {
         return Err(Refusal::NotWaitingForPermission);
     }
     if !session.location.supports_prompt_keys() {
@@ -116,6 +136,7 @@ pub(crate) fn check_displayed(
     Ok(DisplayedRequest {
         session_id: session.session_id.clone(),
         tool_use_id: request.tool_use_id.clone(),
+        attention: session.attention,
     })
 }
 
@@ -126,7 +147,7 @@ pub(crate) fn check_unchanged(
     displayed: &DisplayedRequest,
 ) -> Result<(), Refusal> {
     let still_waiting_on_it = session.is_some_and(|session| {
-        session.attention == Attention::NeedsPermission
+        session.attention == displayed.attention
             && session
                 .pending_requests
                 .single()
@@ -146,18 +167,33 @@ pub(crate) fn footer_hints(
     deny: Result<DisplayedRequest, Refusal>,
 ) -> Option<String> {
     match (allow, deny) {
-        (Ok(_), Ok(_)) => Some("a allow  D deny".to_owned()),
-        (Ok(_), Err(refusal)) => Some(format!("a allow  {refusal}")),
-        (Err(refusal), Ok(_)) => Some(format!("D deny  {refusal}")),
+        (Ok(allow), Ok(_)) => Some(format!("{}  {}", allow_hint(&allow), deny_hint(&allow))),
+        (Ok(allow), Err(refusal)) => Some(format!("{}  {refusal}", allow_hint(&allow))),
+        (Err(refusal), Ok(deny)) => Some(format!("{}  {refusal}", deny_hint(&deny))),
         (Err(refusal), Err(_)) if refusal.is_irrelevant() => None,
         (Err(refusal), Err(_)) => Some(refusal.to_string()),
+    }
+}
+
+fn allow_hint(displayed: &DisplayedRequest) -> &'static str {
+    if displayed.is_plan() {
+        "a approve plan"
+    } else {
+        "a allow"
+    }
+}
+
+fn deny_hint(displayed: &DisplayedRequest) -> &'static str {
+    if displayed.is_plan() {
+        "D cancel plan"
+    } else {
+        "D deny"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Location;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
     const ON_SCREEN: RequestVisibility = RequestVisibility::Visible;
@@ -190,6 +226,7 @@ mod tests {
         DisplayedRequest {
             session_id: "s1".into(),
             tool_use_id: tool_use_id.into(),
+            attention: Attention::NeedsPermission,
         }
     }
 
@@ -217,6 +254,65 @@ mod tests {
         assert_eq!(
             check_displayed(&session, ON_SCREEN, Decision::Deny),
             Err(Refusal::NotWaitingForPermission)
+        );
+    }
+
+    fn plan_session() -> Session {
+        Session {
+            attention: Attention::NeedsPlan,
+            ..session_waiting_on("t1")
+        }
+    }
+
+    #[test]
+    fn a_plan_can_be_approved_and_cancelled_like_a_prompt() {
+        let session = plan_session();
+
+        for decision in [Decision::Allow, Decision::Deny] {
+            let displayed = check_displayed(&session, ON_SCREEN, decision).expect("answerable");
+            assert!(displayed.is_plan());
+        }
+    }
+
+    #[test]
+    fn a_plan_in_an_unsupported_terminal_is_refused() {
+        let session = Session {
+            location: Location::ITerm {
+                tty: "/dev/ttys001".into(),
+            },
+            ..plan_session()
+        };
+
+        assert_eq!(
+            check_displayed(&session, ON_SCREEN, Decision::Allow),
+            Err(Refusal::UnsupportedTerminal)
+        );
+    }
+
+    #[test]
+    fn a_plan_that_became_a_permission_prompt_is_not_the_one_displayed() {
+        let displayed =
+            check_displayed(&plan_session(), ON_SCREEN, Decision::Allow).expect("answerable");
+        let now_a_prompt = Session {
+            attention: Attention::NeedsPermission,
+            ..session_waiting_on("t1")
+        };
+
+        assert_eq!(
+            check_unchanged(Some(&now_a_prompt), &displayed),
+            Err(Refusal::RequestChanged)
+        );
+        assert_eq!(check_unchanged(Some(&plan_session()), &displayed), Ok(()));
+    }
+
+    #[test]
+    fn the_footer_names_the_plan_answers() {
+        let displayed =
+            check_displayed(&plan_session(), ON_SCREEN, Decision::Allow).expect("answerable");
+
+        assert_eq!(
+            footer_hints(Ok(displayed.clone()), Ok(displayed)).as_deref(),
+            Some("a approve plan  D cancel plan")
         );
     }
 
@@ -397,9 +493,14 @@ mod tests {
     }
 
     #[test]
-    fn each_decision_maps_to_its_prompt_key_and_wording() {
-        assert_eq!(Decision::Allow.prompt_key(), PromptKey::AllowOnce);
-        assert_eq!(Decision::Deny.prompt_key(), PromptKey::Deny);
+    fn each_decision_has_its_wording() {
+        assert_eq!(
+            (
+                Decision::ApprovePlan(PlanChoice::UseAutoMode).verb(),
+                Decision::CancelPlan.past_tense()
+            ),
+            ("approve plan", "cancelled the plan of")
+        );
         assert_eq!(
             (Decision::Allow.verb(), Decision::Allow.past_tense()),
             ("allow", "allowed")

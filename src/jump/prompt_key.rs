@@ -1,29 +1,35 @@
-use anyhow::bail;
+use anyhow::{Context, bail};
 
+use super::plan_dialog::{self, PlanChoice};
 use super::{cmux, rex, tmux};
 use crate::model::Location;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromptKey {
+pub(crate) enum PromptKey {
     /// "Yes", the first option of the prompt; never "don't ask again" or "allow all edits".
     AllowOnce,
+    /// The option with this number, 1 to 9.
+    Option(u8),
     /// Escape rejects the prompt and stops the turn.
     Deny,
 }
 
+const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
 impl PromptKey {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::AllowOnce => "1",
+            Self::AllowOnce => DIGITS[0],
+            Self::Option(number) => DIGITS[usize::from(number.clamp(1, 9)) - 1],
             Self::Deny => "escape",
         }
     }
 
     /// tmux key names are case-sensitive and know `Escape`, not `escape`.
-    pub fn tmux_name(self) -> &'static str {
+    pub(crate) fn tmux_name(self) -> &'static str {
         match self {
-            Self::AllowOnce => "1",
             Self::Deny => "Escape",
+            Self::AllowOnce | Self::Option(_) => self.name(),
         }
     }
 }
@@ -41,6 +47,36 @@ pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Re
     }
 }
 
+fn capture_screen(location: &Location) -> anyhow::Result<String> {
+    match location {
+        Location::Rex { block_id } => rex::capture_screen(block_id),
+        Location::Cmux { workspace_id } => cmux::capture_screen(workspace_id),
+        Location::Tmux { pane } => tmux::capture_screen(pane),
+        Location::JetBrains { .. }
+        | Location::ITerm { .. }
+        | Location::App { .. }
+        | Location::Unknown => bail!("reading the screen is not supported for this terminal"),
+    }
+}
+
+/// Presses the number of the dialog option that approves the plan the way `choice` says,
+/// found by reading the dialog off the screen. Nothing is sent when it is not there.
+pub(crate) fn approve_plan(location: &Location, choice: PlanChoice) -> anyhow::Result<()> {
+    let screen = capture_screen(location).context("reading the terminal screen")?;
+    let number = plan_dialog::option_number(&screen, choice)?;
+    send_prompt_key(location, PromptKey::Option(number))
+}
+
+/// Escape closes the plan dialog and leaves the agent in plan mode. Nothing is sent when
+/// the dialog is not on screen, so a key never lands in another prompt.
+pub(crate) fn cancel_plan(location: &Location) -> anyhow::Result<()> {
+    let screen = capture_screen(location).context("reading the terminal screen")?;
+    if !plan_dialog::is_plan_dialog(&screen) {
+        return Err(plan_dialog::PlanDialogError::NotShowing.into());
+    }
+    send_prompt_key(location, PromptKey::Deny)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,6 +85,28 @@ mod tests {
     fn tmux_names_escape_with_a_capital() {
         assert_eq!(PromptKey::Deny.tmux_name(), "Escape");
         assert_eq!(PromptKey::AllowOnce.tmux_name(), "1");
+    }
+
+    #[test]
+    fn option_keys_are_their_digit() {
+        assert_eq!(PromptKey::Option(2).name(), "2");
+        assert_eq!(PromptKey::Option(2).tmux_name(), "2");
+    }
+
+    #[test]
+    fn approving_a_plan_in_an_unsupported_host_sends_nothing() {
+        let error =
+            approve_plan(&Location::Unknown, PlanChoice::UseAutoMode).expect_err("unsupported");
+
+        assert_eq!(
+            format!("{error:#}"),
+            "reading the terminal screen: reading the screen is not supported for this terminal"
+        );
+    }
+
+    #[test]
+    fn cancelling_a_plan_in_an_unsupported_host_sends_nothing() {
+        assert!(cancel_plan(&Location::Unknown).is_err());
     }
 
     #[test]

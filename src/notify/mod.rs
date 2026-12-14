@@ -17,6 +17,7 @@ pub(crate) use planner::{Notification, NotificationPlanner};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifyState {
     Permission,
+    Plan,
     Answer,
     Error,
     Finished,
@@ -25,6 +26,7 @@ pub enum NotifyState {
 impl NamedChoice for NotifyState {
     const ALL: &'static [Self] = &[
         NotifyState::Permission,
+        NotifyState::Plan,
         NotifyState::Answer,
         NotifyState::Error,
         NotifyState::Finished,
@@ -33,6 +35,7 @@ impl NamedChoice for NotifyState {
     fn name(self) -> &'static str {
         match self {
             NotifyState::Permission => "permission",
+            NotifyState::Plan => "plan",
             NotifyState::Answer => "answer",
             NotifyState::Error => "error",
             NotifyState::Finished => "finished",
@@ -44,6 +47,7 @@ impl NotifyState {
     fn of(attention: Attention) -> Option<Self> {
         match attention {
             Attention::NeedsPermission => Some(NotifyState::Permission),
+            Attention::NeedsPlan => Some(NotifyState::Plan),
             Attention::NeedsAnswer => Some(NotifyState::Answer),
             Attention::Errored => Some(NotifyState::Error),
             Attention::Unread => Some(NotifyState::Finished),
@@ -54,6 +58,7 @@ impl NotifyState {
     fn description(self) -> &'static str {
         match self {
             NotifyState::Permission => "needs permission",
+            NotifyState::Plan => "plan ready",
             NotifyState::Answer => "needs an answer",
             NotifyState::Error => "errored",
             NotifyState::Finished => "finished",
@@ -76,6 +81,7 @@ impl Default for NotifyConfig {
             enabled: false,
             on: vec![
                 NotifyState::Permission,
+                NotifyState::Plan,
                 NotifyState::Answer,
                 NotifyState::Error,
             ],

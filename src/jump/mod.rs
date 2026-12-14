@@ -5,6 +5,7 @@ mod command;
 mod iterm;
 mod jetbrains;
 mod locate;
+mod plan_dialog;
 mod prompt_key;
 mod rex;
 mod tmux;
@@ -16,7 +17,8 @@ use anyhow::bail;
 #[cfg(test)]
 pub(crate) use locate::Environment;
 pub(crate) use locate::{LiveProcessTable, ProcessTable, locate_in};
-pub(crate) use prompt_key::{PromptKey, send_prompt_key};
+pub(crate) use plan_dialog::PlanChoice;
+pub(crate) use prompt_key::{PromptKey, approve_plan, cancel_plan, send_prompt_key};
 
 use crate::model::Location;
 

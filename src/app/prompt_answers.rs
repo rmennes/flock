@@ -2,6 +2,8 @@
 
 use std::time::Instant;
 
+use super::mode::Overlay;
+use super::plan_approval::PlanApprovalPrompt;
 use super::{ActionStatusKind, App, Panel, TableRow};
 use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
 use crate::model::{Location, Session};
@@ -64,7 +66,17 @@ impl App {
             Ok(displayed) => displayed,
             Err(refusal) => return self.fail(refusal.to_string()),
         };
-        match self.reread_session_for(&displayed) {
+        match (displayed.is_plan(), decision) {
+            (true, Decision::Allow) => {
+                self.open_overlay(Overlay::PlanApproval(PlanApprovalPrompt::new(displayed)));
+            }
+            (true, _) => self.send_after_reread(Decision::CancelPlan, &displayed),
+            (false, _) => self.send_after_reread(decision, &displayed),
+        }
+    }
+
+    pub(super) fn send_after_reread(&mut self, decision: Decision, displayed: &DisplayedRequest) {
+        match self.reread_session_for(displayed) {
             Ok(session) => self.send_decision(decision, session),
             Err(message) => self.fail(message),
         }
@@ -136,8 +148,9 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
-    use crate::app::PanelVisibility;
     use crate::app::scripted_provider::ScriptedProvider;
+    use crate::app::{PanelVisibility, PlanOption};
+    use crate::jump::PlanChoice;
     use crate::model::Attention;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
     use crate::provider::Provider;
@@ -209,6 +222,232 @@ mod tests {
 
         let request = app.take_decision_request().expect("deny is requested");
         assert_eq!(request.decision, Decision::Deny);
+    }
+
+    fn plan_session() -> Session {
+        Session {
+            attention: Attention::NeedsPlan,
+            ..waiting_session(pending("t1", false))
+        }
+    }
+
+    fn plan_request(decision: Decision) -> DecisionRequest {
+        DecisionRequest {
+            session_name: "web".into(),
+            location: Location::Tmux { pane: "%1".into() },
+            decision,
+        }
+    }
+
+    #[test]
+    fn allow_on_a_plan_opens_the_choice_and_sends_nothing() {
+        let mut app = app_with_session(plan_session());
+
+        app.handle_key(press('a'));
+
+        assert!(app.is_plan_approval_open());
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn choosing_manual_approval_requests_that_option() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(press('1'));
+
+        assert!(!app.is_plan_approval_open());
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::ApprovePlan(
+                PlanChoice::ManuallyApproveEdits
+            )))
+        );
+    }
+
+    #[test]
+    fn choosing_auto_mode_requests_that_option() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(press('2'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::ApprovePlan(PlanChoice::UseAutoMode)))
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_plan_choice_without_sending() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert!(!app.is_plan_approval_open());
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    #[test]
+    fn other_keys_leave_the_plan_choice_open_and_send_nothing() {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+
+        app.handle_key(press('y'));
+        app.handle_key(press('x'));
+
+        assert!(app.is_plan_approval_open());
+        assert_eq!(app.take_decision_request(), None);
+    }
+
+    fn open_plan_choice() -> App {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+        app
+    }
+
+    fn arrow(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn the_choice_opens_on_manual_approval() {
+        let app = open_plan_choice();
+
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveManually)
+        );
+    }
+
+    #[test]
+    fn down_and_j_move_the_highlight_and_wrap_at_the_end() {
+        let mut app = open_plan_choice();
+
+        app.handle_key(arrow(KeyCode::Down));
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveWithAutoMode)
+        );
+        app.handle_key(press('j'));
+        assert_eq!(app.plan_option_selected(), Some(PlanOption::Decline));
+        app.handle_key(press('j'));
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveManually)
+        );
+    }
+
+    #[test]
+    fn up_and_k_move_the_highlight_and_wrap_at_the_start() {
+        let mut app = open_plan_choice();
+
+        app.handle_key(arrow(KeyCode::Up));
+        assert_eq!(app.plan_option_selected(), Some(PlanOption::Decline));
+        app.handle_key(press('k'));
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveWithAutoMode)
+        );
+    }
+
+    #[test]
+    fn enter_picks_the_highlighted_option() {
+        let cases = [
+            (0, Decision::ApprovePlan(PlanChoice::ManuallyApproveEdits)),
+            (1, Decision::ApprovePlan(PlanChoice::UseAutoMode)),
+            (2, Decision::CancelPlan),
+        ];
+
+        for (moves_down, expected) in cases {
+            let mut app = open_plan_choice();
+            for _ in 0..moves_down {
+                app.handle_key(press('j'));
+            }
+
+            app.handle_key(arrow(KeyCode::Enter));
+
+            assert_eq!(
+                app.take_decision_request(),
+                Some(plan_request(expected)),
+                "{moves_down} moves down"
+            );
+            assert!(!app.is_plan_approval_open());
+        }
+    }
+
+    #[test]
+    fn three_declines_the_plan_directly() {
+        let mut app = open_plan_choice();
+
+        app.handle_key(press('3'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::CancelPlan))
+        );
+    }
+
+    #[test]
+    fn a_digit_picks_its_option_whatever_is_highlighted() {
+        let mut app = open_plan_choice();
+        app.handle_key(press('j'));
+
+        app.handle_key(press('1'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::ApprovePlan(
+                PlanChoice::ManuallyApproveEdits
+            )))
+        );
+    }
+
+    #[test]
+    fn deny_on_a_plan_cancels_the_dialog() {
+        let mut app = app_with_session(plan_session());
+
+        app.handle_key(press('D'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::CancelPlan))
+        );
+    }
+
+    #[test]
+    fn a_plan_that_changed_while_the_choice_was_open_is_not_approved() {
+        let moved_on = Session {
+            attention: Attention::Working,
+            ..waiting_session(PendingRequests::None)
+        };
+        let mut app = app_showing(vec![vec![plan_session()], vec![moved_on]]);
+        app.handle_key(press('a'));
+
+        app.handle_key(press('2'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(status_message(&app), "request changed — review it");
+    }
+
+    #[test]
+    fn a_plan_in_an_unsupported_terminal_opens_no_choice() {
+        let in_iterm = Session {
+            location: Location::ITerm {
+                tty: "/dev/ttys001".into(),
+            },
+            ..plan_session()
+        };
+        let mut app = app_with_session(in_iterm);
+
+        app.handle_key(press('a'));
+
+        assert!(!app.is_plan_approval_open());
+        assert_eq!(
+            status_message(&app),
+            "can't answer prompts in this terminal · enter to jump"
+        );
     }
 
     #[test]

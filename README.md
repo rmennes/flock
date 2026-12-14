@@ -68,6 +68,8 @@ The `--json` output leaves out prompts, answers, shell commands and the pending 
 
 When a session waits on a permission prompt, the detail panel leads with what it asks for: the full Bash command with its working directory, the path and line counts of an edit, the URL of a web fetch, or the question and options of a question. A request from a subagent says so. When the transcript cannot tell which of several open tool calls is the prompt, flock says that instead of guessing. With the detail panel hidden (`3`), the footer shows a one-line summary.
 
+When an agent in plan mode finishes a plan, its session shows the `plan` state instead of `permission`, ranked just below permission prompts in the inbox. The detail panel leads with the plan in its own titled box ("Plan · ready for review") holding the first lines, with the usual session details below it; `tab` opens the full detail view with the whole plan in that box, a divider, then the details and chat, scrollable with the keys that view already has. Headings are shown bold and bullets as written. flock reads the plan from the tool call, or, for Claude Code versions that write it to a file, from the plan file in the config directory's `plans` folder that the transcript names; if that file can't be read the box says so. A very long plan is cut at a size cap and ends in `…`. flock shows a session as `plan` only when exactly one open tool call is the plan; otherwise it stays `permission`. With `allow_from_dashboard` on, `a` on a plan opens a small choice and `D` cancels the plan dialog; see [Answering permission prompts](#answering-permission-prompts).
+
 ### Keys
 
 | Key | Action |
@@ -86,7 +88,7 @@ When a session waits on a permission prompt, the detail panel leads with what it
 | `s` / `S` | Cycle the sort column / reverse it |
 | `1` `2` `3` | Show or hide the usage, context and detail panels |
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
-| `a` / `D` | Allow once / deny the selected session's permission prompt (needs `allow_from_dashboard`) |
+| `a` / `D` | Allow once / deny the selected session's permission prompt; on a plan, choose how to approve it / cancel it (needs `allow_from_dashboard`) |
 | `x` | Kill the selected session, after confirmation |
 | `p` | Pin or unpin the selected top-level row (a session in the flat and tree views, a group in the project and host views) |
 | `r` | Set a nickname for the selected session; an empty one clears it |
@@ -122,7 +124,7 @@ hide = ["usage"]         # start with these panels hidden: usage, context or det
 
 [notify]
 enabled = false          # notify when a session needs you while flock is not in focus
-on = ["permission", "answer", "error"]   # also: "finished" (needs track_unread)
+on = ["permission", "plan", "answer", "error"]   # also: "finished" (needs track_unread)
 after_secs = 10          # a session must stay in the state this long
 bell = false             # also ring the terminal bell
 command = ""             # custom command; empty uses the platform default
@@ -138,7 +140,7 @@ The number keys only change the current session; `[panels]` sets which panels st
 
 #### Notifications
 
-With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, waiting for an answer, or errored. A session counts as errored when its last turn ended on an API error, such as an overloaded or rate-limited reply, until you send a new prompt. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
+With `[notify] enabled = true`, flock sends a desktop notification when a session has needed you for `after_secs` seconds: waiting for permission, a plan ready for review, waiting for an answer, or errored. A session counts as errored when its last turn ended on an API error, such as an overloaded or rate-limited reply, until you send a new prompt. Add `"finished"` to `on` to be told about finished-and-unseen sessions too; that state only exists with `track_unread = true`.
 
 Notifications only come from a running flock; there is no background mode. Answering a session within the grace period means no notification, and a session notifies once per time it enters the state. Sessions that come due together share one notification, such as "3 sessions need you". Sessions already waiting when flock starts are not notified about.
 
@@ -152,13 +154,17 @@ With `allow_from_dashboard = true`, `a` allows and `D` denies the permission pro
 
 - `a` presses the first option of the prompt, "Yes", which allows that one call. It never picks "don't ask again" or "allow all edits".
 - `D` presses Escape, which rejects the prompt and stops the turn.
-- Both work only on a session row in the needs-permission state, running in Rex, tmux or cmux. Other terminals and apps show that they are not supported.
+- Both work only on a session row in the needs-permission or plan state, running in Rex, tmux or cmux. Other terminals and apps show that they are not supported.
 - flock must have identified exactly one pending call. With several pending, or none it can read, the keys do nothing and the footer suggests jumping instead.
 - The request must be on screen: in the detail panel or full detail view, or in the footer summary when the panel is hidden.
 - If the request was cut off at the size cap, `a` is refused until you open the full detail view with `tab`. `D` always works.
 - Just before sending, flock reads the session again. If it no longer waits on the request you saw, nothing is sent and the footer says `request changed — review it`.
 
 The `a allow  D deny` hints appear in the footer only while every guard passes.
+
+##### Plans
+
+A plan is answered differently, because the options of Claude Code's plan dialog differ by terminal, version and mode, and some of them widen what the agent may do. `a` on a `plan` session opens a choice with three options: "approve, manually approve edits" (highlighted when it opens), "approve, use auto mode" and "decline, keep planning". `↑`/`↓` or `j`/`k` move the highlight, `enter` picks the highlighted option, and `1`, `2` or `3` pick one directly. Nothing is sent until you pick; `esc` closes the choice without sending anything, which is different from decline. flock then reads the dialog off the terminal screen, finds the option with that wording and presses its number. If the dialog is not on screen, the option is missing (auto mode is not always offered) or the wording is ambiguous, nothing is sent and the footer says why. The options that bypass permissions or clear context are never offered or pressed. Decline, and `D` directly, press Escape, which closes the dialog and keeps the agent in plan mode, after checking that the plan dialog is the one on screen.
 
 #### Open and copy
 

@@ -32,6 +32,14 @@ pub enum RequestDetail {
         text: String,
         options: Vec<String>,
     },
+    /// The markdown plan of an `ExitPlanMode` call.
+    Plan {
+        text: String,
+    },
+    /// A plan that is waiting, whose text could not be found.
+    PlanUnavailable {
+        reason: String,
+    },
     /// Compact JSON of the input of a tool flock has no special view for.
     Raw(String),
 }
@@ -53,6 +61,16 @@ pub enum PendingRequests {
     Several {
         count: usize,
     },
+}
+
+pub(crate) const EXIT_PLAN_MODE_TOOL: &str = "ExitPlanMode";
+
+impl PendingRequest {
+    /// Whether the call hands a finished plan over for confirmation, whatever is known of
+    /// the plan's text.
+    pub fn is_plan(&self) -> bool {
+        self.tool_name == EXIT_PLAN_MODE_TOOL
+    }
 }
 
 impl PendingRequests {
@@ -99,6 +117,17 @@ mod tests {
         let requests = PendingRequests::from_candidates(vec![request("a")]);
 
         assert_eq!(requests.single(), Some(&request("a")));
+    }
+
+    #[test]
+    fn only_an_exit_plan_mode_call_is_a_plan() {
+        let plan = PendingRequest {
+            tool_name: EXIT_PLAN_MODE_TOOL.into(),
+            ..request("a")
+        };
+
+        assert!(plan.is_plan());
+        assert!(!request("b").is_plan());
     }
 
     #[test]

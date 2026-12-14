@@ -157,6 +157,77 @@ fn detail_panel_leads_with_the_request_a_session_waits_on() {
 }
 
 #[test]
+fn detail_panel_shows_the_first_lines_of_a_plan_ready_for_review() {
+    let mut app = app_with(vec![plan_session()]);
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(
+        &screen,
+        &[
+            "╭ Plan · ready for review · 1m",
+            "│ Add rate limiting to the public API",
+            "│ Context",
+            "tab opens the whole plan",
+        ],
+    );
+    assert!(!screen.contains("Risks"), "{screen}");
+}
+
+#[test]
+fn detail_view_shows_the_whole_plan() {
+    let mut app = app_with(vec![plan_session()]);
+    press(&mut app, KeyCode::Tab);
+
+    let screen = render_to_text(&mut app, Size::new(140, 60));
+
+    assert_shows(
+        &screen,
+        &[
+            "╭ Plan · ready for review · 1m",
+            "- Add a token-bucket limiter keyed by API key",
+            "Verification",
+            "Risks",
+            "Rollout starts in log-only mode",
+            "╰──",
+            "state   plan",
+        ],
+    );
+    assert!(!screen.contains("tab opens the whole plan"), "{screen}");
+    let block_end = line_containing(&screen, "╰──");
+    let divider = line_after(&screen, line_after(&screen, block_end));
+    assert!(
+        divider.contains("───") && !divider.contains('╰'),
+        "{screen}"
+    );
+}
+
+#[test]
+fn detail_view_scrolls_down_to_the_rest_of_a_long_plan() {
+    let mut app = app_with(vec![plan_session()]);
+    press(&mut app, KeyCode::Tab);
+    let top = render_to_text(&mut app, SMALL);
+
+    for _ in 0..15 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    let scrolled = render_to_text(&mut app, SMALL);
+
+    assert!(!top.contains("Risks"), "{top}");
+    assert!(scrolled.contains("Risks"), "{scrolled}");
+}
+
+#[test]
+fn footer_summarises_a_plan_while_the_detail_panel_is_hidden() {
+    let mut app = app_with(vec![plan_session()]);
+    press(&mut app, KeyCode::Char('3'));
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert_shows(&screen, &["plan: Add rate limiting to the public API"]);
+}
+
+#[test]
 fn copy_menu_lists_every_target_and_dims_the_ones_without_data() {
     let mut app = app_with(vec![named("one")]);
     press(&mut app, KeyCode::Char('y'));

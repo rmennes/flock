@@ -17,9 +17,11 @@ pub(super) const MEDIUM: Size = Size::new(140, 40);
 
 pub(super) const LARGE: Size = Size::new(200, 50);
 
-/// The demo sessions without the request block, so layout tests need not budget its rows.
+/// The demo sessions without the request block, so layout tests need not budget its rows. The
+/// plan session is left out because it exists only for its request.
 pub(super) fn demo_sessions_without_requests() -> Vec<Session> {
     let mut sessions = demo_sessions();
+    sessions.retain(|session| session.attention != Attention::NeedsPlan);
     for session in &mut sessions {
         session.pending_requests = PendingRequests::None;
     }
@@ -187,6 +189,13 @@ pub(super) fn select_row_matching(app: &mut App, is_wanted: impl Fn(&TableRow) -
         press(app, KeyCode::Char('j'));
     }
     panic!("no row matches");
+}
+
+pub(super) fn plan_session() -> Session {
+    demo_sessions()
+        .into_iter()
+        .find(|session| session.attention == Attention::NeedsPlan)
+        .expect("the demo has a session with a plan ready")
 }
 
 pub(super) fn permission_session() -> Session {

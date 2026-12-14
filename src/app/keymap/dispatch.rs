@@ -33,6 +33,10 @@ impl App {
             Action::ShowHelp => self.open_overlay(Overlay::Help),
             Action::CloseOverlay => self.close_overlay(),
             Action::ConfirmKill => self.confirm_kill(),
+            Action::ChoosePlanOption(option) => self.choose_plan_option(option),
+            Action::ConfirmPlanSelection => self.confirm_plan_selection(),
+            Action::MovePlanSelectionDown => self.move_plan_selection(1),
+            Action::MovePlanSelectionUp => self.move_plan_selection(-1),
             Action::MoveDown => self.move_cursor(Movement::Down),
             Action::MoveUp => self.move_cursor(Movement::Up),
             Action::PageDown => self.move_cursor(Movement::PageDown),
@@ -91,7 +95,11 @@ impl App {
                     self.copy_selected(target);
                 }
             }
-            KeyContext::Browse | KeyContext::Detail | KeyContext::History | KeyContext::Help => {}
+            KeyContext::Browse
+            | KeyContext::Detail
+            | KeyContext::History
+            | KeyContext::Help
+            | KeyContext::PlanApproval => {}
         }
     }
 

@@ -45,6 +45,30 @@ pub(super) fn send_key(block_id: &str, key: PromptKey) -> anyhow::Result<()> {
         .context("sending the key through Rex")
 }
 
+/// Scrollback is included, so the caller reads only the bottom of the text.
+pub(super) fn capture_screen(block_id: &str) -> anyhow::Result<String> {
+    let rex = rex_program();
+    let placement = inspect_placement(&rex, block_id)?;
+    capture_command(&rex, block_id, &placement)
+        .run_for_stdout()
+        .context("capturing the screen through Rex")
+}
+
+fn capture_command(rex: &str, block_id: &str, placement: &BlockPlacement) -> CommandLine {
+    rex_command(
+        rex,
+        &[
+            "block",
+            "capture",
+            "-b",
+            block_id,
+            "-s",
+            placement.session_id.as_str(),
+            "--trim",
+        ],
+    )
+}
+
 fn send_key_command(
     rex: &str,
     block_id: &str,
@@ -347,6 +371,23 @@ mod tests {
         assert_eq!(
             send_key_command("rex", "block:01a2", &unplaced_block(), PromptKey::AllowOnce),
             send_key_command("rex", "block:01a2", &placed_block(), PromptKey::AllowOnce)
+        );
+    }
+
+    #[test]
+    fn capture_command_reads_the_blocks_trimmed_screen_in_its_session() {
+        assert_eq!(
+            capture_command("rex", "block:01a2", &placed_block()).to_string(),
+            "rex --autostart=false block capture -b block:01a2 -s session:01a1 --trim"
+        );
+    }
+
+    #[test]
+    fn send_key_command_presses_the_chosen_option_number() {
+        assert_eq!(
+            send_key_command("rex", "block:01a2", &placed_block(), PromptKey::Option(2))
+                .to_string(),
+            "rex --autostart=false block send-key -b block:01a2 -s session:01a1 2"
         );
     }
 }

@@ -12,6 +12,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::App;
 use super::mode::{Mode, Overlay};
+use super::plan_approval::PlanOption;
 pub(crate) use availability::{Availability, RowCapability};
 pub(super) use dispatch::Movement;
 
@@ -27,6 +28,7 @@ pub(crate) enum KeyContext {
     Help,
     CopyMenu,
     KillConfirmation,
+    PlanApproval,
 }
 
 /// What a key does. Handled by one exhaustive match in `App::perform`.
@@ -36,6 +38,10 @@ pub(crate) enum Action {
     ShowHelp,
     CloseOverlay,
     ConfirmKill,
+    ChoosePlanOption(PlanOption),
+    ConfirmPlanSelection,
+    MovePlanSelectionDown,
+    MovePlanSelectionUp,
     MoveDown,
     MoveUp,
     PageDown,
@@ -150,6 +156,7 @@ pub(crate) fn bindings(context: KeyContext) -> &'static [Binding] {
         KeyContext::Help => tables::HELP,
         KeyContext::CopyMenu => tables::COPY_MENU,
         KeyContext::KillConfirmation => tables::KILL_CONFIRMATION,
+        KeyContext::PlanApproval => tables::PLAN_APPROVAL,
     }
 }
 
@@ -160,6 +167,7 @@ impl App {
             Some(Overlay::Help) => KeyContext::Help,
             Some(Overlay::CopyMenu) => KeyContext::CopyMenu,
             Some(Overlay::KillConfirmation(_)) => KeyContext::KillConfirmation,
+            Some(Overlay::PlanApproval(_)) => KeyContext::PlanApproval,
             None => self.mode_key_context(),
         }
     }
