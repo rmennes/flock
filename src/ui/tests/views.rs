@@ -25,7 +25,7 @@ fn tree_view_unfolds_running_subagents_and_folds_the_rest() {
                 "└─ +22 earlier",
                 "├─ ● code-reviewer",
                 "└─ ✓ Plan Design",
-                "   ├─ ✓ Explore Map",
+                "   ├─ ● Explore Read",
             ],
         );
         assert!(
