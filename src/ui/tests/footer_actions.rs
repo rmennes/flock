@@ -236,7 +236,7 @@ fn footer_offers_the_pull_request_only_when_the_session_has_one() {
 }
 
 #[test]
-fn allow_on_a_plan_shows_the_two_approval_choices() {
+fn allow_on_a_plan_shows_the_approval_choices_and_the_way_out() {
     let mut app = app_with(vec![demo_location_in_tmux(plan_session())]).allow_answering_prompts();
     press(&mut app, KeyCode::Char('a'));
 
@@ -248,10 +248,37 @@ fn allow_on_a_plan_shows_the_two_approval_choices() {
             "Approve plan",
             "1  approve, manually approve edits",
             "2  approve, use auto mode",
-            "esc  close, nothing is sent",
+            "3  decline, keep planning",
+            "esc closes, nothing is sent",
         ],
     );
     assert!(!screen.contains("bypass"), "{screen}");
+}
+
+#[test]
+fn the_highlight_marks_and_reverses_the_selected_choice() {
+    let mut app = app_with(vec![demo_location_in_tmux(plan_session())]).allow_answering_prompts();
+    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Char('j'));
+
+    let terminal = render_to_terminal(&mut app, MEDIUM);
+    let screen = screen_text(&terminal);
+
+    assert_shows(&screen, &["› 2  approve, use auto mode"]);
+    assert!(!screen.contains("› 1"), "{screen}");
+    let selected = position_in_row(&screen, "approve, use auto mode", "approve, use auto mode");
+    let unselected = position_in_row(&screen, "manually approve edits", "manually approve edits");
+    let buffer = terminal.backend().buffer();
+    assert!(
+        buffer[(selected.x, selected.y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    );
+    assert!(
+        !buffer[(unselected.x, unselected.y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    );
 }
 
 #[test]

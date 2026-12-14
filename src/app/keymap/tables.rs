@@ -10,6 +10,7 @@ use super::RowCapability::{
     OpenPullRequest, Pin, Rename, UseLiveSession,
 };
 use super::{Action, Binding, Key};
+use crate::app::plan_approval::PlanOption;
 
 const fn key(code: KeyCode) -> Key {
     Key {
@@ -311,10 +312,33 @@ pub(super) const COPY_MENU: &[Binding] = &[bind(
 .described(Other, "close the menu")];
 
 pub(super) const PLAN_APPROVAL: &[Binding] = &[
-    bind("1", &[typed('1')], Action::ApprovePlanManually)
-        .described(Other, "approve the plan and review each edit"),
-    bind("2", &[typed('2')], Action::ApprovePlanWithAutoMode)
-        .described(Other, "approve the plan and use auto mode"),
+    bind(
+        "↑/↓  j/k",
+        &[DOWN, typed('j')],
+        Action::MovePlanSelectionDown,
+    )
+    .described(Other, "move the highlight"),
+    bind("↑/↓  j/k", &[UP, typed('k')], Action::MovePlanSelectionUp),
+    bind("enter", &[ENTER], Action::ConfirmPlanSelection)
+        .described(Other, "pick the highlighted option"),
+    bind(
+        "1",
+        &[typed('1')],
+        Action::ChoosePlanOption(PlanOption::ApproveManually),
+    )
+    .described(Other, "approve the plan and review each edit"),
+    bind(
+        "2",
+        &[typed('2')],
+        Action::ChoosePlanOption(PlanOption::ApproveWithAutoMode),
+    )
+    .described(Other, "approve the plan and use auto mode"),
+    bind(
+        "3",
+        &[typed('3')],
+        Action::ChoosePlanOption(PlanOption::Decline),
+    )
+    .described(Other, "decline the plan and keep planning"),
     bind("esc", &[ESC], Action::CloseOverlay).described(Other, "close without sending anything"),
 ];
 

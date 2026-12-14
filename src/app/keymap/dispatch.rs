@@ -5,7 +5,6 @@ use super::super::{App, Panel};
 use super::{Action, KeyContext, action_for};
 use crate::actions::CopyTarget;
 use crate::approval::Decision;
-use crate::jump::PlanChoice;
 use crate::search::QueryInput;
 
 /// A cursor movement, which scrolls the detail view and moves the selection elsewhere.
@@ -34,8 +33,10 @@ impl App {
             Action::ShowHelp => self.open_overlay(Overlay::Help),
             Action::CloseOverlay => self.close_overlay(),
             Action::ConfirmKill => self.confirm_kill(),
-            Action::ApprovePlanManually => self.approve_plan(PlanChoice::ManuallyApproveEdits),
-            Action::ApprovePlanWithAutoMode => self.approve_plan(PlanChoice::UseAutoMode),
+            Action::ChoosePlanOption(option) => self.choose_plan_option(option),
+            Action::ConfirmPlanSelection => self.confirm_plan_selection(),
+            Action::MovePlanSelectionDown => self.move_plan_selection(1),
+            Action::MovePlanSelectionUp => self.move_plan_selection(-1),
             Action::MoveDown => self.move_cursor(Movement::Down),
             Action::MoveUp => self.move_cursor(Movement::Up),
             Action::PageDown => self.move_cursor(Movement::PageDown),

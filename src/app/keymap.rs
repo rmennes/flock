@@ -12,6 +12,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::App;
 use super::mode::{Mode, Overlay};
+use super::plan_approval::PlanOption;
 pub(crate) use availability::{Availability, RowCapability};
 pub(super) use dispatch::Movement;
 
@@ -37,8 +38,10 @@ pub(crate) enum Action {
     ShowHelp,
     CloseOverlay,
     ConfirmKill,
-    ApprovePlanManually,
-    ApprovePlanWithAutoMode,
+    ChoosePlanOption(PlanOption),
+    ConfirmPlanSelection,
+    MovePlanSelectionDown,
+    MovePlanSelectionUp,
     MoveDown,
     MoveUp,
     PageDown,

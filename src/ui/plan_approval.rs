@@ -1,23 +1,39 @@
 use ratatui::Frame;
-use ratatui::style::Stylize;
+use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use super::popup;
-use crate::jump::PlanChoice;
+use crate::app::PlanOption;
 
-pub(super) fn render(frame: &mut Frame) {
-    let lines = vec![
-        choice_line("1", PlanChoice::ManuallyApproveEdits),
-        choice_line("2", PlanChoice::UseAutoMode),
-        Line::from(" esc  close, nothing is sent".dim()),
-    ];
+const SELECTION_MARKER: &str = "› ";
+const NO_MARKER: &str = "  ";
+
+pub(super) fn render(frame: &mut Frame, selected: PlanOption) {
+    let mut lines: Vec<Line<'static>> = PlanOption::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, option)| option_line(index + 1, option, option == selected))
+        .collect();
+    lines.push(Line::from(
+        " ↑/↓ move · enter pick · esc closes, nothing is sent".dim(),
+    ));
     popup::render(frame, " Approve plan ", lines);
 }
 
-fn choice_line(key: &'static str, choice: PlanChoice) -> Line<'static> {
-    Line::from(vec![
-        Span::raw(" "),
-        format!("{key}  ").cyan(),
-        format!("approve, {}", choice.label()).into(),
-    ])
+fn option_line(number: usize, option: PlanOption, is_selected: bool) -> Line<'static> {
+    let marker = if is_selected {
+        SELECTION_MARKER
+    } else {
+        NO_MARKER
+    };
+    let line = Line::from(vec![
+        Span::raw(format!(" {marker}")),
+        format!("{number}  ").cyan(),
+        option.label().into(),
+    ]);
+    if is_selected {
+        line.style(Style::new().add_modifier(Modifier::REVERSED))
+    } else {
+        line
+    }
 }

@@ -6,6 +6,7 @@ use super::Availability::{HistoryFiltered, HistoryUnfiltered, SelectedRowCan};
 use super::RowCapability::{ExpandEarlierSubagents, Jump, Kill, KillViaSubagent};
 use super::{Action, Binding, Key, KeyContext, action_for, bindings};
 use crate::app::mode::Overlay;
+use crate::app::plan_approval::PlanApprovalPrompt;
 use crate::app::tests::{app_with, session, subagent};
 use crate::app::{App, KillRequest, Panel, ViewMode, Viewport};
 use crate::approval::DisplayedRequest;
@@ -115,11 +116,13 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
             }));
         }
         KeyContext::PlanApproval => {
-            app.open_overlay(Overlay::PlanApproval(DisplayedRequest {
-                session_id: "s2".into(),
-                tool_use_id: "t".into(),
-                attention: Attention::NeedsPlan,
-            }));
+            app.open_overlay(Overlay::PlanApproval(PlanApprovalPrompt::new(
+                DisplayedRequest {
+                    session_id: "s2".into(),
+                    tool_use_id: "t".into(),
+                    attention: Attention::NeedsPlan,
+                },
+            )));
         }
     }
     app

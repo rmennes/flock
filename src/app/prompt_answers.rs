@@ -3,9 +3,9 @@
 use std::time::Instant;
 
 use super::mode::Overlay;
+use super::plan_approval::PlanApprovalPrompt;
 use super::{ActionStatusKind, App, Panel, TableRow};
 use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
-use crate::jump::PlanChoice;
 use crate::model::{Location, Session};
 
 /// An answer the event loop should send off the UI thread, then report with
@@ -67,24 +67,15 @@ impl App {
             Err(refusal) => return self.fail(refusal.to_string()),
         };
         match (displayed.is_plan(), decision) {
-            (true, Decision::Allow) => self.open_overlay(Overlay::PlanApproval(displayed)),
+            (true, Decision::Allow) => {
+                self.open_overlay(Overlay::PlanApproval(PlanApprovalPrompt::new(displayed)));
+            }
             (true, _) => self.send_after_reread(Decision::CancelPlan, &displayed),
             (false, _) => self.send_after_reread(decision, &displayed),
         }
     }
 
-    pub(super) fn approve_plan(&mut self, choice: PlanChoice) {
-        let Some(displayed) = self.plan_approval().cloned() else {
-            return;
-        };
-        self.close_overlay();
-        if self.in_flight.is_sending_decision {
-            return;
-        }
-        self.send_after_reread(Decision::ApprovePlan(choice), &displayed);
-    }
-
-    fn send_after_reread(&mut self, decision: Decision, displayed: &DisplayedRequest) {
+    pub(super) fn send_after_reread(&mut self, decision: Decision, displayed: &DisplayedRequest) {
         match self.reread_session_for(displayed) {
             Ok(session) => self.send_decision(decision, session),
             Err(message) => self.fail(message),
@@ -157,8 +148,9 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
-    use crate::app::PanelVisibility;
     use crate::app::scripted_provider::ScriptedProvider;
+    use crate::app::{PanelVisibility, PlanOption};
+    use crate::jump::PlanChoice;
     use crate::model::Attention;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
     use crate::provider::Provider;
@@ -302,11 +294,114 @@ mod tests {
         let mut app = app_with_session(plan_session());
         app.handle_key(press('a'));
 
-        app.handle_key(press('3'));
         app.handle_key(press('y'));
+        app.handle_key(press('x'));
 
         assert!(app.is_plan_approval_open());
         assert_eq!(app.take_decision_request(), None);
+    }
+
+    fn open_plan_choice() -> App {
+        let mut app = app_with_session(plan_session());
+        app.handle_key(press('a'));
+        app
+    }
+
+    fn arrow(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn the_choice_opens_on_manual_approval() {
+        let app = open_plan_choice();
+
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveManually)
+        );
+    }
+
+    #[test]
+    fn down_and_j_move_the_highlight_and_wrap_at_the_end() {
+        let mut app = open_plan_choice();
+
+        app.handle_key(arrow(KeyCode::Down));
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveWithAutoMode)
+        );
+        app.handle_key(press('j'));
+        assert_eq!(app.plan_option_selected(), Some(PlanOption::Decline));
+        app.handle_key(press('j'));
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveManually)
+        );
+    }
+
+    #[test]
+    fn up_and_k_move_the_highlight_and_wrap_at_the_start() {
+        let mut app = open_plan_choice();
+
+        app.handle_key(arrow(KeyCode::Up));
+        assert_eq!(app.plan_option_selected(), Some(PlanOption::Decline));
+        app.handle_key(press('k'));
+        assert_eq!(
+            app.plan_option_selected(),
+            Some(PlanOption::ApproveWithAutoMode)
+        );
+    }
+
+    #[test]
+    fn enter_picks_the_highlighted_option() {
+        let cases = [
+            (0, Decision::ApprovePlan(PlanChoice::ManuallyApproveEdits)),
+            (1, Decision::ApprovePlan(PlanChoice::UseAutoMode)),
+            (2, Decision::CancelPlan),
+        ];
+
+        for (moves_down, expected) in cases {
+            let mut app = open_plan_choice();
+            for _ in 0..moves_down {
+                app.handle_key(press('j'));
+            }
+
+            app.handle_key(arrow(KeyCode::Enter));
+
+            assert_eq!(
+                app.take_decision_request(),
+                Some(plan_request(expected)),
+                "{moves_down} moves down"
+            );
+            assert!(!app.is_plan_approval_open());
+        }
+    }
+
+    #[test]
+    fn three_declines_the_plan_directly() {
+        let mut app = open_plan_choice();
+
+        app.handle_key(press('3'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::CancelPlan))
+        );
+    }
+
+    #[test]
+    fn a_digit_picks_its_option_whatever_is_highlighted() {
+        let mut app = open_plan_choice();
+        app.handle_key(press('j'));
+
+        app.handle_key(press('1'));
+
+        assert_eq!(
+            app.take_decision_request(),
+            Some(plan_request(Decision::ApprovePlan(
+                PlanChoice::ManuallyApproveEdits
+            )))
+        );
     }
 
     #[test]

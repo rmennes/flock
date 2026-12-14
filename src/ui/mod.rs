@@ -56,8 +56,8 @@ pub(crate) fn render(frame: &mut Frame, app: &App) {
     if app.is_copy_menu_open() {
         copy_menu::render(frame, app);
     }
-    if app.is_plan_approval_open() {
-        plan_approval::render(frame);
+    if let Some(selected) = app.plan_option_selected() {
+        plan_approval::render(frame, selected);
     }
     if app.is_help_open() {
         help_popup::render(frame, app);
