@@ -47,6 +47,7 @@ pub(crate) enum RequestVisibility {
 pub(crate) enum Refusal {
     NoSessionRowSelected,
     NotWaitingForPermission,
+    PlanNeedsTerminal,
     UnsupportedTerminal,
     RequestUnknown,
     RequestNotOnScreen,
@@ -69,6 +70,7 @@ impl fmt::Display for Refusal {
         let message = match self {
             Self::NoSessionRowSelected => "select a session row first",
             Self::NotWaitingForPermission => "not waiting for a permission prompt",
+            Self::PlanNeedsTerminal => "plan approval needs the terminal · enter to jump",
             Self::UnsupportedTerminal => "can't answer prompts in this terminal · enter to jump",
             Self::RequestUnknown => "can't read request · enter to jump",
             Self::RequestNotOnScreen => {
@@ -94,6 +96,9 @@ pub(crate) fn check_displayed(
     visibility: RequestVisibility,
     decision: Decision,
 ) -> Result<DisplayedRequest, Refusal> {
+    if session.attention == Attention::NeedsPlan {
+        return Err(Refusal::PlanNeedsTerminal);
+    }
     if session.attention != Attention::NeedsPermission {
         return Err(Refusal::NotWaitingForPermission);
     }
@@ -217,6 +222,33 @@ mod tests {
         assert_eq!(
             check_displayed(&session, ON_SCREEN, Decision::Deny),
             Err(Refusal::NotWaitingForPermission)
+        );
+    }
+
+    #[test]
+    fn a_plan_is_refused_for_both_decisions_so_no_key_is_sent() {
+        let session = Session {
+            attention: Attention::NeedsPlan,
+            ..session_waiting_on("t1")
+        };
+
+        for decision in [Decision::Allow, Decision::Deny] {
+            assert_eq!(
+                check_displayed(&session, ON_SCREEN, decision),
+                Err(Refusal::PlanNeedsTerminal)
+            );
+        }
+    }
+
+    #[test]
+    fn the_footer_says_a_plan_needs_the_terminal() {
+        assert_eq!(
+            footer_hints(
+                Err(Refusal::PlanNeedsTerminal),
+                Err(Refusal::PlanNeedsTerminal)
+            )
+            .as_deref(),
+            Some("plan approval needs the terminal · enter to jump")
         );
     }
 

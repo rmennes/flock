@@ -219,6 +219,8 @@ pub enum Attention {
     #[default]
     Working,
     NeedsPermission,
+    /// Plan mode finished a plan and waits for the user to confirm it.
+    NeedsPlan,
     NeedsAnswer,
     /// Idle since a turn finished that the user has not looked at; never reported by a
     /// provider, only derived when unread tracking is on.
@@ -235,17 +237,21 @@ impl Attention {
     pub fn sort_rank(self) -> u8 {
         match self {
             Attention::NeedsPermission => 0,
-            Attention::NeedsAnswer => 1,
-            Attention::Errored => 2,
-            Attention::Unread => 3,
-            Attention::Working => 4,
-            Attention::Background => 5,
-            Attention::Idle => 6,
+            Attention::NeedsPlan => 1,
+            Attention::NeedsAnswer => 2,
+            Attention::Errored => 3,
+            Attention::Unread => 4,
+            Attention::Working => 5,
+            Attention::Background => 6,
+            Attention::Idle => 7,
         }
     }
 
     pub fn is_inbox(self) -> bool {
-        matches!(self, Attention::NeedsPermission | Attention::NeedsAnswer)
+        matches!(
+            self,
+            Attention::NeedsPermission | Attention::NeedsPlan | Attention::NeedsAnswer
+        )
     }
 
     pub fn needs_you(self) -> bool {
@@ -388,6 +394,7 @@ mod tests {
             session_with(Attention::Idle),
             session_with(Attention::Errored),
             session_with(Attention::NeedsAnswer),
+            session_with(Attention::NeedsPlan),
             session_with(Attention::NeedsPermission),
         ];
 
@@ -398,6 +405,7 @@ mod tests {
             order,
             vec![
                 Attention::NeedsPermission,
+                Attention::NeedsPlan,
                 Attention::NeedsAnswer,
                 Attention::Errored,
                 Attention::Working,
@@ -426,10 +434,11 @@ mod tests {
     }
 
     #[test]
-    fn only_permission_and_answer_states_are_inbox() {
+    fn only_permission_plan_and_answer_states_are_inbox() {
         let inbox: Vec<Attention> = [
             Attention::Working,
             Attention::NeedsPermission,
+            Attention::NeedsPlan,
             Attention::NeedsAnswer,
             Attention::Unread,
             Attention::Idle,
@@ -441,7 +450,11 @@ mod tests {
 
         assert_eq!(
             inbox,
-            vec![Attention::NeedsPermission, Attention::NeedsAnswer]
+            vec![
+                Attention::NeedsPermission,
+                Attention::NeedsPlan,
+                Attention::NeedsAnswer
+            ]
         );
     }
 
@@ -450,6 +463,7 @@ mod tests {
         let needing_you: Vec<Attention> = [
             Attention::Working,
             Attention::NeedsPermission,
+            Attention::NeedsPlan,
             Attention::NeedsAnswer,
             Attention::Unread,
             Attention::Background,
@@ -464,6 +478,7 @@ mod tests {
             needing_you,
             vec![
                 Attention::NeedsPermission,
+                Attention::NeedsPlan,
                 Attention::NeedsAnswer,
                 Attention::Unread,
                 Attention::Errored,

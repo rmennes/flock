@@ -6,7 +6,10 @@ use super::capped_text::CappedText;
 use crate::pending_request::{LineChanges, PendingRequest, RequestDetail, RequestOrigin};
 
 const REQUEST_MAX_BYTES: usize = 4 * 1024;
+const PLAN_MAX_BYTES: usize = 64 * 1024;
 const MAX_OPTIONS_SHOWN: usize = 8;
+
+const EXIT_PLAN_MODE_TOOL: &str = "ExitPlanMode";
 
 pub(super) struct ToolCall<'a> {
     pub id: &'a str,
@@ -44,6 +47,7 @@ fn capture_known_tool(call: &ToolCall, input: &Value) -> Option<Captured> {
         "WebFetch" => capture_url(input, "url"),
         "WebSearch" => capture_url(input, "query"),
         "AskUserQuestion" => capture_question(input),
+        EXIT_PLAN_MODE_TOOL => capture_plan(input),
         _ => None,
     }
 }
@@ -146,6 +150,14 @@ fn capture_question(input: &Value) -> Option<Captured> {
     })
 }
 
+fn capture_plan(input: &Value) -> Option<Captured> {
+    let (text, is_truncated) = capped_to(input.get("plan")?.as_str()?, PLAN_MAX_BYTES);
+    Some(Captured {
+        detail: RequestDetail::Plan { text },
+        is_truncated,
+    })
+}
+
 fn capture_raw(input: Option<&Value>) -> Captured {
     let (json, is_truncated) = capped(&input.map(Value::to_string).unwrap_or_default());
     Captured {
@@ -155,7 +167,11 @@ fn capture_raw(input: Option<&Value>) -> Captured {
 }
 
 fn capped(text: &str) -> (String, bool) {
-    let mut capped = CappedText::new(REQUEST_MAX_BYTES);
+    capped_to(text, REQUEST_MAX_BYTES)
+}
+
+fn capped_to(text: &str, max_bytes: usize) -> (String, bool) {
+    let mut capped = CappedText::new(max_bytes);
     capped.push_str(text);
     (capped.as_str().to_owned(), capped.is_truncated())
 }
@@ -489,6 +505,49 @@ mod tests {
         assert_eq!(options.len(), 8);
         assert_eq!(options.last().map(String::as_str), Some("option 8"));
         assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn exit_plan_mode_keeps_the_whole_plan() {
+        let plan = "# Plan\n\n- first\n- second";
+
+        let request = capture("ExitPlanMode", json!({"plan": plan}));
+
+        assert_eq!(request.detail, RequestDetail::Plan { text: plan.into() });
+        assert!(!request.is_truncated);
+    }
+
+    #[test]
+    fn a_plan_longer_than_a_request_but_within_the_plan_cap_is_not_cut() {
+        let plan = "x".repeat(REQUEST_MAX_BYTES * 4);
+
+        let request = capture("ExitPlanMode", json!({"plan": plan}));
+
+        assert!(request.is_plan());
+        assert!(!request.is_truncated);
+    }
+
+    #[test]
+    fn a_plan_over_the_plan_cap_is_cut_and_flagged() {
+        let plan = "x".repeat(PLAN_MAX_BYTES * 2);
+
+        let request = capture("ExitPlanMode", json!({"plan": plan}));
+
+        let RequestDetail::Plan { text } = request.detail else {
+            panic!("expected a plan");
+        };
+        assert!(text.len() <= PLAN_MAX_BYTES);
+        assert!(request.is_truncated);
+    }
+
+    #[test]
+    fn exit_plan_mode_without_a_plan_falls_back_to_raw() {
+        let request = capture("ExitPlanMode", json!({"unexpected": true}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Raw(r#"{"unexpected":true}"#.into())
+        );
     }
 
     #[test]

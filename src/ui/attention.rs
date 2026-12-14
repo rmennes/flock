@@ -22,6 +22,7 @@ fn attention_label(attention: Attention) -> &'static str {
     match attention {
         Attention::Working => "working",
         Attention::NeedsPermission => "permission",
+        Attention::NeedsPlan => "plan",
         Attention::NeedsAnswer => "question",
         Attention::Unread => "unread",
         Attention::Background => "background",
@@ -33,6 +34,7 @@ fn attention_label(attention: Attention) -> &'static str {
 pub(super) fn attention_colour(attention: Attention) -> Color {
     match attention {
         Attention::NeedsPermission => Color::Red,
+        Attention::NeedsPlan => Color::Indexed(208),
         Attention::NeedsAnswer => Color::Yellow,
         Attention::Unread => Color::Cyan,
         Attention::Background => Color::Magenta,

@@ -11,7 +11,7 @@ use super::{
     theme,
 };
 use crate::app::{App, Viewport};
-use crate::model::{ChatEntry, EpochMillis, Session};
+use crate::model::{Attention, ChatEntry, EpochMillis, Session};
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
     let [header_area, body_area, footer_area] = split_screen(frame.area());
@@ -62,6 +62,10 @@ fn split_screen(area: Rect) -> [Rect; 3] {
 fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
     let mut lines =
         pending_request_view::block_lines(session, EpochMillis::now(), width, usize::MAX);
+    if session.attention == Attention::NeedsPlan {
+        lines.push(Line::from("─".repeat(usize::from(width)).dim()));
+        lines.push(Line::default());
+    }
     lines.extend(detail_panel::stat_lines(
         session,
         app.repository_of(session),

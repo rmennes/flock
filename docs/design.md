@@ -36,6 +36,7 @@ Every live session is in exactly one attention state. The UI sorts by it: anythi
 stateDiagram-v2
   [*] --> Working
   Working --> NeedsPermission: tool approval prompt
+  Working --> NeedsPlan: plan mode finished a plan
   Working --> NeedsAnswer: question or elicitation
   Working --> Idle: turn finished
   Working --> Background: turn finished, background task running
@@ -44,6 +45,7 @@ stateDiagram-v2
   Unread --> Idle: jumped to or dismissed
   Unread --> Working: new prompt
   NeedsPermission --> Working: approved or denied
+  NeedsPlan --> Working: plan confirmed or revised
   NeedsAnswer --> Working: answered
   Idle --> Working: new prompt
   Working --> Errored: turn ended on an API error
@@ -52,7 +54,9 @@ stateDiagram-v2
 
 `Errored` is inferred from the transcript: the last main-thread entry is an API error reply, the same signal history uses for an ending in failure. It shows when Claude Code reports `idle` (or reports nothing), because the session file has no field for failures. A new prompt or any later reply clears it, a reported `busy` overrides it, and a pending permission or question outranks it. A failed tool call does not count: tools fail routinely and the agent reacts to it, while a trailing failed tool result only means failure once the session has ended, which is what history looks at. There is no `Ended` state for live sessions: a session whose process is gone drops out of the table, and finished sessions live in [history](#history-of-finished-sessions).
 
-`NeedsPermission` and `NeedsAnswer` make up the inbox, and the count in the header: those are the sessions holding a request you can answer. An errored session has nothing to answer, so it is not counted there, but it ranks right below the inbox, can be notified about, and is a stop for the next-waiting keys. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
+`NeedsPlan` is a permission prompt that flock can tell apart: Claude Code reports the same waiting reason when plan mode finishes a plan, and the one open tool call is the plan hand-off. Confirming a plan is a different decision from allowing a tool call, so it gets its own state, colour and notification. With several open calls, or a request flock cannot read, the session stays a plain permission prompt rather than being guessed into a plan.
+
+`NeedsPermission`, `NeedsPlan` and `NeedsAnswer` make up the inbox, and the count in the header: those are the sessions holding a request you can answer. An errored session has nothing to answer, so it is not counted there, but it ranks right below the inbox, can be notified about, and is a stop for the next-waiting keys. `Idle` is worth showing separately (the agent finished and wants a follow-up), but it ranks lower.
 
 Claude Code reports `idle` the moment a turn ends, even while a background command or async agent is still running. flock reads the transcript for those: a background start result opens a task, and its queued task notification with a terminal status closes it. An open task turns a reported `idle` into `Background`, ranked just below working. The state is shown without the guess mark because the transcript states it outright, and it is never unread. When the task finishes, Claude Code starts a turn to handle the notification and reports `busy` again.
 
@@ -157,7 +161,7 @@ A session waiting on you is more urgent when you know what it asks for, so the d
 
 The transcript has no field for the prompt on screen, only tool calls without a result. flock gathers those across the main thread and every running subagent, ignoring the calls that spawn a subagent: those stay open while the subagent runs, and no prompt waits on them. Exactly one candidate is the request. With several, the terminal shows one prompt at a time and the transcript does not say which, so flock reports the count instead of choosing. Wrong attribution is worse than none, and the same rule applies when nothing is readable.
 
-What is captured depends on the tool, and always with a size cap that records when it cut text, so a later approve action can refuse requests it only half shows. Edits show a path and line counts rather than an excerpt of the change. A session waiting for an answer shows a question tool call when there is one; otherwise it shows the reason Claude Code reported, verbatim, never the tail of the last answer. The request is kept out of `--json`, like prompts and commands.
+What is captured depends on the tool, and always with a size cap that records when it cut text, so a later approve action can refuse requests it only half shows. Edits show a path and line counts rather than an excerpt of the change. A plan is the exception: it is the whole point of the request, so it is captured under a much larger cap than other requests, and the panel shows only its first lines while the full detail view shows all of it. A session waiting for an answer shows a question tool call when there is one; otherwise it shows the reason Claude Code reported, verbatim, never the tail of the last answer. The request is kept out of `--json`, like prompts and commands.
 
 ## Chat log
 
@@ -176,6 +180,8 @@ Before signalling, flock checks that the process ID still belongs to the process
 Nothing runs through a shell. The configured command is split into arguments before the directory is substituted, so a path with spaces or shell syntax stays inside one argument, and the copied `cd` command is quoted for the shell it will be pasted into.
 
 ### Answering permission prompts
+
+Plans are never answered from the dashboard. The first option of the plan dialog is a more consequential choice than a plain yes, such as accepting edits automatically, so a single key press could do more than the user meant. flock refuses both answers for a plan and says to jump to the terminal.
 
 Jumping to a window just to press "yes" is the most common reason to leave the dashboard, so an opt-in setting lets the user allow or deny the selected session's prompt in place. It is the only case where flock writes to an agent's input, which is why it is off by default and why it has no confirmation step but several guards instead.
 

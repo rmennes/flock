@@ -140,6 +140,7 @@ mod tests {
         NotificationPlanner::new(
             vec![
                 NotifyState::Permission,
+                NotifyState::Plan,
                 NotifyState::Answer,
                 NotifyState::Error,
             ],
@@ -208,6 +209,21 @@ mod tests {
 
         assert_eq!(notification.body, "a errored");
         assert_eq!(planner.plan(&errored, after(start, 60), false), None);
+    }
+
+    #[test]
+    fn a_session_with_a_plan_ready_notifies_with_the_plan_text() {
+        let start = Instant::now();
+        let mut planner = planner();
+        planner.plan(&[session("a", Attention::Working)], start, false);
+        let planned = [session("a", Attention::NeedsPlan)];
+        planner.plan(&planned, after(start, 1), false);
+
+        let notification = planner
+            .plan(&planned, after(start, 11), false)
+            .expect("due");
+
+        assert_eq!(notification.body, "a plan ready");
     }
 
     #[test]

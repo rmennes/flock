@@ -212,6 +212,24 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_never_answered_from_the_dashboard() {
+        let plan_session = Session {
+            attention: Attention::NeedsPlan,
+            ..waiting_session(pending("t1", false))
+        };
+        let mut app = app_with_session(plan_session);
+
+        app.handle_key(press('a'));
+        app.handle_key(press('D'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            status_message(&app),
+            "plan approval needs the terminal · enter to jump"
+        );
+    }
+
+    #[test]
     fn lowercase_d_does_not_deny() {
         let mut app = app_with_session(waiting_session(pending("t1", false)));
 

@@ -1,4 +1,5 @@
 use crate::model::{Attention, AttentionSource};
+use crate::pending_request::{PendingRequest, PendingRequests};
 
 /// What the transcript says the session was last doing, for sessions that do not report
 /// their own status.
@@ -58,6 +59,23 @@ pub(super) fn assess_attention(
     }
 }
 
+/// A permission prompt whose single open call is a finished plan is a plan awaiting
+/// confirmation. Several candidates or an unreadable request stay a plain permission prompt,
+/// since the transcript does not say which call the prompt belongs to.
+pub(super) fn plan_attention(
+    attention: Attention,
+    pending_requests: &PendingRequests,
+) -> Attention {
+    let is_plan_pending = pending_requests
+        .single()
+        .is_some_and(PendingRequest::is_plan);
+    if attention == Attention::NeedsPermission && is_plan_pending {
+        Attention::NeedsPlan
+    } else {
+        attention
+    }
+}
+
 /// Claude Code reports `idle` as soon as a turn ends, whether it succeeded or not, and has
 /// no field for the background tasks it still waits on.
 fn attention_overriding_idle(activity: TranscriptActivity) -> Option<Attention> {
@@ -92,6 +110,7 @@ fn inferred_attention(activity: TranscriptActivity) -> Attention {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pending_request::{RequestDetail, RequestOrigin};
     use TranscriptActivity::{AwaitingReply, BackgroundWork, Quiet, ToolPending, TurnFailed};
 
     #[test]
@@ -246,6 +265,56 @@ mod tests {
         let assessment = assess_attention(Some("waiting"), Some("dialog open"), Quiet);
 
         assert_eq!(assessment.waiting_reason.as_deref(), Some("dialog open"));
+    }
+
+    fn pending_call(is_plan: bool) -> PendingRequest {
+        PendingRequest {
+            tool_use_id: "t".into(),
+            tool_name: "ExitPlanMode".into(),
+            origin: RequestOrigin::MainThread,
+            detail: if is_plan {
+                RequestDetail::Plan {
+                    text: "plan".into(),
+                }
+            } else {
+                RequestDetail::Raw(String::new())
+            },
+            is_truncated: false,
+        }
+    }
+
+    #[test]
+    fn a_lone_plan_request_turns_a_permission_prompt_into_a_plan() {
+        let pending = PendingRequests::One(pending_call(true));
+
+        assert_eq!(
+            plan_attention(Attention::NeedsPermission, &pending),
+            Attention::NeedsPlan
+        );
+    }
+
+    #[test]
+    fn several_or_unreadable_requests_stay_a_permission_prompt() {
+        for pending in [
+            PendingRequests::Several { count: 2 },
+            PendingRequests::None,
+            PendingRequests::One(pending_call(false)),
+        ] {
+            assert_eq!(
+                plan_attention(Attention::NeedsPermission, &pending),
+                Attention::NeedsPermission
+            );
+        }
+    }
+
+    #[test]
+    fn a_plan_request_does_not_change_other_states() {
+        let pending = PendingRequests::One(pending_call(true));
+
+        assert_eq!(
+            plan_attention(Attention::Working, &pending),
+            Attention::Working
+        );
     }
 
     #[test]

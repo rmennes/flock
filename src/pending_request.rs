@@ -32,6 +32,10 @@ pub enum RequestDetail {
         text: String,
         options: Vec<String>,
     },
+    /// The markdown plan of an `ExitPlanMode` call.
+    Plan {
+        text: String,
+    },
     /// Compact JSON of the input of a tool flock has no special view for.
     Raw(String),
 }
@@ -53,6 +57,12 @@ pub enum PendingRequests {
     Several {
         count: usize,
     },
+}
+
+impl PendingRequest {
+    pub fn is_plan(&self) -> bool {
+        matches!(self.detail, RequestDetail::Plan { .. })
+    }
 }
 
 impl PendingRequests {
@@ -99,6 +109,19 @@ mod tests {
         let requests = PendingRequests::from_candidates(vec![request("a")]);
 
         assert_eq!(requests.single(), Some(&request("a")));
+    }
+
+    #[test]
+    fn only_a_plan_detail_is_a_plan() {
+        let plan = PendingRequest {
+            detail: RequestDetail::Plan {
+                text: "# Steps".into(),
+            },
+            ..request("a")
+        };
+
+        assert!(plan.is_plan());
+        assert!(!request("b").is_plan());
     }
 
     #[test]

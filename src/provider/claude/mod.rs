@@ -36,7 +36,7 @@ use crate::model::{ContextUsage, EpochMillis, Location, Session};
 use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
 
-use attention::assess_attention;
+use attention::{assess_attention, plan_attention};
 use discovery::{DiscoveredSession, LiveSession, locate_transcript, read_session_files};
 use liveness::{ProcessIdentity, ProcessStartTimes};
 use locations::LocationCache;
@@ -196,16 +196,19 @@ impl ClaudeProvider {
             "locating the window",
             &mut problems,
         );
+        let pending_requests = PendingRequests::from_candidates(pending_candidates);
+        let session = build_session(&live.discovered.file, &transcript);
         Session {
+            attention: plan_attention(session.attention, &pending_requests),
             process_start_time: Some(live.process.start_time.clone()),
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, &settings, self.auto_compact_window_override),
             subagents,
-            pending_requests: PendingRequests::from_candidates(pending_candidates),
+            pending_requests,
             location,
             problems,
-            ..build_session(&live.discovered.file, &transcript)
+            ..session
         }
     }
 
@@ -374,7 +377,7 @@ mod tests {
     use serde_json::json;
 
     use super::test_lines::{
-        api_error_reply, assistant_reply, text_block, usage_json, user_prompt,
+        api_error_reply, assistant_reply, text_block, tool_use, usage_json, user_prompt,
     };
     use super::usage::ReplyTokens;
     use super::*;
@@ -490,6 +493,53 @@ mod tests {
         assert_eq!(session.current_task.as_deref(), Some("Edit src/login.rs"));
         assert_eq!(session.version.as_deref(), Some("2.1.337"));
         assert_eq!(session.status_updated_at, Some(EpochMillis(1_000)));
+    }
+
+    fn collect_waiting_session(transcript: &str) -> Session {
+        let config = ConfigRoot::new();
+        config.write_session(
+            "1.json",
+            json!({
+                "pid": own_pid(), "sessionId": "s-1", "cwd": "/home/dev/projects/webapp",
+                "status": "waiting", "waitingFor": "permission prompt"
+            }),
+        );
+        config.write_transcript("/home/dev/projects/webapp", "s-1", transcript);
+        config.provider().collect().expect("collect").remove(0)
+    }
+
+    #[test]
+    fn a_permission_prompt_on_a_lone_exit_plan_mode_call_is_a_plan() {
+        let session = collect_waiting_session(include_str!(
+            "../../../tests/fixtures/claude/transcripts/plan_ready.jsonl"
+        ));
+
+        assert_eq!(session.attention, Attention::NeedsPlan);
+        assert!(
+            session
+                .pending_requests
+                .single()
+                .is_some_and(|request| request.is_plan())
+        );
+    }
+
+    #[test]
+    fn a_plan_next_to_another_open_call_stays_a_permission_prompt() {
+        let transcript =
+            include_str!("../../../tests/fixtures/claude/transcripts/plan_ready.jsonl").to_owned()
+                + &tool_use("toolu_bash", "Bash", json!({"command": "ls"}));
+
+        let session = collect_waiting_session(&transcript);
+
+        assert_eq!(session.attention, Attention::NeedsPermission);
+    }
+
+    #[test]
+    fn a_permission_prompt_on_another_tool_stays_a_permission_prompt() {
+        let session =
+            collect_waiting_session(&tool_use("toolu_bash", "Bash", json!({"command": "ls"})));
+
+        assert_eq!(session.attention, Attention::NeedsPermission);
     }
 
     #[test]

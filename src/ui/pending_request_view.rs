@@ -15,6 +15,8 @@ use crate::pending_request::{
 const BODY_INDENT: &str = "  ";
 const OPTION_MARKER: &str = "- ";
 const UNREADABLE_NOTE: &str = "can't read request";
+const PLAN_HINT: &str = "tab opens the whole plan";
+const PLAN_BORDER_WIDTH: usize = 4;
 
 enum Waiting<'a> {
     Request(&'a PendingRequest),
@@ -32,6 +34,16 @@ fn waiting_on(session: &Session) -> Option<Waiting<'_>> {
             }
             PendingRequests::None => Waiting::Note(UNREADABLE_NOTE.to_owned()),
         }),
+        Attention::NeedsPlan => Some(
+            match session
+                .pending_requests
+                .single()
+                .filter(|request| request.is_plan())
+            {
+                Some(request) => Waiting::Request(request),
+                None => Waiting::Note(UNREADABLE_NOTE.to_owned()),
+            },
+        ),
         Attention::NeedsAnswer => Some(
             match session
                 .pending_requests
@@ -62,6 +74,14 @@ pub(super) fn block_lines(
     let Some(waiting) = waiting_on(session) else {
         return Vec::new();
     };
+    if let Waiting::Request(request) = &waiting
+        && let RequestDetail::Plan { text } = &request.detail
+    {
+        let title = format!("Plan · ready for review{}", age_suffix(session, now));
+        let mut lines = plan_block(&title, text, width, max_body_lines);
+        lines.push(Line::default());
+        return lines;
+    }
     let body_width = usize::from(width).saturating_sub(BODY_INDENT.len());
     let mut lines = vec![heading(session, now)];
     match waiting {
@@ -88,7 +108,12 @@ pub(super) fn block_lines(
 /// One line for the footer while the detail panel is hidden.
 pub(super) fn summary(session: &Session) -> Option<String> {
     let description = match waiting_on(session)? {
-        Waiting::Request(request) => request_summary(request),
+        Waiting::Request(request) => match &request.detail {
+            RequestDetail::Plan { text } => {
+                return Some(format!("plan: {}", flatten(plan_title(text))));
+            }
+            _ => request_summary(request),
+        },
         Waiting::Note(note) => note,
     };
     Some(format!("waiting: {}", flatten(&description)))
@@ -97,13 +122,21 @@ pub(super) fn summary(session: &Session) -> Option<String> {
 fn heading(session: &Session, now: EpochMillis) -> Line<'static> {
     let subject = match session.attention {
         Attention::NeedsPermission => "Waiting for approval",
+        Attention::NeedsPlan => "Plan ready for review",
         _ => "Waiting for an answer",
     };
-    let age = session
+    Line::from(
+        format!("{subject}{}", age_suffix(session, now))
+            .yellow()
+            .bold(),
+    )
+}
+
+fn age_suffix(session: &Session, now: EpochMillis) -> String {
+    session
         .status_updated_at
         .map(|at| format!(" · {}", format::age(at, now)))
-        .unwrap_or_default();
-    Line::from(format!("{subject}{age}").yellow().bold())
+        .unwrap_or_default()
 }
 
 fn origin_label(origin: &RequestOrigin) -> String {
@@ -131,6 +164,7 @@ fn request_body(detail: &RequestDetail, width: usize) -> Vec<Line<'static>> {
             lines
         }
         RequestDetail::Url(text) | RequestDetail::Raw(text) => plain_lines(text, width),
+        RequestDetail::Plan { text } => plan_lines(text, width),
         RequestDetail::Question { text, options } => {
             let mut lines = plain_lines(text, width);
             lines.extend(options.iter().flat_map(|option| {
@@ -159,13 +193,88 @@ fn plain_lines(text: &str, width: usize) -> Vec<Line<'static>> {
     hard_wrap(text, width).into_iter().map(Line::from).collect()
 }
 
-fn indented(mut body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line<'static>> {
+fn plan_lines(text: &str, width: usize) -> Vec<Line<'static>> {
+    text.lines()
+        .flat_map(|line| match heading_text(line) {
+            Some(heading) => hard_wrap(heading, width)
+                .into_iter()
+                .map(|piece| Line::from(piece.bold()))
+                .collect(),
+            None => wrapped_plain_line(line, width),
+        })
+        .collect()
+}
+
+fn wrapped_plain_line(line: &str, width: usize) -> Vec<Line<'static>> {
+    if line.is_empty() {
+        return vec![Line::default()];
+    }
+    plain_lines(line, width)
+}
+
+fn heading_text(line: &str) -> Option<&str> {
+    let text = line.trim_start_matches('#');
+    let marker_length = line.len() - text.len();
+    if marker_length == 0 || marker_length > 6 {
+        return None;
+    }
+    text.strip_prefix(' ').map(str::trim)
+}
+
+fn plan_title(text: &str) -> &str {
+    text.lines()
+        .find_map(heading_text)
+        .or_else(|| text.lines().map(str::trim).find(|line| !line.is_empty()))
+        .unwrap_or_default()
+}
+
+fn cut_with_ellipsis(mut body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line<'static>> {
     let is_cut = body.len() > max_lines;
     body.truncate(max_lines.saturating_sub(usize::from(is_cut)));
     if is_cut {
         body.push(Line::from("…".dim()));
     }
-    body.into_iter()
+    body
+}
+
+fn plan_block(title: &str, text: &str, width: u16, max_body_lines: usize) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let content_width = width.saturating_sub(PLAN_BORDER_WIDTH).max(1);
+    let plan = plan_lines(text, content_width);
+    let is_cut = plan.len() > max_body_lines;
+    let mut body = cut_with_ellipsis(plan, max_body_lines);
+    if is_cut {
+        body.push(Line::from(PLAN_HINT.dim()));
+    }
+    let mut lines = vec![plan_top_border(title, width)];
+    lines.extend(body.into_iter().map(|line| plan_row(line, content_width)));
+    lines.push(Line::from(format!(
+        "╰{}╯",
+        "─".repeat(width.saturating_sub(2))
+    )));
+    lines
+}
+
+fn plan_top_border(title: &str, width: usize) -> Line<'static> {
+    let fill = width.saturating_sub(title.chars().count() + PLAN_BORDER_WIDTH);
+    Line::from(vec![
+        "╭ ".into(),
+        title.to_owned().yellow().bold(),
+        format!(" {}╮", "─".repeat(fill)).into(),
+    ])
+}
+
+fn plan_row(line: Line<'static>, content_width: usize) -> Line<'static> {
+    let padding = " ".repeat(content_width.saturating_sub(line.width()));
+    let mut spans: Vec<Span<'static>> = vec!["│ ".into()];
+    spans.extend(line.spans);
+    spans.push(format!("{padding} │").into());
+    Line::from(spans)
+}
+
+fn indented(body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line<'static>> {
+    cut_with_ellipsis(body, max_lines)
+        .into_iter()
         .map(|line| {
             let mut spans: Vec<Span<'static>> = vec![BODY_INDENT.into()];
             spans.extend(line.spans);
@@ -205,6 +314,7 @@ fn request_summary(request: &PendingRequest) -> String {
             None => path.clone(),
         },
         RequestDetail::Url(text) | RequestDetail::Raw(text) => text.clone(),
+        RequestDetail::Plan { text } => plan_title(text).to_owned(),
         RequestDetail::Question { text, .. } => text.clone(),
     };
     match &request.origin {
@@ -443,5 +553,105 @@ mod tests {
             summary(&session).as_deref(),
             Some("waiting: Bash cargo test --all · from subagent \"explorer\"")
         );
+    }
+
+    fn plan_session(text: &str) -> Session {
+        let plan = PendingRequest {
+            tool_name: "ExitPlanMode".into(),
+            detail: RequestDetail::Plan { text: text.into() },
+            ..bash_request(RequestOrigin::MainThread)
+        };
+        waiting_session(Attention::NeedsPlan, PendingRequests::One(plan))
+    }
+
+    #[test]
+    fn a_plan_is_a_titled_bordered_block_without_a_tool_line() {
+        let session = plan_session("# Add limits\n\n- first step\n- second step");
+
+        let lines = text_of(&block_lines(&session, NOW, 32, 8));
+
+        assert_eq!(
+            lines,
+            [
+                "╭ Plan · ready for review · 2m ╮",
+                "│ Add limits                   │",
+                "│                              │",
+                "│ - first step                 │",
+                "│ - second step                │",
+                "╰──────────────────────────────╯",
+                "",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plan_cut_at_the_panel_limit_points_to_the_full_view() {
+        let session = plan_session("a\nb\nc\nd");
+
+        let lines = text_of(&block_lines(&session, NOW, 40, 3));
+
+        assert_eq!(lines[1..5].concat().matches('│').count(), 8);
+        assert!(lines[1].contains(" a "));
+        assert!(lines[3].contains('…'));
+        assert!(lines[4].contains("tab opens the whole plan"));
+    }
+
+    #[test]
+    fn a_plan_that_fits_has_no_hint() {
+        let session = plan_session("a\nb");
+
+        let lines = text_of(&block_lines(&session, NOW, 40, 8));
+
+        assert!(!lines.iter().any(|line| line.contains("tab opens")));
+    }
+
+    #[test]
+    fn plan_headings_are_bold_and_bullets_are_not() {
+        let session = plan_session("## Steps\n- one");
+
+        let lines = block_lines(&session, NOW, 60, 8);
+
+        let is_bold = |line: &Line| {
+            line.spans.iter().any(|span| {
+                span.style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::BOLD)
+            })
+        };
+        assert!(is_bold(&lines[1]));
+        assert!(!is_bold(&lines[2]));
+    }
+
+    #[test]
+    fn a_hash_without_a_following_space_is_not_a_heading() {
+        let session = plan_session("#hashtag");
+
+        let lines = text_of(&block_lines(&session, NOW, 60, 8));
+
+        assert!(lines[1].starts_with("│ #hashtag"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_plan_state_without_a_readable_plan_says_so() {
+        let session = waiting_session(Attention::NeedsPlan, PendingRequests::None);
+
+        let lines = text_of(&block_lines(&session, NOW, 60, 8));
+
+        assert_eq!(lines[0], "Plan ready for review · 2m");
+        assert_eq!(lines[1], "  can't read request");
+    }
+
+    #[test]
+    fn the_plan_summary_names_the_first_heading() {
+        let session = plan_session("Intro text\n\n## Rate limiting\n- step");
+
+        assert_eq!(summary(&session).as_deref(), Some("plan: Rate limiting"));
+    }
+
+    #[test]
+    fn the_plan_summary_falls_back_to_the_first_line() {
+        let session = plan_session("\n  Just do it\nthen test");
+
+        assert_eq!(summary(&session).as_deref(), Some("plan: Just do it"));
     }
 }
