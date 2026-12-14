@@ -36,6 +36,7 @@ pub(super) fn render_to_terminal(app: &mut App, size: Size) -> Terminal<TestBack
         .expect("draw succeeds")
         .area;
     app.set_viewport(viewport(app, frame_area));
+    app.set_help_viewport(help_viewport(app, frame_area));
     terminal
 }
 

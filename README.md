@@ -96,7 +96,7 @@ When an agent in plan mode finishes a plan, its session shows the `plan` state i
 | `O` | Open the selected session's pull request in the browser |
 | `y` | Copy the path, branch, PR URL or a `cd` command, from a small menu |
 | `H` | Browse sessions that have ended (see [History](#history)) |
-| `?` | Show every key |
+| `?` | Show every key; on a short terminal scroll with `↑`/`↓` and `pgup`/`pgdn` |
 | `q` | Quit |
 
 In the full detail view, `j` / `k` scroll by line, `pgup` / `pgdn` by page, `g` / `G` (or `home` / `end`) jump to the top or bottom, and `esc`, `tab` or `q` go back. In history, `g` / `G` select the first or last session, `/` filters, `y` copies the command that resumes the selected session, and `esc`, `q` or `H` go back (`esc` first clears an active filter).

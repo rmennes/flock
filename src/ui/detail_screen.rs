@@ -129,7 +129,11 @@ fn message_lines(entry: &ChatEntry, text_width: usize) -> Vec<Line<'static>> {
     format::hanging_indent_lines(fields::chat_label(entry.role), &entry.text, text_width)
 }
 
-fn scroll_position(scroll_offset: u16, page_height: u16, line_count: usize) -> Line<'static> {
+pub(super) fn scroll_position(
+    scroll_offset: u16,
+    page_height: u16,
+    line_count: usize,
+) -> Line<'static> {
     if line_count <= usize::from(page_height) {
         return Line::default();
     }

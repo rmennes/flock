@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::super::mode::{Mode, Overlay};
+use super::super::mode::Mode;
 use super::super::{App, Panel};
 use super::{Action, KeyContext, action_for};
 use crate::actions::CopyTarget;
@@ -9,7 +9,7 @@ use crate::search::QueryInput;
 
 /// A cursor movement, which scrolls the detail view and moves the selection elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum Movement {
+pub(crate) enum Movement {
     Down,
     Up,
     PageDown,
@@ -30,7 +30,8 @@ impl App {
     fn perform(&mut self, action: Action, key: KeyEvent) {
         match action {
             Action::Quit => self.should_quit = true,
-            Action::ShowHelp => self.open_overlay(Overlay::Help),
+            Action::ShowHelp => self.open_help(),
+            Action::ScrollHelp(movement) => self.scroll_help(movement),
             Action::CloseOverlay => self.close_overlay(),
             Action::ConfirmKill => self.confirm_kill(),
             Action::ChoosePlanOption(option) => self.choose_plan_option(option),

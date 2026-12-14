@@ -2,6 +2,7 @@ use crossterm::event::KeyCode;
 use ratatui::layout::Size;
 
 use super::support::*;
+use crate::app::App;
 
 #[test]
 fn help_popup_lists_every_browse_key() {
@@ -118,4 +119,37 @@ fn help_popup_lists_the_open_and_copy_keys() {
             "copy its path",
         ],
     );
+}
+
+#[test]
+fn help_popup_scrolls_to_the_keys_below_the_fold() {
+    let mut app = app_with_help_on_a_short_terminal();
+    let before = render_to_text(&mut app, SHORT);
+    assert!(!before.contains("quit"), "{before}");
+    assert!(before.contains("pgup/pgdn scroll"), "{before}");
+
+    for _ in 0..3 {
+        press(&mut app, KeyCode::PageDown);
+    }
+    let after = render_to_text(&mut app, SHORT);
+
+    assert!(after.contains("quit"), "{after}");
+    assert!(!after.contains("jump to the selected agent"), "{after}");
+}
+
+#[test]
+fn help_popup_shows_no_scroll_hint_when_everything_fits() {
+    let mut app = app_with_help_on_a_short_terminal();
+
+    let screen = render_to_text(&mut app, MEDIUM);
+
+    assert!(!screen.contains("pgup/pgdn scroll"), "{screen}");
+}
+
+const SHORT: Size = Size::new(80, 12);
+
+fn app_with_help_on_a_short_terminal() -> App {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('?'));
+    app
 }

@@ -2,13 +2,32 @@ use ratatui::Frame;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
+use ratatui::layout::Rect;
+
 use super::popup;
-use crate::app::{App, HelpEntry, HelpSection};
+use crate::app::{App, HelpEntry, HelpSection, Viewport};
 
 const KEY_COLUMN_GAP: usize = 2;
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
-    popup::render(frame, " Keys ", help_lines(&app.help_sections()));
+    popup::render_scrollable(
+        frame,
+        " Keys ",
+        help_lines(&app.help_sections()),
+        app.help_scroll_offset(),
+    );
+}
+
+pub(super) fn viewport(app: &App, frame_area: Rect) -> Viewport {
+    if !app.is_help_open() {
+        return Viewport::default();
+    }
+    let lines = help_lines(&app.help_sections());
+    let page_height = popup::visible_rows(frame_area, &lines);
+    Viewport {
+        page_height,
+        max_scroll_offset: popup::max_scroll_offset(page_height, lines.len()),
+    }
 }
 
 fn help_lines(sections: &[HelpSection]) -> Vec<Line<'static>> {
