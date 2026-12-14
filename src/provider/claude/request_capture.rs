@@ -3,13 +3,13 @@
 use serde_json::Value;
 
 use super::capped_text::CappedText;
-use crate::pending_request::{LineChanges, PendingRequest, RequestDetail, RequestOrigin};
+use crate::pending_request::{
+    EXIT_PLAN_MODE_TOOL, LineChanges, PendingRequest, RequestDetail, RequestOrigin,
+};
 
 const REQUEST_MAX_BYTES: usize = 4 * 1024;
-const PLAN_MAX_BYTES: usize = 64 * 1024;
+pub(super) const PLAN_MAX_BYTES: usize = 64 * 1024;
 const MAX_OPTIONS_SHOWN: usize = 8;
-
-const EXIT_PLAN_MODE_TOOL: &str = "ExitPlanMode";
 
 pub(super) struct ToolCall<'a> {
     pub id: &'a str,

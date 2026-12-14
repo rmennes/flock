@@ -11,6 +11,7 @@ pub(crate) mod layout;
 pub(crate) mod liveness;
 mod locations;
 mod pending_tool_calls;
+mod plan_file;
 mod pricing;
 pub(crate) mod prompt_text;
 mod request_capture;
@@ -27,7 +28,7 @@ mod usage;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
@@ -174,10 +175,6 @@ impl ClaudeProvider {
         let subagents = known_subagents
             .map(|known_subagents| known_subagents.subagents(process_started_at))
             .unwrap_or_default();
-        let mut pending_candidates = transcript.pending_requests();
-        if let Some(known_subagents) = known_subagents {
-            pending_candidates.extend(known_subagents.pending_requests(process_started_at));
-        }
         problems.extend(usage.unpriced_models().iter().map(|model| {
             format!("no list price known for model {model}, so the cost is not estimated")
         }));
@@ -196,7 +193,12 @@ impl ClaudeProvider {
             "locating the window",
             &mut problems,
         );
-        let pending_requests = PendingRequests::from_candidates(pending_candidates);
+        let pending_requests = pending_requests_of(
+            &transcript,
+            known_subagents,
+            process_started_at,
+            &live.discovered.config_root,
+        );
         let session = build_session(&live.discovered.file, &transcript);
         Session {
             attention: plan_attention(session.attention, &pending_requests),
@@ -267,6 +269,21 @@ impl Provider for ClaudeProvider {
         self.forget_ended_sessions(&live_sessions);
         Ok(sessions)
     }
+}
+
+fn pending_requests_of(
+    transcript: &TranscriptSummary,
+    known_subagents: Option<&SessionSubagents>,
+    process_started_at: EpochMillis,
+    config_root: &Path,
+) -> PendingRequests {
+    let mut candidates = transcript.pending_requests();
+    candidates.extend(
+        known_subagents
+            .into_iter()
+            .flat_map(|known| known.pending_requests(process_started_at)),
+    );
+    plan_file::resolve_plan_requests(candidates, transcript.plan_file_path(), config_root)
 }
 
 fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session {
@@ -382,6 +399,7 @@ mod tests {
     use super::usage::ReplyTokens;
     use super::*;
     use crate::model::{Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource};
+    use crate::pending_request::RequestDetail;
 
     struct ConfigRoot {
         home: tempfile::TempDir,
@@ -496,7 +514,164 @@ mod tests {
     }
 
     fn collect_waiting_session(transcript: &str) -> Session {
+        collect_waiting_session_in(&ConfigRoot::new(), transcript)
+    }
+
+    const PLAN_FILE_TRANSCRIPT: &str =
+        include_str!("../../../tests/fixtures/claude/transcripts/plan_in_file.jsonl");
+    const PLAN_FILE_TEXT: &str =
+        include_str!("../../../tests/fixtures/claude/plans/breezy-giggling-swan.md");
+
+    fn plan_file_transcript(config: &ConfigRoot) -> String {
+        PLAN_FILE_TRANSCRIPT.replace("{{CONFIG_ROOT}}", &config.root().display().to_string())
+    }
+
+    fn write_plan_file(config: &ConfigRoot, text: &str) {
+        let plans_dir = config.root().join("plans");
+        std::fs::create_dir_all(&plans_dir).expect("plans dir");
+        std::fs::write(plans_dir.join("breezy-giggling-swan.md"), text).expect("write plan");
+    }
+
+    fn plan_detail_of(session: &Session) -> RequestDetail {
+        session
+            .pending_requests
+            .single()
+            .expect("one pending request")
+            .detail
+            .clone()
+    }
+
+    #[test]
+    fn an_exit_plan_mode_call_without_input_is_a_plan_even_when_its_text_is_unknown() {
         let config = ConfigRoot::new();
+
+        let session = collect_waiting_session_in(&config, &plan_file_transcript(&config));
+
+        assert_eq!(session.attention, Attention::NeedsPlan);
+        assert_eq!(
+            session
+                .pending_requests
+                .single()
+                .map(|request| &request.tool_use_id),
+            Some(&"toolu_exit".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_plan_text_is_read_from_the_plan_file_the_transcript_names() {
+        let config = ConfigRoot::new();
+        write_plan_file(&config, PLAN_FILE_TEXT);
+
+        let session = collect_waiting_session_in(&config, &plan_file_transcript(&config));
+
+        assert_eq!(
+            plan_detail_of(&session),
+            RequestDetail::Plan {
+                text: PLAN_FILE_TEXT.into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_plan_file_is_read_fresh_on_every_refresh() {
+        let config = ConfigRoot::new();
+        write_plan_file(&config, "# First draft\n");
+        let mut provider = config.provider();
+        config.write_session(
+            "1.json",
+            json!({
+                "pid": own_pid(), "sessionId": "s-1", "cwd": "/home/dev/projects/webapp",
+                "status": "waiting", "waitingFor": "permission prompt"
+            }),
+        );
+        config.write_transcript(
+            "/home/dev/projects/webapp",
+            "s-1",
+            &plan_file_transcript(&config),
+        );
+        provider.collect().expect("first collect");
+        write_plan_file(&config, "# Final plan\n");
+
+        let session = provider.collect().expect("second collect").remove(0);
+
+        assert_eq!(
+            plan_detail_of(&session),
+            RequestDetail::Plan {
+                text: "# Final plan\n".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_missing_plan_file_is_named_in_the_request() {
+        let config = ConfigRoot::new();
+
+        let session = collect_waiting_session_in(&config, &plan_file_transcript(&config));
+
+        let RequestDetail::PlanUnavailable { reason } = plan_detail_of(&session) else {
+            panic!("expected an unavailable plan");
+        };
+        assert_eq!(
+            reason,
+            format!(
+                "plan file can't be read: {}/plans/breezy-giggling-swan.md",
+                config.root().display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_plan_in_the_tool_input_needs_no_file() {
+        let session = collect_waiting_session(include_str!(
+            "../../../tests/fixtures/claude/transcripts/plan_ready.jsonl"
+        ));
+
+        assert!(matches!(
+            plan_detail_of(&session),
+            RequestDetail::Plan { .. }
+        ));
+    }
+
+    #[test]
+    fn a_file_outside_the_plans_directory_is_never_read() {
+        let config = ConfigRoot::new();
+        let secret = config.root().join("secret.md");
+        std::fs::write(&secret, "do not show this").expect("write secret");
+        let transcript = plan_file_transcript(&config).replace(
+            &format!("{}/plans/breezy-giggling-swan.md", config.root().display()),
+            &secret.display().to_string(),
+        );
+
+        let session = collect_waiting_session_in(&config, &transcript);
+
+        let RequestDetail::PlanUnavailable { reason } = plan_detail_of(&session) else {
+            panic!("expected an unavailable plan");
+        };
+        assert!(reason.contains("not a plan file"), "{reason}");
+        assert!(!reason.contains("do not show this"));
+    }
+
+    #[test]
+    fn a_plan_written_without_a_plan_mode_attachment_is_found_by_its_write() {
+        let config = ConfigRoot::new();
+        write_plan_file(&config, PLAN_FILE_TEXT);
+        let transcript: String = plan_file_transcript(&config)
+            .lines()
+            .filter(|line| !line.contains("plan_mode"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+
+        let session = collect_waiting_session_in(&config, &transcript);
+
+        assert_eq!(
+            plan_detail_of(&session),
+            RequestDetail::Plan {
+                text: PLAN_FILE_TEXT.into()
+            }
+        );
+    }
+
+    fn collect_waiting_session_in(config: &ConfigRoot, transcript: &str) -> Session {
         config.write_session(
             "1.json",
             json!({

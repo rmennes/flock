@@ -11,6 +11,7 @@ use super::chat::ChatTail;
 use super::jsonl_follower::{JsonlFollower, LineSink};
 use super::last_answer::LastAnswer;
 use super::pending_tool_calls::PendingToolCalls;
+use super::plan_file::looks_like_plan_file;
 use super::prompt_text::{single_line_excerpt, typed_text};
 use super::request_capture::{ToolCall, capture_request};
 use super::tool_description::{TOOL_ARGUMENT_KEYS, describe_tool_call};
@@ -43,6 +44,7 @@ pub(crate) struct TranscriptSummary {
     last_answer: LastAnswer,
     chat: ChatTail,
     pending_tools: PendingToolCalls,
+    plan_file_path: Option<String>,
     background_tasks: BackgroundTasks,
     is_awaiting_reply: bool,
     has_failed_turn: bool,
@@ -65,6 +67,11 @@ impl TranscriptSummary {
     /// Main-thread tool calls with no result yet that a prompt can be waiting on.
     pub(crate) fn pending_requests(&self) -> Vec<PendingRequest> {
         self.pending_tools.requests(&RequestOrigin::MainThread)
+    }
+
+    /// The plan file most recently named by a plan-mode attachment or written by a tool.
+    pub(crate) fn plan_file_path(&self) -> Option<&str> {
+        self.plan_file_path.as_deref()
     }
 
     /// Whether a background command or async agent has started and not yet reported back.
@@ -143,6 +150,11 @@ impl TranscriptSummary {
             LineKind::Assistant => self.apply_assistant_line(&line),
             LineKind::System if line.subtype.as_deref() == Some(COMPACT_BOUNDARY_SUBTYPE) => {
                 self.apply_compaction(&line)
+            }
+            LineKind::Attachment => {
+                if let Some(path) = line.plan_file_path() {
+                    self.plan_file_path = Some(path);
+                }
             }
             LineKind::CustomTitle => self.titles.custom = non_empty(line.custom_title),
             LineKind::AiTitle => self.titles.generated = non_empty(line.ai_title),
@@ -262,6 +274,7 @@ impl TranscriptSummary {
         let description =
             describe_tool_call(tool_name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
         self.chat.add_tool_call(&description);
+        self.remember_plan_file_written_by(tool_name, block);
         if let Some(id) = block.id.as_deref() {
             let request = capture_request(&ToolCall {
                 id,
@@ -270,6 +283,17 @@ impl TranscriptSummary {
                 cwd,
             });
             self.pending_tools.record_call(request, Some(description));
+        }
+    }
+
+    fn remember_plan_file_written_by(&mut self, tool_name: &str, block: &AssistantBlock) {
+        if !matches!(tool_name, "Write" | "Edit" | "MultiEdit") {
+            return;
+        }
+        if let Some((_, path)) = block.first_string_input(&["file_path"])
+            && looks_like_plan_file(&path)
+        {
+            self.plan_file_path = Some(path);
         }
     }
 

@@ -36,6 +36,10 @@ pub enum RequestDetail {
     Plan {
         text: String,
     },
+    /// A plan that is waiting, whose text could not be found.
+    PlanUnavailable {
+        reason: String,
+    },
     /// Compact JSON of the input of a tool flock has no special view for.
     Raw(String),
 }
@@ -59,9 +63,13 @@ pub enum PendingRequests {
     },
 }
 
+pub(crate) const EXIT_PLAN_MODE_TOOL: &str = "ExitPlanMode";
+
 impl PendingRequest {
+    /// Whether the call hands a finished plan over for confirmation, whatever is known of
+    /// the plan's text.
     pub fn is_plan(&self) -> bool {
-        matches!(self.detail, RequestDetail::Plan { .. })
+        self.tool_name == EXIT_PLAN_MODE_TOOL
     }
 }
 
@@ -112,11 +120,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plan_detail_is_a_plan() {
+    fn only_an_exit_plan_mode_call_is_a_plan() {
         let plan = PendingRequest {
-            detail: RequestDetail::Plan {
-                text: "# Steps".into(),
-            },
+            tool_name: EXIT_PLAN_MODE_TOOL.into(),
             ..request("a")
         };
 

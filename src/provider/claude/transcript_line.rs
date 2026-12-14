@@ -30,6 +30,8 @@ pub(crate) enum LineKind {
     AgentName,
     #[serde(rename = "pr-link")]
     PrLink,
+    #[serde(rename = "attachment")]
+    Attachment,
     #[serde(other)]
     Other,
 }
@@ -72,6 +74,7 @@ pub(crate) struct TranscriptLine<'a> {
     #[serde(borrow)]
     pub operation: Option<Cow<'a, str>>,
     content: Option<&'a RawValue>,
+    attachment: Option<&'a RawValue>,
     tool_use_result: Option<&'a RawValue>,
     pub custom_title: Option<String>,
     pub ai_title: Option<String>,
@@ -97,6 +100,14 @@ impl<'a> TranscriptLine<'a> {
             .or(result.agent_id.filter(|_| result.is_async))
     }
 
+    /// The plan file a plan-mode attachment names.
+    pub(crate) fn plan_file_path(&self) -> Option<String> {
+        let attachment: PlanModeAttachment = serde_json::from_str(self.attachment?.get()).ok()?;
+        attachment
+            .plan_file_path
+            .filter(|_| attachment.kind == "plan_mode")
+    }
+
     /// The text a queued message carries, such as a task notification.
     pub(crate) fn queued_text(&self) -> Option<String> {
         serde_json::from_str(self.content?.get()).ok()
@@ -105,6 +116,14 @@ impl<'a> TranscriptLine<'a> {
     pub(crate) fn user_message(&self) -> Option<UserMessage<'a>> {
         serde_json::from_str(self.message?.get()).ok()
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanModeAttachment {
+    #[serde(rename = "type", default)]
+    kind: String,
+    plan_file_path: Option<String>,
 }
 
 #[derive(Deserialize)]

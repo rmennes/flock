@@ -267,25 +267,19 @@ mod tests {
         assert_eq!(assessment.waiting_reason.as_deref(), Some("dialog open"));
     }
 
-    fn pending_call(is_plan: bool) -> PendingRequest {
+    fn pending_call(tool_name: &str) -> PendingRequest {
         PendingRequest {
             tool_use_id: "t".into(),
-            tool_name: "ExitPlanMode".into(),
+            tool_name: tool_name.into(),
             origin: RequestOrigin::MainThread,
-            detail: if is_plan {
-                RequestDetail::Plan {
-                    text: "plan".into(),
-                }
-            } else {
-                RequestDetail::Raw(String::new())
-            },
+            detail: RequestDetail::Raw(String::new()),
             is_truncated: false,
         }
     }
 
     #[test]
     fn a_lone_plan_request_turns_a_permission_prompt_into_a_plan() {
-        let pending = PendingRequests::One(pending_call(true));
+        let pending = PendingRequests::One(pending_call("ExitPlanMode"));
 
         assert_eq!(
             plan_attention(Attention::NeedsPermission, &pending),
@@ -298,7 +292,7 @@ mod tests {
         for pending in [
             PendingRequests::Several { count: 2 },
             PendingRequests::None,
-            PendingRequests::One(pending_call(false)),
+            PendingRequests::One(pending_call("Bash")),
         ] {
             assert_eq!(
                 plan_attention(Attention::NeedsPermission, &pending),
@@ -309,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_plan_request_does_not_change_other_states() {
-        let pending = PendingRequests::One(pending_call(true));
+        let pending = PendingRequests::One(pending_call("ExitPlanMode"));
 
         assert_eq!(
             plan_attention(Attention::Working, &pending),

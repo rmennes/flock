@@ -17,6 +17,7 @@ const OPTION_MARKER: &str = "- ";
 const UNREADABLE_NOTE: &str = "can't read request";
 const PLAN_HINT: &str = "tab opens the whole plan";
 const PLAN_BORDER_WIDTH: usize = 4;
+const PLAN_TEXT_MISSING_NOTE: &str = "plan text unavailable";
 
 enum Waiting<'a> {
     Request(&'a PendingRequest),
@@ -75,10 +76,10 @@ pub(super) fn block_lines(
         return Vec::new();
     };
     if let Waiting::Request(request) = &waiting
-        && let RequestDetail::Plan { text } = &request.detail
+        && request.is_plan()
     {
         let title = format!("Plan · ready for review{}", age_suffix(session, now));
-        let mut lines = plan_block(&title, text, width, max_body_lines);
+        let mut lines = plan_block(&title, &request.detail, width, max_body_lines);
         lines.push(Line::default());
         return lines;
     }
@@ -112,6 +113,10 @@ pub(super) fn summary(session: &Session) -> Option<String> {
             RequestDetail::Plan { text } => {
                 return Some(format!("plan: {}", flatten(plan_title(text))));
             }
+            RequestDetail::PlanUnavailable { reason } => {
+                return Some(format!("plan: {}", flatten(reason)));
+            }
+            _ if request.is_plan() => return Some(format!("plan: {PLAN_TEXT_MISSING_NOTE}")),
             _ => request_summary(request),
         },
         Waiting::Note(note) => note,
@@ -165,6 +170,7 @@ fn request_body(detail: &RequestDetail, width: usize) -> Vec<Line<'static>> {
         }
         RequestDetail::Url(text) | RequestDetail::Raw(text) => plain_lines(text, width),
         RequestDetail::Plan { text } => plan_lines(text, width),
+        RequestDetail::PlanUnavailable { reason } => plain_lines(reason, width),
         RequestDetail::Question { text, options } => {
             let mut lines = plain_lines(text, width);
             lines.extend(options.iter().flat_map(|option| {
@@ -237,10 +243,19 @@ fn cut_with_ellipsis(mut body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line
     body
 }
 
-fn plan_block(title: &str, text: &str, width: u16, max_body_lines: usize) -> Vec<Line<'static>> {
+fn plan_block(
+    title: &str,
+    detail: &RequestDetail,
+    width: u16,
+    max_body_lines: usize,
+) -> Vec<Line<'static>> {
     let width = usize::from(width);
     let content_width = width.saturating_sub(PLAN_BORDER_WIDTH).max(1);
-    let plan = plan_lines(text, content_width);
+    let plan = match detail {
+        RequestDetail::Plan { text } => plan_lines(text, content_width),
+        RequestDetail::PlanUnavailable { reason } => plain_lines(reason, content_width),
+        _ => plain_lines(PLAN_TEXT_MISSING_NOTE, content_width),
+    };
     let is_cut = plan.len() > max_body_lines;
     let mut body = cut_with_ellipsis(plan, max_body_lines);
     if is_cut {
@@ -315,6 +330,7 @@ fn request_summary(request: &PendingRequest) -> String {
         },
         RequestDetail::Url(text) | RequestDetail::Raw(text) => text.clone(),
         RequestDetail::Plan { text } => plan_title(text).to_owned(),
+        RequestDetail::PlanUnavailable { reason } => reason.clone(),
         RequestDetail::Question { text, .. } => text.clone(),
     };
     match &request.origin {
@@ -653,5 +669,41 @@ mod tests {
         let session = plan_session("\n  Just do it\nthen test");
 
         assert_eq!(summary(&session).as_deref(), Some("plan: Just do it"));
+    }
+
+    fn plan_session_with(detail: RequestDetail) -> Session {
+        let plan = PendingRequest {
+            tool_name: "ExitPlanMode".into(),
+            detail,
+            ..bash_request(RequestOrigin::MainThread)
+        };
+        waiting_session(Attention::NeedsPlan, PendingRequests::One(plan))
+    }
+
+    #[test]
+    fn a_plan_whose_file_cannot_be_read_says_so_inside_the_block() {
+        let session = plan_session_with(RequestDetail::PlanUnavailable {
+            reason: "plan file can't be read: /p/swan.md".into(),
+        });
+
+        let lines = text_of(&block_lines(&session, NOW, 50, 8));
+
+        assert_eq!(
+            lines[1],
+            "│ plan file can't be read: /p/swan.md            │"
+        );
+        assert_eq!(
+            summary(&session).as_deref(),
+            Some("plan: plan file can't be read: /p/swan.md")
+        );
+    }
+
+    #[test]
+    fn a_plan_call_with_no_captured_text_says_the_text_is_unavailable() {
+        let session = plan_session_with(RequestDetail::Raw("{}".into()));
+
+        let lines = text_of(&block_lines(&session, NOW, 40, 8));
+
+        assert!(lines[1].starts_with("│ plan text unavailable"), "{lines:?}");
     }
 }
