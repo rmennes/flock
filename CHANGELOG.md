@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/rmennes/flock/compare/v0.5.0...v0.6.0) - 2026-12-15
+
+### Added
+
+- scroll the help popup when the terminal is too short ([#65](https://github.com/rmennes/flock/pull/65))
+- show plans awaiting confirmation as their own state and approve them from the dashboard ([#64](https://github.com/rmennes/flock/pull/64))
+- list running subagents above finished ones ([#62](https://github.com/rmennes/flock/pull/62))
+
+### Other
+
+- shrink the binary and keep refreshes off the UI thread ([#68](https://github.com/rmennes/flock/pull/68))
+
 ## [0.5.0](https://github.com/rmennes/flock/compare/v0.4.0...v0.5.0) - 2026-12-10
 
 ### Added
