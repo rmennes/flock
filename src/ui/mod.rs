@@ -74,6 +74,11 @@ pub(crate) fn viewport(app: &App, frame_area: Rect) -> Viewport {
     }
 }
 
+/// What the help popup's scrollable content looks like at `frame_area`.
+pub(crate) fn help_viewport(app: &App, frame_area: Rect) -> Viewport {
+    help_popup::viewport(app, frame_area)
+}
+
 struct DashboardAreas {
     header: Rect,
     overview: Rect,

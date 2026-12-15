@@ -105,7 +105,16 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
             press(&mut app, KeyCode::Char('/'));
             return app;
         }
-        KeyContext::Help => press(&mut app, KeyCode::Char('?')),
+        KeyContext::Help => {
+            press(&mut app, KeyCode::Char('?'));
+            app.set_help_viewport(Viewport {
+                page_height: 4,
+                max_scroll_offset: 20,
+            });
+            for _ in 0..6 {
+                press(&mut app, KeyCode::Down);
+            }
+        }
         KeyContext::CopyMenu => press(&mut app, KeyCode::Char('y')),
         KeyContext::KillConfirmation => {
             app.open_overlay(Overlay::KillConfirmation(KillRequest {
@@ -140,11 +149,12 @@ fn app_for(context: KeyContext, binding: &Binding) -> App {
 
 fn what_the_user_sees(app: &App) -> String {
     format!(
-        "{:?} {:?} {} {:?} {:?} {:?} {:?} {} {} {} {} {:?}",
+        "{:?} {:?} {} {:?} {} {:?} {:?} {:?} {} {} {} {} {:?}",
         app.key_context(),
         app.mode,
         app.selected_position,
         app.overlay,
+        app.help_scroll_offset(),
         app.sort_order,
         app.view,
         app.panel_visibility,

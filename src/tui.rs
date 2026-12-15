@@ -98,6 +98,7 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
             .context("drawing frame")?
             .area;
         app.set_viewport(ui::viewport(app, frame_area));
+        app.set_help_viewport(ui::help_viewport(app, frame_area));
         next_refresh = handle_next_event(app, &events, next_refresh)?;
         dispatch_requests(app, &sender);
     }

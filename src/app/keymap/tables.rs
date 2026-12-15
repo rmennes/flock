@@ -9,7 +9,7 @@ use super::RowCapability::{
     Dismiss, ExpandEarlierSubagents, Fold, Jump, Kill, KillViaSubagent, OpenDetail,
     OpenPullRequest, Pin, Rename, UseLiveSession,
 };
-use super::{Action, Binding, Key};
+use super::{Action, Binding, Key, Movement};
 use crate::app::plan_approval::PlanOption;
 
 const fn key(code: KeyCode) -> Key {
@@ -297,12 +297,27 @@ pub(super) const RENAME: &[Binding] = &[
         .footer("enter save"),
 ];
 
-pub(super) const HELP: &[Binding] = &[bind(
-    "?  q  esc",
-    &[typed('?'), typed('q'), ESC],
-    Action::CloseOverlay,
-)
-.described(Other, "close this help")];
+pub(super) const HELP: &[Binding] = &[
+    bind("↑/↓", &[DOWN], Action::ScrollHelp(Movement::Down)).described(Navigate, "scroll the help"),
+    bind("↑/↓", &[UP], Action::ScrollHelp(Movement::Up)),
+    bind(
+        "pgup/pgdn",
+        &[PAGE_DOWN],
+        Action::ScrollHelp(Movement::PageDown),
+    )
+    .described(Navigate, "scroll the help a page"),
+    bind(
+        "pgup/pgdn",
+        &[PAGE_UP],
+        Action::ScrollHelp(Movement::PageUp),
+    ),
+    bind(
+        "?  q  esc",
+        &[typed('?'), typed('q'), ESC],
+        Action::CloseOverlay,
+    )
+    .described(Other, "close this help"),
+];
 
 pub(super) const COPY_MENU: &[Binding] = &[bind(
     "esc  q  y",

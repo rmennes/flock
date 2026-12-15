@@ -6,6 +6,7 @@ mod detail_view;
 mod diagnostics;
 mod folding;
 mod grouping;
+mod help_scroll;
 mod history;
 mod in_flight;
 mod keymap;
@@ -87,6 +88,7 @@ pub struct App {
     repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
     viewport: Viewport,
+    help_scroll: help_scroll::HelpScroll,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
     in_flight: InFlightWork,
@@ -132,6 +134,7 @@ impl App {
             in_flight: InFlightWork::default(),
             history: HistoryState::default(),
             viewport: Viewport::default(),
+            help_scroll: help_scroll::HelpScroll::default(),
             diagnostics: Diagnostics::default(),
             seen_store: None,
             marks_store: Some(MarksStore::default()),

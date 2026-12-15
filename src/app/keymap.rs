@@ -14,7 +14,7 @@ use super::App;
 use super::mode::{Mode, Overlay};
 use super::plan_approval::PlanOption;
 pub(crate) use availability::{Availability, RowCapability};
-pub(super) use dispatch::Movement;
+pub(crate) use dispatch::Movement;
 
 /// Which table the next key is looked up in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +36,7 @@ pub(crate) enum KeyContext {
 pub(crate) enum Action {
     Quit,
     ShowHelp,
+    ScrollHelp(Movement),
     CloseOverlay,
     ConfirmKill,
     ChoosePlanOption(PlanOption),
