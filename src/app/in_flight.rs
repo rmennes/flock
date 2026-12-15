@@ -5,5 +5,7 @@ pub(super) struct InFlightWork {
     pub(super) is_running_action: bool,
     pub(super) is_killing: bool,
     pub(super) is_sending_decision: bool,
+    pub(super) is_collecting: bool,
+    pub(super) has_queued_collection: bool,
     pub(super) jump_target: Option<String>,
 }

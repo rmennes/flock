@@ -358,10 +358,10 @@ mod tests {
     #[test]
     fn a_live_session_is_not_listed() {
         let (mut app, _home) = app_with_home_containing(&["live-one", "ended-one"]);
-        app.providers = vec![Box::new(FixedProvider(vec![Session {
+        app.providers = crate::app::refresh::share(vec![Box::new(FixedProvider(vec![Session {
             session_id: "live-one".into(),
             ..Session::default()
-        }]))];
+        }]))]);
         app.refresh();
 
         app.open_history_with(None);

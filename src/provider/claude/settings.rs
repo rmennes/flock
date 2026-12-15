@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use anyhow::Context;
 use serde::Deserialize;
@@ -25,7 +27,7 @@ struct ModelOverrides {
 /// settings, and local files over shared ones.
 #[derive(Default)]
 pub(super) struct SessionSettings {
-    files_by_precedence: Vec<SettingsFile>,
+    files_by_precedence: Vec<Arc<SettingsFile>>,
 }
 
 impl SessionSettings {
@@ -68,19 +70,64 @@ fn positive_tokens(setting: &serde_json::Value) -> Option<u64> {
         .map(|tokens| tokens as u64)
 }
 
-pub(super) fn read_session_settings(
-    config_root: &Path,
-    cwd: &Path,
-) -> anyhow::Result<SessionSettings> {
-    let mut files_by_precedence = Vec::new();
-    for path in settings_paths_by_precedence(config_root, cwd) {
-        if let Some(file) = read_settings_file(&path)? {
-            files_by_precedence.push(file);
+/// What identifies one version of a settings file; `None` stands for a file that is absent.
+type FileStamp = Option<(SystemTime, u64)>;
+
+struct CachedSettingsFile {
+    stamp: FileStamp,
+    file: Option<Arc<SettingsFile>>,
+}
+
+/// Remembers parsed settings files so the refresh every second re-reads only files that
+/// changed.
+#[derive(Default)]
+pub(super) struct SettingsCache(HashMap<PathBuf, CachedSettingsFile>);
+
+impl SettingsCache {
+    pub(super) fn read_session_settings(
+        &mut self,
+        config_root: &Path,
+        cwd: &Path,
+    ) -> anyhow::Result<SessionSettings> {
+        let mut files_by_precedence = Vec::new();
+        for path in settings_paths_by_precedence(config_root, cwd) {
+            if let Some(file) = self.read(path)? {
+                files_by_precedence.push(file);
+            }
         }
+        Ok(SessionSettings {
+            files_by_precedence,
+        })
     }
-    Ok(SessionSettings {
-        files_by_precedence,
-    })
+
+    fn read(&mut self, path: PathBuf) -> anyhow::Result<Option<Arc<SettingsFile>>> {
+        let stamp = stamp_of(&path)?;
+        if let Some(cached) = self.0.get(&path).filter(|cached| cached.stamp == stamp) {
+            return Ok(cached.file.clone());
+        }
+        let file = read_settings_file(&path)?.map(Arc::new);
+        self.0.insert(
+            path,
+            CachedSettingsFile {
+                stamp,
+                file: file.clone(),
+            },
+        );
+        Ok(file)
+    }
+}
+
+fn stamp_of(path: &Path) -> anyhow::Result<FileStamp> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => {
+            let modified = metadata
+                .modified()
+                .with_context(|| format!("reading the modification time of {}", path.display()))?;
+            Ok(Some((modified, metadata.len())))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+    }
 }
 
 fn settings_paths_by_precedence(config_root: &Path, cwd: &Path) -> [PathBuf; 4] {
@@ -135,7 +182,8 @@ mod tests {
         }
 
         fn settings(&self) -> SessionSettings {
-            read_session_settings(self.config_root.path(), self.project.path())
+            SettingsCache::default()
+                .read_session_settings(self.config_root.path(), self.project.path())
                 .expect("read settings")
         }
     }
@@ -171,10 +219,10 @@ mod tests {
         let directories = Directories::new();
         directories.write_project_settings("settings.json", "{not json");
 
-        let error =
-            read_session_settings(directories.config_root.path(), directories.project.path())
-                .err()
-                .expect("malformed settings");
+        let error = SettingsCache::default()
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .err()
+            .expect("malformed settings");
 
         assert!(format!("{error:#}").contains("parsing"), "{error:#}");
     }
@@ -270,6 +318,65 @@ mod tests {
             directories.settings().auto_compact_window_tokens(OPUS),
             Some(500_000)
         );
+    }
+
+    #[test]
+    fn an_unchanged_settings_file_is_not_read_again() {
+        let directories = Directories::new();
+        directories.write_user_settings(r#"{"model": "opus"}"#);
+        let user_settings = directories.config_root.path().join("settings.json");
+        let modified = std::fs::metadata(&user_settings)
+            .and_then(|metadata| metadata.modified())
+            .expect("modification time");
+        let mut cache = SettingsCache::default();
+        cache
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .expect("first read");
+        directories.write_user_settings(r#"{"model": "oops"}"#);
+        std::fs::File::options()
+            .write(true)
+            .open(&user_settings)
+            .and_then(|file| file.set_modified(modified))
+            .expect("restore modification time");
+
+        let settings = cache
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .expect("second read");
+
+        assert_eq!(settings.model(), Some("opus"));
+    }
+
+    #[test]
+    fn a_changed_settings_file_is_read_again() {
+        let directories = Directories::new();
+        directories.write_user_settings(r#"{"model": "opus"}"#);
+        let mut cache = SettingsCache::default();
+        cache
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .expect("first read");
+        directories.write_user_settings(r#"{"model": "sonnet[1m]"}"#);
+
+        let settings = cache
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .expect("second read");
+
+        assert_eq!(settings.model(), Some("sonnet[1m]"));
+    }
+
+    #[test]
+    fn a_settings_file_created_after_it_was_missing_is_picked_up() {
+        let directories = Directories::new();
+        let mut cache = SettingsCache::default();
+        cache
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .expect("first read");
+        directories.write_user_settings(r#"{"model": "opus"}"#);
+
+        let settings = cache
+            .read_session_settings(directories.config_root.path(), directories.project.path())
+            .expect("second read");
+
+        assert_eq!(settings.model(), Some("opus"));
     }
 
     fn write_file(directory: &tempfile::TempDir, content: &str) -> PathBuf {

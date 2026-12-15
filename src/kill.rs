@@ -9,7 +9,7 @@ use crate::provider::claude::liveness::ProcessStartTimes;
 /// Sends SIGTERM, on which Claude Code shuts down cleanly, to `pid`, but only while it is
 /// still the process that started at `process_start_time`.
 pub(crate) fn terminate(pid: u32, process_start_time: &str) -> anyhow::Result<()> {
-    let start_times = ProcessStartTimes::of_running_processes()?;
+    let start_times = ProcessStartTimes::of_processes(&[pid])?;
     ensure_same_process(&start_times, pid, process_start_time)?;
     send_sigterm(pid)
 }
@@ -39,11 +39,15 @@ mod tests {
 
     use super::*;
 
-    const PS_OUTPUT: &str = "19208 Mon Dec  7 14:26:39 2026\n";
+    const START_EPOCH: i64 = 1_796_653_599;
+
+    fn start_times() -> ProcessStartTimes {
+        ProcessStartTimes::from_start_epochs([(19208, START_EPOCH)])
+    }
 
     #[test]
     fn a_pid_with_its_recorded_start_time_is_the_same_process() {
-        let start_times = ProcessStartTimes::parse(PS_OUTPUT);
+        let start_times = start_times();
 
         let result = ensure_same_process(&start_times, 19208, "Mon Dec  7 14:26:39 2026");
 
@@ -52,7 +56,7 @@ mod tests {
 
     #[test]
     fn a_reused_pid_is_refused() {
-        let start_times = ProcessStartTimes::parse(PS_OUTPUT);
+        let start_times = start_times();
 
         let error = ensure_same_process(&start_times, 19208, "Sun Dec  6 09:00:00 2026")
             .expect_err("a different start time is another process");
@@ -65,7 +69,7 @@ mod tests {
 
     #[test]
     fn an_exited_pid_is_refused() {
-        let start_times = ProcessStartTimes::parse(PS_OUTPUT);
+        let start_times = start_times();
 
         let result = ensure_same_process(&start_times, 5, "Mon Dec  7 14:26:39 2026");
 
@@ -96,7 +100,8 @@ mod tests {
     #[test]
     fn terminate_sends_sigterm_to_the_recorded_process() {
         let mut sleeper = spawn_sleeper();
-        let start_times = ProcessStartTimes::of_running_processes().expect("ps runs");
+        let start_times =
+            ProcessStartTimes::of_processes(&[sleeper.id()]).expect("process table opens");
         let sleeper_process = start_times
             .identify(sleeper.id(), None)
             .expect("the sleeper is running");
