@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1](https://github.com/rmennes/flock/compare/v0.6.0...v0.6.1) - 2026-12-16
+
+### Fixed
+
+- give the usage and context band at least six content rows ([#71](https://github.com/rmennes/flock/pull/71))
+
 ## [0.6.0](https://github.com/rmennes/flock/compare/v0.5.0...v0.6.0) - 2026-12-15
 
 ### Added
