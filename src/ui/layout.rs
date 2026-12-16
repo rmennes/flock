@@ -7,8 +7,10 @@ const TABLE_MIN_HEIGHT: u16 = 9;
 const DETAIL_MIN_HEIGHT: u16 = 6;
 const DETAIL_IDEAL_HEIGHT: u16 = 10;
 const DETAIL_MAX_HEIGHT: u16 = 14;
-const OVERVIEW_MIN_HEIGHT: u16 = 6;
-const OVERVIEW_MAX_HEIGHT: u16 = 10;
+/// Room for the usage graph and the context bars to breathe.
+const OVERVIEW_MIN_CONTENT_ROWS: u16 = 6;
+const OVERVIEW_MIN_HEIGHT: u16 = OVERVIEW_MIN_CONTENT_ROWS + BORDER_ROWS;
+const OVERVIEW_MAX_HEIGHT: u16 = 12;
 /// Below this width the context panel leaves the overview band to the usage panel.
 const CONTEXT_PANEL_MIN_WIDTH: u16 = 60;
 
@@ -78,16 +80,28 @@ mod tests {
     use crate::named_choice::NamedChoice;
 
     #[test]
-    fn a_few_sessions_in_24_rows_get_every_panel() {
-        let heights = dashboard_heights(22, 3, PanelVisibility::default());
+    fn a_few_sessions_in_26_rows_get_every_panel() {
+        let heights = dashboard_heights(24, 3, PanelVisibility::default());
 
         assert_eq!(
             heights,
             DashboardHeights {
-                overview: 6,
+                overview: 8,
                 table: 6,
                 detail: 10,
             }
+        );
+    }
+
+    #[test]
+    fn the_overview_band_needs_six_content_rows_or_it_is_dropped() {
+        let one_row_short = dashboard_heights(23, 3, PanelVisibility::default());
+        let just_enough = dashboard_heights(24, 3, PanelVisibility::default());
+
+        assert_eq!(one_row_short.overview, 0);
+        assert_eq!(
+            just_enough.overview,
+            OVERVIEW_MIN_CONTENT_ROWS + BORDER_ROWS
         );
     }
 
@@ -164,8 +178,8 @@ mod tests {
         let heights = dashboard_heights(22, 3, panels);
 
         assert_eq!(heights.detail, 0);
-        assert_eq!(heights.overview, 6);
-        assert_eq!(heights.table, 16);
+        assert_eq!(heights.overview, 8);
+        assert_eq!(heights.table, 14);
     }
 
     #[test]
