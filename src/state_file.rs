@@ -1,11 +1,10 @@
 use std::path::Path;
-use std::{fs, process};
 
 use anyhow::{Context, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::fs_util::read_to_string_if_present;
+use crate::fs_util::{read_to_string_if_present, write_text_atomically};
 
 pub(crate) trait Versioned {
     const FORMAT_VERSION: u32;
@@ -36,26 +35,13 @@ pub(crate) fn read_versioned_if_present<T: DeserializeOwned + Versioned>(
 }
 
 pub(crate) fn write_atomically(path: &Path, contents: &impl Serialize) -> anyhow::Result<()> {
-    let directory = path.parent().context("path has no parent directory")?;
-    fs::create_dir_all(directory).context("creating the state directory")?;
-    let text = serde_json::to_string(contents)?;
-    let temporary_path = path.with_extension(format!("json.{}.tmp", process::id()));
-    fs::write(&temporary_path, text)
-        .with_context(|| format!("writing {}", temporary_path.display()))?;
-    fs::rename(&temporary_path, path).map_err(|rename_error| {
-        let replace_error = anyhow::Error::new(rename_error).context("replacing the state file");
-        match fs::remove_file(&temporary_path) {
-            Ok(()) => replace_error,
-            Err(cleanup_error) => replace_error.context(format!(
-                "also failed to remove {}: {cleanup_error}",
-                temporary_path.display()
-            )),
-        }
-    })
+    write_text_atomically(path, &serde_json::to_string(contents)?)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[derive(Serialize, serde::Deserialize)]
@@ -104,7 +90,7 @@ mod tests {
 
         let error = write_atomically(&path, &Sample { version: 2 }).expect_err("cannot replace");
 
-        assert!(format!("{error:#}").starts_with("replacing the state file"));
+        assert!(format!("{error:#}").starts_with("replacing"));
         let entries = fs::read_dir(directory.path()).expect("list").count();
         assert_eq!(entries, 1);
     }

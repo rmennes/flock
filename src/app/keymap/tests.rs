@@ -13,7 +13,7 @@ use crate::approval::DisplayedRequest;
 use crate::demo;
 use crate::model::{Attention, Session};
 
-const ALL_CONTEXTS: [KeyContext; 10] = [
+const ALL_CONTEXTS: [KeyContext; 14] = [
     KeyContext::Browse,
     KeyContext::Search,
     KeyContext::Rename,
@@ -24,6 +24,10 @@ const ALL_CONTEXTS: [KeyContext; 10] = [
     KeyContext::CopyMenu,
     KeyContext::KillConfirmation,
     KeyContext::PlanApproval,
+    KeyContext::SettingsRows,
+    KeyContext::SettingsText,
+    KeyContext::SettingsChecklist,
+    KeyContext::SettingsConfirmation,
 ];
 
 fn press(app: &mut App, code: KeyCode) {
@@ -124,6 +128,10 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
                 subagent_type: None,
             }));
         }
+        KeyContext::SettingsRows
+        | KeyContext::SettingsText
+        | KeyContext::SettingsChecklist
+        | KeyContext::SettingsConfirmation => open_settings_in(&mut app, context),
         KeyContext::PlanApproval => {
             app.open_overlay(Overlay::PlanApproval(PlanApprovalPrompt::new(
                 DisplayedRequest {
@@ -135,6 +143,31 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
         }
     }
     app
+}
+
+fn open_settings_in(app: &mut App, context: KeyContext) {
+    match context {
+        KeyContext::SettingsText => open_settings_after(app, 4, &[KeyCode::Enter]),
+        KeyContext::SettingsChecklist => open_settings_after(
+            app,
+            6,
+            &[KeyCode::Enter, KeyCode::Char('j'), KeyCode::Char('j')],
+        ),
+        KeyContext::SettingsConfirmation => open_settings_after(app, 13, &[KeyCode::Char(' ')]),
+        _ => open_settings_after(app, 3, &[]),
+    }
+}
+
+/// Opens the settings over a config path that cannot be read or written, then moves down
+/// `rows` rows and presses `keys`.
+fn open_settings_after(app: &mut App, rows: usize, keys: &[KeyCode]) {
+    app.open_settings_at(Some("/dev/null/config.toml".into()));
+    for _ in 0..rows {
+        press(app, KeyCode::Char('j'));
+    }
+    for &key in keys {
+        press(app, key);
+    }
 }
 
 fn app_for(context: KeyContext, binding: &Binding) -> App {

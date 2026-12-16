@@ -27,6 +27,7 @@ pub(crate) struct NotificationPlanner {
     grace_period: Duration,
     watched: HashMap<String, WatchedSession>,
     has_baseline: bool,
+    states_added_since_last_track: Vec<NotifyState>,
 }
 
 impl NotificationPlanner {
@@ -36,7 +37,20 @@ impl NotificationPlanner {
             grace_period,
             watched: HashMap::new(),
             has_baseline: false,
+            states_added_since_last_track: Vec::new(),
         }
+    }
+
+    /// Keeps what is already watched, so grace timers and settled sessions carry over; a
+    /// session that only now falls in a notifiable state counts as baseline, not news.
+    pub(crate) fn reconfigure(&mut self, states: Vec<NotifyState>, grace_period: Duration) {
+        self.states_added_since_last_track = states
+            .iter()
+            .copied()
+            .filter(|state| !self.states.contains(state))
+            .collect();
+        self.states = states;
+        self.grace_period = grace_period;
     }
 
     /// Sessions already in a notifiable state on the first call are the baseline: the user
@@ -59,6 +73,7 @@ impl NotificationPlanner {
     fn track(&mut self, sessions: &[Session], now: Instant) {
         let is_baseline = !self.has_baseline;
         self.has_baseline = true;
+        let added_states = std::mem::take(&mut self.states_added_since_last_track);
         let mut previous = std::mem::take(&mut self.watched);
         for session in sessions {
             let Some(state) =
@@ -73,7 +88,7 @@ impl NotificationPlanner {
                     name,
                     state,
                     since: now,
-                    is_settled: is_baseline,
+                    is_settled: is_baseline || added_states.contains(&state),
                 },
             };
             self.watched.insert(session.session_id.clone(), watched);
@@ -167,6 +182,32 @@ mod tests {
 
         assert_eq!(notification.body, "a needs permission");
         assert_eq!(notification.count, 1);
+    }
+
+    #[test]
+    fn a_state_added_by_reconfiguring_does_not_notify_for_sessions_already_in_it() {
+        let start = Instant::now();
+        let mut planner = planner();
+        planner.plan(&[], start, false);
+        let finished = [session("a", Attention::Unread)];
+        planner.plan(&finished, start, false);
+
+        planner.reconfigure(vec![NotifyState::Finished], GRACE);
+
+        assert_eq!(planner.plan(&finished, after(start, 60), false), None);
+    }
+
+    #[test]
+    fn reconfiguring_keeps_the_grace_timer_of_a_session_still_waiting() {
+        let start = Instant::now();
+        let mut planner = planner();
+        planner.plan(&[], start, false);
+        let waiting = [session("a", Attention::NeedsPermission)];
+        planner.plan(&waiting, start, false);
+
+        planner.reconfigure(vec![NotifyState::Permission], Duration::from_secs(5));
+
+        assert!(planner.plan(&waiting, after(start, 5), false).is_some());
     }
 
     #[test]

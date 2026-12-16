@@ -31,6 +31,13 @@ impl Notifier {
         }
     }
 
+    /// Applies new settings while keeping focus, the pending notification and which sessions
+    /// were already notified about.
+    pub fn reconfigure(&mut self, config: &NotifyConfig) {
+        self.planner.reconfigure(config.on.clone(), config.after);
+        self.delivery = Delivery::new(config.bell, config.command.clone());
+    }
+
     pub fn set_focused(&mut self, is_focused: bool) {
         self.is_focused = is_focused;
     }
@@ -105,6 +112,42 @@ mod tests {
         notifier.observe(&[waiting_session()], now);
 
         assert!(notifier.take_pending().is_none());
+    }
+
+    #[test]
+    fn focus_survives_reconfiguring() {
+        let now = Instant::now();
+        let mut notifier = notifier();
+        notifier.set_focused(true);
+        notifier.observe(&[], now);
+
+        notifier.reconfigure(&NotifyConfig {
+            enabled: true,
+            after: Duration::from_secs(0),
+            bell: true,
+            ..NotifyConfig::default()
+        });
+        notifier.observe(&[waiting_session()], now);
+
+        assert!(notifier.take_pending().is_none());
+    }
+
+    #[test]
+    fn reconfiguring_changes_how_the_next_notification_is_delivered() {
+        let now = Instant::now();
+        let mut notifier = notifier();
+        notifier.observe(&[], now);
+
+        notifier.reconfigure(&NotifyConfig {
+            enabled: true,
+            after: Duration::from_secs(0),
+            bell: true,
+            ..NotifyConfig::default()
+        });
+        notifier.observe(&[waiting_session()], now);
+
+        let pending = notifier.take_pending().expect("a notification is due");
+        assert_eq!(pending.delivery, Delivery::new(true, Vec::new()));
     }
 
     #[test]

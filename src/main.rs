@@ -4,8 +4,8 @@ use anyhow::Context;
 use clap::Parser;
 
 use flock::api::config::{self, Config};
-use flock::api::{App, MarksStore, Notifier, Provider, ViewMode};
-use flock::api::{cost_ledger, marks, provider, seen, tui};
+use flock::api::{App, MarksStore, Provider, ViewMode};
+use flock::api::{marks, provider, tui};
 
 /// See which AI coding agents are running, what they are doing, and which are waiting for you.
 #[derive(Parser)]
@@ -31,34 +31,19 @@ fn main() -> anyhow::Result<()> {
         return print_sessions_json(&mut providers);
     }
     let config = config::load()?;
-    let mut app = App::new(providers)
-        .with_view(starting_view(&cli, &config))
-        .with_sort_order(config.sort_order())
-        .with_enabled_columns(config.columns)
-        .with_panel_visibility(config.panels)
-        .track_marks(marks::state_path())
-        .with_open_command(config.open_command)
-        .with_history_window(config.history);
-    if config.allow_from_dashboard {
-        app = app.allow_answering_prompts();
-    }
-    if config.track_unread {
-        app = app.track_unread(seen::state_path());
-    }
-    if config.track_cost {
-        app = app.track_cost(cost_ledger::state_path());
-    }
-    if config.notify.enabled {
-        app = app.with_notifier(Notifier::new(&config.notify));
-    }
+    let mut app = App::new(providers).track_marks(marks::state_path());
+    app.apply_config(&starting_config(&cli, config));
     if cli.exit_on_jump {
         app = app.exit_on_jump();
     }
     tui::run(&mut app)
 }
 
-fn starting_view(cli: &Cli, config: &Config) -> ViewMode {
-    cli.view.unwrap_or(config.view)
+fn starting_config(cli: &Cli, config: Config) -> Config {
+    Config {
+        view: cli.view.unwrap_or(config.view),
+        ..config
+    }
 }
 
 fn print_sessions_json(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<()> {
@@ -105,19 +90,17 @@ mod tests {
     fn the_view_flag_overrides_the_config_file() {
         let cli = Cli::try_parse_from(["flock", "--view", "flat"]).expect("valid flag");
 
-        assert_eq!(
-            starting_view(&cli, &configured_for(ViewMode::Project)),
-            ViewMode::Flat
-        );
+        let config = starting_config(&cli, configured_for(ViewMode::Project));
+
+        assert_eq!(config.view, ViewMode::Flat);
     }
 
     #[test]
     fn without_the_flag_the_config_view_applies() {
         let cli = Cli::try_parse_from(["flock"]).expect("no flags");
 
-        assert_eq!(
-            starting_view(&cli, &configured_for(ViewMode::Project)),
-            ViewMode::Project
-        );
+        let config = starting_config(&cli, configured_for(ViewMode::Project));
+
+        assert_eq!(config.view, ViewMode::Project);
     }
 }

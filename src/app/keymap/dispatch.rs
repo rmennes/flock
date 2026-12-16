@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use super::super::mode::Mode;
 use super::super::{App, Panel};
-use super::{Action, KeyContext, action_for};
+use super::{Action, KeyContext, SettingsAction, action_for};
 use crate::actions::CopyTarget;
 use crate::approval::Decision;
 use crate::search::QueryInput;
@@ -78,6 +78,25 @@ impl App {
             Action::OpenDirectory => self.open_selected_directory(),
             Action::OpenPullRequest => self.open_selected_pull_request(),
             Action::OpenCopyMenu => self.open_copy_menu(),
+            Action::Settings(settings_action) => self.perform_settings_action(settings_action),
+        }
+    }
+
+    fn perform_settings_action(&mut self, action: SettingsAction) {
+        match action {
+            SettingsAction::OpenSettings => self.open_settings(),
+            SettingsAction::MoveSettingDown => self.move_in_settings(1),
+            SettingsAction::MoveSettingUp => self.move_in_settings(-1),
+            SettingsAction::DecreaseSetting => self.decrease_setting(),
+            SettingsAction::IncreaseSetting => self.increase_setting(),
+            SettingsAction::ToggleSetting => self.toggle_setting(),
+            SettingsAction::ActivateSetting => self.activate_setting(),
+            SettingsAction::SaveSettings => self.save_settings(),
+            SettingsAction::CopySessionIntoSettings => self.copy_session_state_into_settings(),
+            SettingsAction::CloseSettings => self.close_overlay(),
+            SettingsAction::ReturnToSettingRows => self.return_to_setting_rows(),
+            SettingsAction::CancelSettingText => self.cancel_setting_text(),
+            SettingsAction::ConfirmAllowFromDashboard => self.confirm_allow_from_dashboard(),
         }
     }
 
@@ -89,6 +108,7 @@ impl App {
             KeyContext::Rename => self.edit_nickname(key),
             KeyContext::HistoryQuery => self.edit_history_query(key),
             KeyContext::KillConfirmation => self.close_overlay(),
+            KeyContext::SettingsText => self.edit_setting_text(key),
             KeyContext::CopyMenu => {
                 if let KeyCode::Char(typed) = key.code
                     && let Some(target) = CopyTarget::from_key(typed)
@@ -100,7 +120,10 @@ impl App {
             | KeyContext::Detail
             | KeyContext::History
             | KeyContext::Help
-            | KeyContext::PlanApproval => {}
+            | KeyContext::PlanApproval
+            | KeyContext::SettingsRows
+            | KeyContext::SettingsChecklist
+            | KeyContext::SettingsConfirmation => {}
         }
     }
 

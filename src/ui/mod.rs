@@ -16,6 +16,7 @@ mod plan_approval;
 mod popup;
 mod search_bar;
 mod session_table;
+mod settings_popup;
 mod theme;
 mod usage_panel;
 
@@ -58,6 +59,9 @@ pub(crate) fn render(frame: &mut Frame, app: &App) {
     }
     if let Some(selected) = app.plan_option_selected() {
         plan_approval::render(frame, selected);
+    }
+    if let Some(settings) = app.settings_view() {
+        settings_popup::render(frame, &settings);
     }
     if app.is_help_open() {
         help_popup::render(frame, app);

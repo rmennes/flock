@@ -23,6 +23,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 toml = "1.2.3"
+toml_edit = "0.25.21"
 unicode-width = "0.2.3"
 
 [dev-dependencies]

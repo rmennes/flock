@@ -120,6 +120,31 @@ pub(crate) fn split_command(command: &str) -> anyhow::Result<Vec<String>> {
     Ok(arguments)
 }
 
+/// The inverse of [`split_command`]: quotes every argument that would not survive splitting.
+pub(crate) fn join_command(arguments: &[String]) -> String {
+    arguments
+        .iter()
+        .map(|argument| quote_argument(argument))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn quote_argument(argument: &str) -> String {
+    let is_plain = !argument.is_empty()
+        && !argument
+            .chars()
+            .any(|character| character.is_whitespace() || matches!(character, '\'' | '"'));
+    if is_plain {
+        return argument.to_owned();
+    }
+    // split_command has no escapes, so a single quote is spliced in as a double-quoted one.
+    let quoted_pieces: Vec<String> = argument
+        .split('\'')
+        .map(|piece| format!("'{piece}'"))
+        .collect();
+    quoted_pieces.join("\"'\"")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +211,30 @@ mod tests {
             .to_string();
 
         assert!(message.contains("unterminated quote"), "{message}");
+    }
+
+    #[test]
+    fn joining_then_splitting_returns_the_same_arguments() {
+        let samples: [&[&str]; 5] = [
+            &["say", "{name}"],
+            &["say", "-v", "Good News", ""],
+            &["it's", "say \"hi\"", "both ' and \""],
+            &["'", "\"", "''"],
+            &[],
+        ];
+        for sample in samples {
+            let arguments: Vec<String> = sample.iter().map(|&word| word.to_owned()).collect();
+
+            let line = join_command(&arguments);
+
+            assert_eq!(split_command(&line).expect("splits"), arguments, "{line}");
+        }
+    }
+
+    #[test]
+    fn joining_leaves_plain_arguments_unquoted() {
+        let arguments = ["open".to_owned(), "--dir={dir}".to_owned()];
+
+        assert_eq!(join_command(&arguments), "open --dir={dir}");
     }
 }

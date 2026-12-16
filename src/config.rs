@@ -1,5 +1,5 @@
 //! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or `~/.config/flock/config.toml`.
-//! flock only reads it. Unknown keys are rejected so a typo is reported instead of ignored.
+//! flock reads it at startup and rewrites it from the settings overlay (`config_writer`). Unknown keys are rejected so a typo is reported instead of ignored.
 //!
 //! Top-level keys choose the starting view and sort and the history window; the `[columns]`,
 //! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See the Configuration section
@@ -103,9 +103,33 @@ struct NotifyTable {
 /// Reads the config file. A missing file means the defaults; an unreadable or invalid one
 /// is an error naming the offending key.
 pub fn load() -> anyhow::Result<Config> {
-    match config_path(env::var_os("XDG_CONFIG_HOME"), dirs::home_dir()) {
+    match default_path() {
         Some(path) => load_from(&path),
         None => Ok(Config::default()),
+    }
+}
+
+pub(crate) fn default_path() -> Option<PathBuf> {
+    config_path(env::var_os("XDG_CONFIG_HOME"), dirs::home_dir())
+}
+
+/// What the settings overlay starts from: the file's config, or the defaults plus the reason
+/// the file could not be used.
+pub(crate) struct EditableConfig {
+    pub config: Config,
+    pub load_error: Option<String>,
+}
+
+pub(crate) fn load_for_editing(path: &Path) -> EditableConfig {
+    match load_from(path) {
+        Ok(config) => EditableConfig {
+            config,
+            load_error: None,
+        },
+        Err(error) => EditableConfig {
+            config: Config::default(),
+            load_error: Some(format!("{error:#}")),
+        },
     }
 }
 
@@ -120,7 +144,7 @@ pub fn parse_view(name: &str) -> anyhow::Result<ViewMode> {
     parse_choice("view", name)
 }
 
-fn parse(text: &str) -> anyhow::Result<Config> {
+pub(crate) fn parse(text: &str) -> anyhow::Result<Config> {
     let file: ConfigFile = toml::from_str(text)?;
     let view = file.view.as_deref().map(parse_view).transpose()?;
     let sort = file
@@ -582,6 +606,28 @@ mod tests {
         let message = error_message("view = 3");
 
         assert!(message.contains("view"), "{message}");
+    }
+
+    #[test]
+    fn loading_for_editing_reports_an_invalid_file_and_falls_back_to_the_defaults() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("config.toml");
+        fs::write(&path, "view = \"forest\"").expect("write config");
+
+        let editable = load_for_editing(&path);
+
+        assert_eq!(editable.config, Config::default());
+        assert!(editable.load_error.expect("an error").contains("forest"));
+    }
+
+    #[test]
+    fn loading_for_editing_a_missing_file_is_the_defaults_without_an_error() {
+        let directory = tempfile::tempdir().expect("temp dir");
+
+        let editable = load_for_editing(&directory.path().join("config.toml"));
+
+        assert_eq!(editable.config, Config::default());
+        assert_eq!(editable.load_error, None);
     }
 
     #[test]

@@ -126,6 +126,7 @@ impl App {
     }
 
     pub fn set_terminal_focus(&mut self, is_focused: bool) {
+        self.is_terminal_focused = is_focused;
         if let Some(notifier) = self.notifier.as_mut() {
             notifier.set_focused(is_focused);
         }

@@ -9,6 +9,7 @@ pub(crate) enum Availability {
     SessionNeedsYou,
     HistoryFiltered,
     HistoryUnfiltered,
+    CanSaveSettings,
     SelectedRowCan(RowCapability),
 }
 
@@ -37,6 +38,7 @@ impl Availability {
             Self::SessionNeedsYou => app.has_session_needing_you(),
             Self::HistoryFiltered => app.history().is_some_and(|screen| screen.is_filtered()),
             Self::HistoryUnfiltered => app.history().is_some_and(|screen| !screen.is_filtered()),
+            Self::CanSaveSettings => app.can_save_settings(),
             Self::SelectedRowCan(capability) => capability.holds(app),
         }
     }
@@ -48,18 +50,20 @@ impl Availability {
             Self::Always | Self::SessionNeedsYou => true,
             Self::SelectedRowCan(RowCapability::Dismiss) => app.is_tracking_unread(),
             Self::SelectedRowCan(_) => true,
-            Self::NeedsPromptAnswers | Self::HistoryFiltered | Self::HistoryUnfiltered => {
-                self.holds(app)
-            }
+            Self::NeedsPromptAnswers
+            | Self::HistoryFiltered
+            | Self::HistoryUnfiltered
+            | Self::CanSaveSettings => self.holds(app),
         }
     }
 
     /// Whether the key acts at all. Keys that need a row still act and say why they cannot.
     pub(super) fn permits_key(self, app: &App) -> bool {
         match self {
-            Self::NeedsPromptAnswers | Self::HistoryFiltered | Self::HistoryUnfiltered => {
-                self.holds(app)
-            }
+            Self::NeedsPromptAnswers
+            | Self::HistoryFiltered
+            | Self::HistoryUnfiltered
+            | Self::CanSaveSettings => self.holds(app),
             Self::Always | Self::SessionNeedsYou | Self::SelectedRowCan(_) => true,
         }
     }

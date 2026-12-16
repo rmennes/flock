@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::{fs, io};
+use std::{fs, io, process};
 
 use anyhow::Context;
 
@@ -19,6 +19,29 @@ pub(crate) fn read_dir_if_present(directory: &Path) -> anyhow::Result<Option<fs:
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("listing {}", directory.display())),
     }
+}
+
+/// Writes through a temporary file in the same directory so a reader never sees half a file.
+pub(crate) fn write_text_atomically(path: &Path, text: &str) -> anyhow::Result<()> {
+    let directory = path.parent().context("path has no parent directory")?;
+    let file_name = path.file_name().context("path has no file name")?;
+    fs::create_dir_all(directory).with_context(|| format!("creating {}", directory.display()))?;
+    let mut temporary_name = file_name.to_owned();
+    temporary_name.push(format!(".{}.tmp", process::id()));
+    let temporary_path = directory.join(temporary_name);
+    fs::write(&temporary_path, text)
+        .with_context(|| format!("writing {}", temporary_path.display()))?;
+    fs::rename(&temporary_path, path).map_err(|rename_error| {
+        let replace_error =
+            anyhow::Error::new(rename_error).context(format!("replacing {}", path.display()));
+        match fs::remove_file(&temporary_path) {
+            Ok(()) => replace_error,
+            Err(cleanup_error) => replace_error.context(format!(
+                "also failed to remove {}: {cleanup_error}",
+                temporary_path.display()
+            )),
+        }
+    })
 }
 
 #[cfg(test)]

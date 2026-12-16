@@ -11,6 +11,7 @@ mod history;
 mod in_flight;
 mod keymap;
 mod kill;
+mod live_config;
 mod marking;
 mod mode;
 mod observed_cost;
@@ -22,6 +23,7 @@ mod rows;
 mod search_bar;
 mod selection;
 mod session_actions;
+mod settings;
 mod sorting;
 mod subagent_tree;
 mod token_rate;
@@ -42,6 +44,7 @@ pub(crate) use plan_approval::PlanOption;
 pub(crate) use prompt_answers::DecisionRequest;
 pub(crate) use refresh::CollectionRequest;
 pub(crate) use rows::{Fold, GroupRow, SessionRow, SubagentRow, TableRow};
+pub(crate) use settings::{ChecklistView, RowView, SettingsView, ValueView};
 pub(crate) use sorting::{SortColumn, SortDirection, SortOrder};
 pub(crate) use token_rate::{GRAPH_WINDOW, TokenRateHistory};
 pub use view_mode::ViewMode;
@@ -101,6 +104,8 @@ pub struct App {
     marks_store: Option<MarksStore>,
     cost_ledger: Option<CostLedger>,
     notifier: Option<Notifier>,
+    /// Kept here so a notifier created mid-run starts with the right focus.
+    is_terminal_focused: bool,
     requested_jump: Option<JumpRequest>,
     requested_kill: Option<KillRequest>,
     action_status: Option<ActionStatus>,
@@ -142,6 +147,7 @@ impl App {
             marks_store: Some(MarksStore::default()),
             cost_ledger: None,
             notifier: None,
+            is_terminal_focused: false,
             requested_jump: None,
             requested_kill: None,
             action_status: None,
@@ -163,11 +169,6 @@ impl App {
         self
     }
 
-    pub fn with_sort_order(mut self, sort_order: SortOrder) -> Self {
-        self.sort_order = sort_order;
-        self
-    }
-
     pub fn with_enabled_columns(mut self, enabled_columns: EnabledColumns) -> Self {
         self.enabled_columns = enabled_columns;
         self
@@ -180,11 +181,6 @@ impl App {
 
     pub fn with_panel_visibility(mut self, panel_visibility: PanelVisibility) -> Self {
         self.panel_visibility = panel_visibility;
-        self
-    }
-
-    pub fn with_notifier(mut self, notifier: Notifier) -> Self {
-        self.notifier = Some(notifier);
         self
     }
 

@@ -29,6 +29,10 @@ pub(crate) enum KeyContext {
     CopyMenu,
     KillConfirmation,
     PlanApproval,
+    SettingsRows,
+    SettingsText,
+    SettingsChecklist,
+    SettingsConfirmation,
 }
 
 /// What a key does. Handled by one exhaustive match in `App::perform`.
@@ -84,6 +88,25 @@ pub(crate) enum Action {
     OpenDirectory,
     OpenPullRequest,
     OpenCopyMenu,
+    Settings(SettingsAction),
+}
+
+/// What a key does inside the settings popup, or opens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsAction {
+    OpenSettings,
+    MoveSettingDown,
+    MoveSettingUp,
+    DecreaseSetting,
+    IncreaseSetting,
+    ToggleSetting,
+    ActivateSetting,
+    SaveSettings,
+    CopySessionIntoSettings,
+    CloseSettings,
+    ReturnToSettingRows,
+    CancelSettingText,
+    ConfirmAllowFromDashboard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +181,10 @@ pub(crate) fn bindings(context: KeyContext) -> &'static [Binding] {
         KeyContext::CopyMenu => tables::COPY_MENU,
         KeyContext::KillConfirmation => tables::KILL_CONFIRMATION,
         KeyContext::PlanApproval => tables::PLAN_APPROVAL,
+        KeyContext::SettingsRows => tables::SETTINGS_ROWS,
+        KeyContext::SettingsText => tables::SETTINGS_TEXT,
+        KeyContext::SettingsChecklist => tables::SETTINGS_CHECKLIST,
+        KeyContext::SettingsConfirmation => tables::SETTINGS_CONFIRMATION,
     }
 }
 
@@ -169,6 +196,7 @@ impl App {
             Some(Overlay::CopyMenu) => KeyContext::CopyMenu,
             Some(Overlay::KillConfirmation(_)) => KeyContext::KillConfirmation,
             Some(Overlay::PlanApproval(_)) => KeyContext::PlanApproval,
+            Some(Overlay::Settings(ref state)) => state.key_context(),
             None => self.mode_key_context(),
         }
     }
@@ -188,6 +216,15 @@ impl App {
     /// The footer hints of the screen, in the order its table lists them.
     pub(crate) fn footer_key_hints(&self) -> Vec<&'static str> {
         bindings(self.mode_key_context())
+            .iter()
+            .filter(|binding| binding.availability.holds(self))
+            .filter_map(|binding| binding.footer)
+            .collect()
+    }
+
+    /// The hints of the popup that is open, in the order its table lists them.
+    pub(crate) fn overlay_key_hints(&self) -> Vec<&'static str> {
+        bindings(self.key_context())
             .iter()
             .filter(|binding| binding.availability.holds(self))
             .filter_map(|binding| binding.footer)
