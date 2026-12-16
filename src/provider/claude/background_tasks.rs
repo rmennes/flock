@@ -6,10 +6,16 @@ const TERMINAL_TASK_STATUSES: [&str; 4] = ["completed", "failed", "killed", "sto
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct BackgroundTasks {
     open_ids: HashSet<String>,
+    finished_ids: HashSet<String>,
 }
 
 impl BackgroundTasks {
+    /// A fast command can log its notification before the tool result that names it, so an id
+    /// that already finished must not open again.
     pub(super) fn started(&mut self, task_id: String) {
+        if self.finished_ids.contains(&task_id) {
+            return;
+        }
         self.open_ids.insert(task_id);
     }
 
@@ -18,6 +24,7 @@ impl BackgroundTasks {
     pub(super) fn finished(&mut self, notification: &str) {
         if let Some(task_id) = finished_task_id(notification) {
             self.open_ids.remove(task_id);
+            self.finished_ids.insert(task_id.to_string());
         }
     }
 

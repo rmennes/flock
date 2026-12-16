@@ -1265,6 +1265,19 @@ mod tests {
     }
 
     #[test]
+    fn background_command_finished_before_its_start_result_is_not_work() {
+        let transcript = [
+            user_prompt("run it"),
+            task_notification("b1", Some("completed")),
+            background_bash_started("b1"),
+            assistant_reply("r1", "m", json!({}), text_block("Done.")),
+        ]
+        .concat();
+
+        assert!(!summary_of(&transcript).has_background_work());
+    }
+
+    #[test]
     fn async_agent_is_work_until_it_is_killed_or_fails() {
         for status in ["failed", "killed", "stopped"] {
             let transcript = [
