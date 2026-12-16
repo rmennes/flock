@@ -95,6 +95,7 @@ When an agent in plan mode finishes a plan, its session shows the `plan` state i
 | `o` | Open the selected session's directory with `[actions] open_command` |
 | `O` | Open the selected session's pull request in the browser |
 | `y` | Copy the path, branch, PR URL or a `cd` command, from a small menu |
+| `,` | Edit the settings and save them to the config file (see [Settings](#settings)) |
 | `H` | Browse sessions that have ended (see [History](#history)) |
 | `?` | Show every key; on a short terminal scroll with `↑`/`↓` and `pgup`/`pgdn` |
 | `q` | Quit |
@@ -105,7 +106,7 @@ The footer shows only the keys that work for the selected row, most useful first
 
 ### Configuration
 
-flock reads an optional config file at `$XDG_CONFIG_HOME/flock/config.toml`, or `~/.config/flock/config.toml`:
+flock reads an optional config file, which you can also edit from inside flock with `,` (see [Settings](#settings)), at `$XDG_CONFIG_HOME/flock/config.toml`, or `~/.config/flock/config.toml`:
 
 ```toml
 view = "tree"        # flat, tree, project or host
@@ -137,6 +138,19 @@ open_command = "goland {dir}"  # what `o` runs; empty by default
 Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
 
 The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
+
+#### Settings
+
+Press `,` on the dashboard to edit every key of the config file without leaving flock. The popup is grouped like the file (General, Columns, Panels, Notifications, Actions) and starts from what is saved, not from what the dashboard shows right now.
+
+- `j` / `k` move between rows; `h` / `l` change a choice, step a number or flip a switch; `space` flips a switch or steps a choice.
+- `enter` edits a text or number in place, or opens a checklist for the columns, hidden panels and `notify.on`. A text that does not parse shows its error beside the row, and saving waits until it is fixed.
+- `c` copies the view, sort, columns and panels as they are now into the draft, so you can store an arrangement you reached by hand.
+- `s` saves and applies everything at once, with no restart; `esc` discards the draft and writes nothing.
+- A row that still has its default value is dimmed, so what you changed stands out.
+- Turning on `allow_from_dashboard` asks for confirmation first, because it lets flock answer agents' permission prompts.
+
+Saving edits the file in place: your comments and layout stay, and a key that equals its default is removed rather than written. A file that is not valid config is shown with a warning when the popup opens; saving then copies it to `config.toml.bak` and writes a fresh file. If neither `XDG_CONFIG_HOME` nor `HOME` is set there is nowhere to save, and the popup says so.
 
 #### Notifications
 

@@ -210,13 +210,35 @@ How a session ended is inferred from the last entries and labelled as inferred, 
 
 flock never resumes a session itself. It copies the shell command that does, and you run it where you want the session to live.
 
+## Settings
+
+The settings popup edits the config file and applies the result to the running dashboard, so changing a preference never needs a restart or a trip to an editor.
+
+### The popup edits the starting config
+
+The draft is loaded from the saved file, not from the live dashboard. The file describes how flock starts; the live view and sort are a session's wandering. Editing the starting config keeps "what I saved" and "what I see" separate, and one explicit action copies the live arrangement into the draft when that is what the user wants stored.
+
+Saving applies the whole config in both directions: features turn on and off, the history window changes, the notifier is rebuilt. Startup applies the same config through the same path, so a saved setting and a started setting cannot drift apart.
+
+### Why the file is edited in place
+
+Config files are written by hand and carry comments. Regenerating one from the parsed values would erase them on the first save. The writer instead parses the existing file as a document, changes only keys whose meaning differs from what was loaded, and removes keys that equal their default, so the file stays minimal. A file that cannot be edited as config is copied to a backup before it is replaced, so a typo never costs the user their original text.
+
+### Why the notifier is reconfigured in place
+
+A notifier holds the record of which sessions it already announced. Replacing it on every save would forget that record and announce everything again. Settings that change when and how it notifies are handed to the running notifier instead, and it is created or dropped only when notifications are switched on or off.
+
+### Validation shares the parser's rules
+
+Text rows are checked with the same functions the file parser uses, so the popup cannot accept a value the next start would reject. Rows that fail show their error beside them and block saving; the popup never writes a config it could not read back.
+
 ## Key decisions
 
 - **New codebase, abtop as reference.** flock is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.
 - **Claude Code only in v1.** Provider logic sits behind a provider trait. It is a seam for tests and a hook where Codex and OpenCode could attach later, not a promise of a plugin system; there is exactly one implementation today. Claude is the only agent with an authoritative waiting signal.
 - **Alerts live in the TUI, with opt-in notifications.** The inbox count and highlighting are the alert. Desktop notifications are off by default and only run inside the open dashboard: no daemon, so flock stays passive unless asked. They wait out a grace period, stay silent while the terminal has focus, and coalesce sessions that come due together. Commands run without a shell so session names are never interpreted as syntax.
 - **No hooks in v1.** The session file already reports why an agent is waiting, so flock needs no changes to the user's Claude settings.
-- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Pins and nicknames are flock's own state and are written only when set. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
+- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Pins and nicknames are flock's own state and are written only when set, and the config file is written only when the user saves the settings. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
 - **Estimated cost, labelled as such.** A live per-message estimate beats an exact number that only appears after the session ends.
 
 ## Out of scope for v1

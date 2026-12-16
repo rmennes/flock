@@ -94,6 +94,18 @@ impl EnabledColumns {
     pub fn count(&self) -> usize {
         self.0.len()
     }
+
+    /// Flips `column`, except the ones that are always shown.
+    pub fn toggle(&mut self, column: Column) {
+        if column.is_always_shown() {
+            return;
+        }
+        self.0 = Column::ALL
+            .iter()
+            .copied()
+            .filter(|&candidate| self.contains(candidate) != (candidate == column))
+            .collect();
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ mod approval;
 mod civil_date;
 mod command_line;
 mod config;
+mod config_writer;
 mod cost_ledger;
 #[cfg(any(test, feature = "demo-support"))]
 mod demo;

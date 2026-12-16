@@ -40,9 +40,19 @@ impl Default for HistorySource {
 }
 
 impl App {
-    pub fn with_history_window(mut self, window: HistoryWindow) -> Self {
+    /// An open history screen listed its transcripts with the old window, so it closes.
+    pub(super) fn change_history_window(&mut self, window: HistoryWindow) {
+        let is_unchanged = matches!(
+            &self.history.source,
+            HistorySource::Transcripts { window: current } if *current == window
+        );
+        if is_unchanged {
+            return;
+        }
         self.history.source = HistorySource::Transcripts { window };
-        self
+        if matches!(self.mode, Mode::History(_)) {
+            self.close_history();
+        }
     }
 
     /// Makes `H` show these rows instead of reading transcripts, for the demo.

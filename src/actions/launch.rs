@@ -4,7 +4,7 @@ use std::thread;
 
 use anyhow::bail;
 
-use crate::command_line::{CommandLine, split_command};
+use crate::command_line::{CommandLine, join_command, split_command};
 
 const DIRECTORY_PLACEHOLDER: &str = "{dir}";
 
@@ -28,6 +28,11 @@ impl OpenCommandTemplate {
             );
         }
         Ok(Self { arguments })
+    }
+
+    /// A line that [`OpenCommandTemplate::parse`] reads back into this template.
+    pub fn to_line(&self) -> String {
+        join_command(&self.arguments)
     }
 
     pub fn command_for(&self, directory: &Path) -> CommandLine {
@@ -181,5 +186,15 @@ mod tests {
         let command = CommandLine::new("sh", ["-c", "sleep 0.1"]);
 
         launch_detached(&command).expect("program starts");
+    }
+
+    #[test]
+    fn a_template_with_spaces_and_quotes_round_trips_through_its_line() {
+        let template = OpenCommandTemplate::parse("code '--user-data-dir=/a b' \"it's {dir}\"")
+            .expect("valid");
+
+        let reparsed = OpenCommandTemplate::parse(&template.to_line()).expect("valid");
+
+        assert_eq!(reparsed, template);
     }
 }

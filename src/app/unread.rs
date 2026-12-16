@@ -10,18 +10,49 @@ impl App {
     /// Turns on unread tracking with its marks kept at `store_path`. When the file cannot be
     /// used, tracking stays off and the footer says why.
     pub fn track_unread(mut self, store_path: Option<PathBuf>) -> Self {
+        self.start_tracking_unread(store_path);
+        self
+    }
+
+    pub(super) fn start_tracking_unread(&mut self, store_path: Option<PathBuf>) {
         let Some(store_path) = store_path else {
             self.diagnostics.seen_error =
                 Some("unread tracking is off: set XDG_STATE_HOME or HOME".to_owned());
-            return self;
+            return;
         };
         match SeenStore::load(store_path) {
-            Ok(store) => self.seen_store = Some(store),
+            Ok(store) => {
+                self.seen_store = Some(store);
+                self.diagnostics.seen_error = None;
+            }
             Err(error) => {
                 self.diagnostics.seen_error = Some(format!("unread tracking is off: {error:#}"))
             }
         }
-        self
+    }
+
+    /// Leaves the marks file on disk, so tracking again later picks up where it stopped.
+    pub(super) fn stop_tracking_unread(&mut self) {
+        self.seen_store = None;
+        self.diagnostics.seen_error = None;
+        for session in &mut self.sessions {
+            if session.attention == Attention::Unread {
+                session.attention = Attention::Idle;
+            }
+        }
+    }
+
+    /// Sessions already on screen when tracking starts mid-run are not news. Before the first
+    /// refresh there are none, and the store seeds itself from that refresh instead.
+    pub(super) fn treat_current_sessions_as_seen(&mut self) {
+        if self.sessions.is_empty() {
+            return;
+        }
+        let Some(store) = self.seen_store.as_mut() else {
+            return;
+        };
+        store.mark_idle_sessions_seen(&self.sessions);
+        self.save_seen_store();
     }
 
     pub fn can_dismiss_selected(&self) -> bool {

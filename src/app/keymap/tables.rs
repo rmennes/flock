@@ -9,17 +9,22 @@ use super::RowCapability::{
     Dismiss, ExpandEarlierSubagents, Fold, Jump, Kill, KillViaSubagent, OpenDetail,
     OpenPullRequest, Pin, Rename, UseLiveSession,
 };
-use super::{Action, Binding, Key, Movement};
-use crate::app::plan_approval::PlanOption;
+mod settings;
 
-const fn key(code: KeyCode) -> Key {
+use super::{Action, Binding, Key, Movement, SettingsAction};
+use crate::app::plan_approval::PlanOption;
+pub(super) use settings::{
+    SETTINGS_CHECKLIST, SETTINGS_CONFIRMATION, SETTINGS_ROWS, SETTINGS_TEXT,
+};
+
+pub(super) const fn key(code: KeyCode) -> Key {
     Key {
         code,
         needs_control: false,
     }
 }
 
-const fn typed(character: char) -> Key {
+pub(super) const fn typed(character: char) -> Key {
     key(KeyCode::Char(character))
 }
 
@@ -30,7 +35,7 @@ const fn ctrl(letter: char) -> Key {
     }
 }
 
-const fn bind(display: &'static str, keys: &'static [Key], action: Action) -> Binding {
+pub(super) const fn bind(display: &'static str, keys: &'static [Key], action: Action) -> Binding {
     Binding {
         keys,
         display,
@@ -66,11 +71,11 @@ impl Binding {
     }
 }
 
-const ENTER: Key = key(KeyCode::Enter);
-const ESC: Key = key(KeyCode::Esc);
+pub(super) const ENTER: Key = key(KeyCode::Enter);
+pub(super) const ESC: Key = key(KeyCode::Esc);
 const TAB: Key = key(KeyCode::Tab);
-const DOWN: Key = key(KeyCode::Down);
-const UP: Key = key(KeyCode::Up);
+pub(super) const DOWN: Key = key(KeyCode::Down);
+pub(super) const UP: Key = key(KeyCode::Up);
 const PAGE_DOWN: Key = key(KeyCode::PageDown);
 const PAGE_UP: Key = key(KeyCode::PageUp);
 const HOME: Key = key(KeyCode::Home);
@@ -155,6 +160,13 @@ pub(super) const BROWSE: &[Binding] = &[
         .footer("n/N waiting")
         .when(SessionNeedsYou),
     bind("n/N", &[typed('N')], Action::SelectPreviousWaiting),
+    bind(
+        ",",
+        &[typed(',')],
+        Action::Settings(SettingsAction::OpenSettings),
+    )
+    .described(Other, "edit the settings and save them to the config file")
+    .footer(", settings"),
     bind("H", &[typed('H')], Action::OpenHistory)
         .described(Sessions, "browse sessions that have ended")
         .footer("H history"),

@@ -4,6 +4,7 @@
 use super::detail_view::DetailView;
 use super::marking::RenameInput;
 use super::plan_approval::PlanApprovalPrompt;
+use super::settings::SettingsState;
 use super::{App, KillRequest};
 use crate::history::HistoryScreen;
 use crate::search::QueryInput;
@@ -27,16 +28,20 @@ pub(super) enum Overlay {
     CopyMenu,
     KillConfirmation(KillRequest),
     PlanApproval(PlanApprovalPrompt),
+    Settings(Box<SettingsState>),
 }
 
 impl Overlay {
     /// Search and rename type every character into their input, so no popup opens there;
-    /// the history screen has no session to copy or kill.
+    /// the history screen has no session to copy or kill, and only the dashboard can be
+    /// reconfigured.
     fn can_open_over(&self, mode: &Mode) -> bool {
-        matches!(
-            (self, mode),
-            (_, Mode::Browse | Mode::Detail(_)) | (Overlay::Help, Mode::History(_))
-        )
+        match (self, mode) {
+            (Overlay::Settings(_), mode) => matches!(mode, Mode::Browse),
+            (Overlay::Help, Mode::History(_)) => true,
+            (_, Mode::Browse | Mode::Detail(_)) => true,
+            _ => false,
+        }
     }
 }
 
@@ -68,6 +73,10 @@ impl App {
 
     pub fn is_copy_menu_open(&self) -> bool {
         self.overlay == Some(Overlay::CopyMenu)
+    }
+
+    pub fn is_settings_open(&self) -> bool {
+        matches!(self.overlay, Some(Overlay::Settings(_)))
     }
 
     pub fn is_plan_approval_open(&self) -> bool {
