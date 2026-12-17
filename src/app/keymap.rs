@@ -65,6 +65,7 @@ pub(crate) enum Action {
     JumpToSession,
     OpenDetail,
     CloseDetail,
+    ToggleChatHistory,
     OpenHistory,
     CloseHistory,
     StartHistoryFilter,

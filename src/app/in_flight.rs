@@ -7,5 +7,6 @@ pub(super) struct InFlightWork {
     pub(super) is_sending_decision: bool,
     pub(super) is_collecting: bool,
     pub(super) has_queued_collection: bool,
+    pub(super) chat_history_session_id: Option<String>,
     pub(super) jump_target: Option<String>,
 }

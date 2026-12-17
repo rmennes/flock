@@ -2,16 +2,18 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::Availability::{HistoryFiltered, HistoryUnfiltered, SelectedRowCan};
+use super::Availability::{
+    ChatHistoryCollapsed, ChatHistoryExpanded, HistoryFiltered, HistoryUnfiltered, SelectedRowCan,
+};
 use super::RowCapability::{ExpandEarlierSubagents, Jump, Kill, KillViaSubagent};
 use super::{Action, Binding, Key, KeyContext, action_for, bindings};
-use crate::app::mode::Overlay;
+use crate::app::mode::{Mode, Overlay};
 use crate::app::plan_approval::PlanApprovalPrompt;
 use crate::app::tests::{app_with, session, subagent};
-use crate::app::{App, KillRequest, Panel, ViewMode, Viewport};
+use crate::app::{App, ChatHistory, KillRequest, Panel, ViewMode, Viewport};
 use crate::approval::DisplayedRequest;
 use crate::demo;
-use crate::model::{Attention, Session};
+use crate::model::{Attention, ChatEntry, ChatLog, ChatRole, Session};
 
 const ALL_CONTEXTS: [KeyContext; 14] = [
     KeyContext::Browse,
@@ -175,9 +177,31 @@ fn app_for(context: KeyContext, binding: &Binding) -> App {
     match binding.action {
         Action::ExpandSelected | Action::ExpandAll => app.collapse_all_folds(),
         Action::CollapseSelected | Action::CollapseAll => app.expand_all_folds(),
+        Action::ToggleChatHistory => {
+            show_long_chat_history(&mut app, binding.availability == ChatHistoryExpanded)
+        }
         _ => {}
     }
     app
+}
+
+fn show_long_chat_history(app: &mut App, is_expanded: bool) {
+    let entries = (0..30)
+        .map(|index| ChatEntry {
+            role: ChatRole::User,
+            text: format!("message {index}"),
+        })
+        .collect();
+    let Mode::Detail(view) = &mut app.mode else {
+        panic!("the detail view is open");
+    };
+    view.set_chat_history(ChatHistory::Loaded(ChatLog {
+        entries,
+        omitted: 0,
+    }));
+    if is_expanded {
+        view.toggle_chat_expanded();
+    }
 }
 
 fn what_the_user_sees(app: &App) -> String {
@@ -208,6 +232,7 @@ fn can_share_a_key(first: &Binding, second: &Binding) -> bool {
         (HistoryFiltered, HistoryUnfiltered),
         (SelectedRowCan(Jump), SelectedRowCan(ExpandEarlierSubagents)),
         (SelectedRowCan(Kill), SelectedRowCan(KillViaSubagent)),
+        (ChatHistoryCollapsed, ChatHistoryExpanded),
     ];
     exclusive_pairs.iter().any(|&(left, right)| {
         (first.availability, second.availability) == (left, right)

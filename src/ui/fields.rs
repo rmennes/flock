@@ -35,3 +35,15 @@ pub(super) fn omitted_messages_row(omitted: usize) -> Line<'static> {
     let noun = if omitted == 1 { "message" } else { "messages" };
     Line::from(format!("+{omitted} {noun}").dim())
 }
+
+pub(super) fn older_messages_not_shown_row(omitted: usize) -> Line<'static> {
+    Line::from(format!("{omitted} older messages not shown").dim())
+}
+
+pub(super) fn loading_history_row() -> Line<'static> {
+    Line::from("loading the full history…".dim())
+}
+
+pub(super) fn history_failed_row(error: &str) -> Line<'static> {
+    Line::from(format!("could not load the full history: {error}").red())
+}

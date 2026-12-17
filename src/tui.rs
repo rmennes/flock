@@ -9,11 +9,13 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::DefaultTerminal;
 
 use crate::actions::ActionRequest;
-use crate::app::{App, CollectionRequest, DecisionRequest, JumpRequest, KillRequest};
+use crate::app::{
+    App, ChatHistoryRequest, CollectionRequest, DecisionRequest, JumpRequest, KillRequest,
+};
 use crate::history::{self, ResolvedTranscript};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
-use crate::model::Session;
+use crate::model::{ChatLog, Session};
 use crate::notify::PendingNotification;
 use crate::ui;
 
@@ -31,6 +33,7 @@ enum LoopEvent {
     DecisionSent(DecisionRequest, anyhow::Result<()>),
     KillFinished(KillRequest, anyhow::Result<()>),
     ActionFinished(ActionRequest, anyhow::Result<()>),
+    ChatHistoryRead(ChatHistoryRequest, anyhow::Result<ChatLog>),
     HistoryResolved(Vec<ResolvedTranscript>),
     SessionsCollected(anyhow::Result<Vec<Session>>),
 }
@@ -127,6 +130,9 @@ fn dispatch_requests(app: &mut App, sender: &Sender<LoopEvent>) {
             sender.send(LoopEvent::HistoryResolved(chunk)).is_ok()
         });
     }
+    if let Some(request) = app.take_chat_history_request() {
+        read_chat_history_in_background(request, sender.clone());
+    }
     if let Some(request) = app.take_kill_request() {
         kill_in_background(request, sender.clone());
     }
@@ -162,6 +168,14 @@ fn send_decision_in_background(request: DecisionRequest, sender: Sender<LoopEven
     thread::spawn(move || {
         let result = request.decision.send(&request.location);
         send_to_loop(&sender, LoopEvent::DecisionSent(request, result));
+    });
+}
+
+/// A transcript can be many megabytes, so the UI keeps drawing while it is read.
+fn read_chat_history_in_background(request: ChatHistoryRequest, sender: Sender<LoopEvent>) {
+    thread::spawn(move || {
+        let result = request.read();
+        send_to_loop(&sender, LoopEvent::ChatHistoryRead(request, result));
     });
 }
 
@@ -203,6 +217,9 @@ fn handle_next_event(
         Ok(LoopEvent::DecisionSent(request, result)) => app.finish_decision(&request, result),
         Ok(LoopEvent::KillFinished(request, result)) => app.finish_kill(&request, result),
         Ok(LoopEvent::ActionFinished(request, result)) => app.finish_action(&request, result),
+        Ok(LoopEvent::ChatHistoryRead(request, result)) => {
+            app.finish_chat_history(&request, result)
+        }
         Ok(LoopEvent::HistoryResolved(chunk)) => app.apply_history_chunk(chunk),
         Ok(LoopEvent::SessionsCollected(result)) => app.finish_collection(result),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
@@ -254,7 +271,7 @@ fn watch_sessions(app: &App, sender: Sender<LoopEvent>) -> anyhow::Result<Recomm
 mod tests {
     use super::*;
     use crate::actions::ActionTask;
-    use crate::app::{ErrorSeverity, FooterMessage};
+    use crate::app::{ChatHistory, ErrorSeverity, FooterMessage};
     use crate::approval::Decision;
     use crate::model::{Location, Session};
     use crate::provider::FixedProvider;
@@ -411,6 +428,28 @@ mod tests {
             .expect("collection result arrives");
 
         assert_eq!(app.sessions().len(), 1);
+    }
+
+    #[test]
+    fn a_requested_chat_history_is_read_in_the_background_and_reports_back() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let transcript_path = directory.path().join("missing.jsonl");
+        let session = Session {
+            session_id: "a".into(),
+            transcript_path: Some(transcript_path),
+            ..Session::default()
+        };
+        let mut app = App::new(vec![Box::new(FixedProvider(vec![session]))]);
+        app.refresh();
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let (sender, events) = mpsc::channel();
+
+        dispatch_requests(&mut app, &sender);
+        handle_next_event(&mut app, &events, Instant::now() + Duration::from_secs(5))
+            .expect("history result arrives");
+
+        let history = app.detail_view().expect("detail view").chat_history();
+        assert!(matches!(history, ChatHistory::Failed(_)), "{history:?}");
     }
 
     #[test]

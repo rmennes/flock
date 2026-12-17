@@ -100,7 +100,7 @@ When an agent in plan mode finishes a plan, its session shows the `plan` state i
 | `?` | Show every key; on a short terminal scroll with `↑`/`↓` and `pgup`/`pgdn` |
 | `q` | Quit |
 
-In the full detail view, `j` / `k` scroll by line, `pgup` / `pgdn` by page, `g` / `G` (or `home` / `end`) jump to the top or bottom, and `esc`, `tab` or `q` go back. In history, `g` / `G` select the first or last session, `/` filters, `y` copies the command that resumes the selected session, and `esc`, `q` or `H` go back (`esc` first clears an active filter).
+In the full detail view, `j` / `k` scroll by line, `pgup` / `pgdn` by page, `g` / `G` (or `home` / `end`) jump to the top or bottom, `e` shows or hides the messages between the first prompt and the latest ten (the full history loads in the background when the view opens, so it follows a moment later), and `esc`, `tab` or `q` go back. In history, `g` / `G` select the first or last session, `/` filters, `y` copies the command that resumes the selected session, and `esc`, `q` or `H` go back (`esc` first clears an active filter).
 
 The footer shows only the keys that work for the selected row, most useful first, and clips at the end of a narrow terminal; `?` lists every key of the screen you are on. The footer and `?` read the same table of bindings as the key handling, so they always agree. A message about what a key did, such as `copied path`, stays until you press a key or a few seconds pass. A jump or an answer still in flight stays until it finishes.
 

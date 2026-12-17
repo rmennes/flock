@@ -1,6 +1,7 @@
 mod action_status;
 mod arrangement;
 mod background_work;
+mod chat_history;
 mod columns;
 mod context_order;
 mod detail_view;
@@ -33,6 +34,7 @@ mod view_mode;
 
 pub(crate) use action_status::{ActionStatus, ActionStatusKind, ErrorSeverity, FooterMessage};
 pub(crate) use background_work::JumpRequest;
+pub(crate) use chat_history::{COLLAPSED_CHAT_TAIL_LEN, ChatHistory, ChatHistoryRequest};
 pub(crate) use columns::{Column, EnabledColumns};
 pub(crate) use detail_view::Viewport;
 pub(crate) use grouping::Repository;
@@ -96,6 +98,7 @@ pub struct App {
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
     requested_collection: Option<CollectionRequest>,
+    requested_chat_history: Option<ChatHistoryRequest>,
     in_flight: InFlightWork,
     history: HistoryState,
     diagnostics: Diagnostics,
@@ -139,6 +142,7 @@ impl App {
             open_command: None,
             requested_action: None,
             requested_collection: None,
+            requested_chat_history: None,
             in_flight: InFlightWork::default(),
             history: HistoryState::default(),
             viewport: Viewport::default(),

@@ -1,10 +1,10 @@
 pub(crate) mod claude;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-use crate::model::{self, Session};
+use crate::model::{self, ChatLog, Session};
 
 /// A source of live sessions for one kind of agent.
 pub trait Provider: Send {
@@ -23,6 +23,13 @@ pub trait Provider: Send {
 
 pub fn default_providers() -> Vec<Box<dyn Provider>> {
     vec![Box::new(claude::ClaudeProvider::new())]
+}
+
+/// Reads the whole conversation of a session from its transcript, with the same parsing the
+/// live tail uses.
+pub(crate) fn read_full_chat(path: &Path) -> anyhow::Result<ChatLog> {
+    claude::full_chat::read_full_chat(path)
+        .with_context(|| format!("reading transcript {}", path.display()))
 }
 
 /// Collects from every provider, sorted with the sessions that need the user first.
