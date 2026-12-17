@@ -49,6 +49,9 @@ pub(super) fn project_of(repository: &Repository) -> Group {
 }
 
 fn repository_at(cwd: &Path) -> Repository {
+    if !cwd.is_absolute() {
+        return repository_rooted_at(cwd, false);
+    }
     let Some(top_level) = cwd
         .ancestors()
         .find(|directory| directory.join(".git").exists())
@@ -145,6 +148,14 @@ mod tests {
         let worktree = parent.join("webapp-feature");
         fs::create_dir_all(worktree.join("src")).expect("worktree dir");
         fs::write(worktree.join(".git"), gitdir_line_for(&worktree_git_dir)).expect("git file");
+    }
+
+    #[test]
+    fn an_unknown_working_directory_is_not_resolved_against_the_process_directory() {
+        let resolved = resolve(Path::new(""));
+
+        assert!(!resolved.is_worktree);
+        assert_eq!(resolved.root, PathBuf::new());
     }
 
     #[test]
