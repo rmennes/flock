@@ -68,7 +68,7 @@ impl Default for SubagentActivity {
             has_ended_turn: false,
             spawn_tool_use_ids: Vec::new(),
             pending_calls: PendingToolCalls::default(),
-            chat: ChatTail::keeping_first_entry(),
+            chat: ChatTail::for_subagent(),
             skipped_lines: 0,
         }
     }
@@ -177,7 +177,7 @@ impl SessionSubagents {
                     estimated_cost_usd: usage.estimated_cost_usd(),
                     started_at: tracked.activity.started_at,
                     last_activity_at: tracked.activity.last_activity_at,
-                    recent_chat: tracked.activity.chat.entries(),
+                    recent_chat: tracked.activity.chat.log(),
                 }
             })
             .collect();
@@ -355,7 +355,7 @@ mod tests {
 
     use super::*;
     use crate::model::ChatRole;
-    use crate::provider::claude::chat::CHAT_ENTRIES_KEPT;
+    use crate::provider::claude::chat::SUBAGENT_CHAT_ENTRIES_KEPT;
     use crate::provider::claude::test_lines::{append, jsonl};
 
     const HAIKU: &str = "claude-haiku-5-5";
@@ -1019,9 +1019,14 @@ mod tests {
     fn chat_of_only_subagent(fixture: &SubagentsFixture) -> Vec<(ChatRole, String)> {
         read(&mut fixture.tracker())[0]
             .recent_chat
+            .entries
             .iter()
             .map(|entry| (entry.role, entry.text.clone()))
             .collect()
+    }
+
+    fn omitted_of_only_subagent(fixture: &SubagentsFixture) -> usize {
+        read(&mut fixture.tracker())[0].recent_chat.omitted
     }
 
     #[test]
@@ -1097,7 +1102,7 @@ mod tests {
     fn a_subagents_chat_keeps_its_prompt_and_the_latest_entries() {
         let fixture = SubagentsFixture::new();
         let mut lines = vec![prompt_at("2026-12-07T09:59:59Z")];
-        lines.extend((0..CHAT_ENTRIES_KEPT + 5).map(|index| {
+        lines.extend((0..SUBAGENT_CHAT_ENTRIES_KEPT + 5).map(|index| {
             reply_at(
                 &format!("2026-12-07T10:00:{index:02}Z"),
                 "tool_use",
@@ -1109,10 +1114,11 @@ mod tests {
 
         let chat = chat_of_only_subagent(&fixture);
 
-        assert_eq!(chat.len(), CHAT_ENTRIES_KEPT);
+        assert_eq!(chat.len(), SUBAGENT_CHAT_ENTRIES_KEPT);
         assert_eq!(chat[0], (ChatRole::User, "look around".to_owned()));
+        assert_eq!(omitted_of_only_subagent(&fixture), 6);
         assert_eq!(chat[1].1, "Bash step-6");
-        assert_eq!(chat[CHAT_ENTRIES_KEPT - 1].1, "Bash step-24");
+        assert_eq!(chat[SUBAGENT_CHAT_ENTRIES_KEPT - 1].1, "Bash step-24");
     }
 
     #[test]

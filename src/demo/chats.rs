@@ -1,9 +1,9 @@
 //! Fictional chat logs of the demo sessions and their subagents.
 
 use super::chat;
-use crate::model::{ChatEntry, ChatRole};
+use crate::model::{ChatLog, ChatRole};
 
-pub(super) fn webapp_chat() -> Vec<ChatEntry> {
+pub(super) fn webapp_chat() -> ChatLog {
     chat(&[
         (ChatRole::User, "The login form accepts empty passwords"),
         (
@@ -31,7 +31,7 @@ pub(super) fn webapp_chat() -> Vec<ChatEntry> {
     ])
 }
 
-pub(super) fn credential_forms_explorer_chat() -> Vec<ChatEntry> {
+pub(super) fn credential_forms_explorer_chat() -> ChatLog {
     chat(&[
         (
             ChatRole::User,

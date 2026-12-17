@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::model::ChatEntry;
+use crate::model::ChatLog;
 use crate::pending_request::{PendingRequest, RequestOrigin};
 
 use super::attention::TranscriptActivity;
@@ -131,8 +131,8 @@ impl TranscriptSummary {
     }
 
     /// The tail of the main-thread conversation, oldest first.
-    pub(crate) fn recent_chat(&self) -> Vec<ChatEntry> {
-        self.chat.entries()
+    pub(crate) fn recent_chat(&self) -> ChatLog {
+        self.chat.log()
     }
 
     fn apply(&mut self, line: TranscriptLine) {
@@ -404,7 +404,7 @@ mod tests {
     use crate::pending_request::RequestDetail;
     use crate::provider::claude::capped_text::TRUNCATION_MARKER;
     use crate::provider::claude::chat::{
-        CHAT_ENTRIES_KEPT, CHAT_ENTRY_MAX_BYTES, LAST_ANSWER_MAX_BYTES,
+        CHAT_ENTRY_MAX_BYTES, LAST_ANSWER_MAX_BYTES, SESSION_CHAT_ENTRIES_KEPT,
     };
     use crate::provider::claude::test_lines::{
         api_error_reply, append, assistant_reply, jsonl, text_block, tool_result, tool_use,
@@ -1024,6 +1024,7 @@ mod tests {
     fn chat_of(transcript: &str) -> Vec<(ChatRole, String)> {
         summary_of(transcript)
             .recent_chat()
+            .entries
             .into_iter()
             .map(|entry| (entry.role, entry.text))
             .collect()
@@ -1206,22 +1207,21 @@ mod tests {
     }
 
     #[test]
-    fn chat_keeps_only_the_latest_entries() {
-        let transcript: String = (0..CHAT_ENTRIES_KEPT + 3)
+    fn chat_keeps_the_first_prompt_and_the_latest_entries() {
+        let transcript: String = (0..SESSION_CHAT_ENTRIES_KEPT + 3)
             .map(|index| user_prompt(&format!("prompt {index}")))
             .collect();
 
-        let chat = chat_of(&transcript);
+        let log = summary_of(&transcript).recent_chat();
 
-        assert_eq!(chat.len(), CHAT_ENTRIES_KEPT);
-        assert_eq!(chat[0], entry(ChatRole::User, "prompt 3"));
+        assert_eq!(log.entries.len(), SESSION_CHAT_ENTRIES_KEPT);
+        assert_eq!(log.entries[0].text, "prompt 0");
+        assert_eq!(log.entries[1].text, "prompt 4");
         assert_eq!(
-            chat.last(),
-            Some(&entry(
-                ChatRole::User,
-                &format!("prompt {}", CHAT_ENTRIES_KEPT + 2)
-            ))
+            log.entries.last().map(|entry| entry.text.as_str()),
+            Some(format!("prompt {}", SESSION_CHAT_ENTRIES_KEPT + 2).as_str())
         );
+        assert_eq!(log.omitted, 3);
     }
 
     #[test]

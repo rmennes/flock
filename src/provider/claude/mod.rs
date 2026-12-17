@@ -807,6 +807,7 @@ mod tests {
         assert!(!session.subagents[0].is_running);
         let chat_texts: Vec<&str> = session
             .recent_chat
+            .entries
             .iter()
             .map(|entry| entry.text.as_str())
             .collect();
