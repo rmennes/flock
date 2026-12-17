@@ -30,19 +30,35 @@ impl ToolArgument {
     }
 }
 
-pub(super) fn describe_tool_call(tool_name: &str, argument: Option<(&str, String)>) -> String {
-    match argument.map(|(key, value)| ToolArgument::of_input_key(key, value)) {
-        Some(ToolArgument::Path(path)) => {
-            format!("{tool_name} {}", last_two_path_components(&path))
-        }
-        Some(ToolArgument::Text(text)) => format!(
-            "{tool_name} {}",
-            single_line_excerpt(
-                text.lines().next().unwrap_or_default(),
-                TOOL_ARGUMENT_MAX_CHARS
-            )
+/// How a tool call reads in the table and in the chat log.
+pub(super) struct ToolCallDescription {
+    /// One line, for the table's current task.
+    pub(super) short: String,
+    /// The whole argument, for the chat log; the chat caps its length.
+    pub(super) full: String,
+}
+
+pub(super) fn describe_tool_call(
+    tool_name: &str,
+    argument: Option<(&str, String)>,
+) -> ToolCallDescription {
+    let Some((key, value)) = argument else {
+        return ToolCallDescription {
+            short: tool_name.to_owned(),
+            full: tool_name.to_owned(),
+        };
+    };
+    let full = format!("{tool_name} {value}");
+    let short_argument = match ToolArgument::of_input_key(key, value) {
+        ToolArgument::Path(path) => last_two_path_components(&path),
+        ToolArgument::Text(text) => single_line_excerpt(
+            text.lines().next().unwrap_or_default(),
+            TOOL_ARGUMENT_MAX_CHARS,
         ),
-        None => tool_name.to_owned(),
+    };
+    ToolCallDescription {
+        short: format!("{tool_name} {short_argument}"),
+        full,
     }
 }
 

@@ -7,6 +7,7 @@ use super::transcript_line::is_same_reply;
 
 pub(crate) const CHAT_ENTRIES_KEPT: usize = 20;
 pub(crate) const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
+pub(crate) const TOOL_CALL_MAX_BYTES: usize = 1024;
 pub(crate) const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 pub(crate) const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 
@@ -68,7 +69,11 @@ impl ChatTail {
     }
 
     fn push(&mut self, role: ChatRole, reply_id: Option<&str>, text: &str) {
-        let mut capped = CappedText::new(CHAT_ENTRY_MAX_BYTES);
+        let max_bytes = match role {
+            ChatRole::Tool => TOOL_CALL_MAX_BYTES,
+            ChatRole::User | ChatRole::Assistant => CHAT_ENTRY_MAX_BYTES,
+        };
+        let mut capped = CappedText::new(max_bytes);
         capped.push_str(text);
         self.entries.push_back(TailEntry {
             role,

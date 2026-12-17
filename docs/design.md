@@ -128,7 +128,7 @@ The layout borrows abtop's shape: a dense, btop-style dashboard rather than a pl
 - **Header**: session count, how many need you, and the combined estimated cost of all live sessions.
 - **Overview band**, shown when the terminal is tall enough:
   - A usage panel with total tokens by kind and a token-rate sparkline.
-  - A context panel with a bar per session showing how close it is to compacting, plus how full its whole window is.
+  - A context panel with a bar per session showing how close it is to compacting, plus how full its whole window is. It is ordered by compaction percent, highest first, whatever the table's sort, so a session about to compact is never in the hidden rows.
 - **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then unread (when tracked), then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, compaction, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals; compaction outlasts context. The panel title says how many columns a narrow terminal dropped, so nothing disappears silently.
   - A **model** column shows each session's model as family and version, coloured by family but subdued so it never competes with the attention colours. A subagent on its session's model shows a ditto mark, so the rows that differ stand out, and a folded session counts its subagents on another model.
   - An optional **repo** column names the repository the project view groups by, so the two always agree. A git worktree counts as part of its main repository and is marked as a worktree; a submodule stays a repository of its own.
@@ -167,7 +167,7 @@ What is captured depends on the tool, and always with a size cap that records wh
 
 ## Chat log
 
-The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable.
+The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable. Tool calls are kept whole there, the tool name plus the entire argument (every line of a command, the full path) up to a 1 KB cap marked with an ellipsis, while the pane shows only the first line of each. The table's current task keeps its own short one-line form.
 
 A selected subagent gets the same log: the prompt its parent gave it, its replies and its tool calls, read from its own transcript. Each subagent keeps a bounded tail, its prompt plus the latest entries with the ones in between dropped, so dozens of them stay cheap. It is read-only and not searchable, and Enter still jumps to the owning session.
 

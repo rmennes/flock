@@ -2,6 +2,7 @@ mod action_status;
 mod arrangement;
 mod background_work;
 mod columns;
+mod context_order;
 mod detail_view;
 mod diagnostics;
 mod folding;

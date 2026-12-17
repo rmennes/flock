@@ -423,6 +423,21 @@ mod tests {
     }
 
     #[test]
+    fn a_multi_line_tool_call_shows_only_its_first_line_in_the_panel() {
+        let session = chatting(&[(
+            ChatRole::Tool,
+            "Bash cd /Users/someone/git/project\ncargo build && cargo test",
+        )]);
+
+        let lines = chat_lines(&session.recent_chat, 30, 2);
+
+        assert_eq!(
+            text_of(&lines),
+            ["chat (1)", "⚙ Bash cd /Users/someone/git/…"]
+        );
+    }
+
+    #[test]
     fn each_role_has_its_own_label_and_colour() {
         let labels = [ChatRole::User, ChatRole::Assistant, ChatRole::Tool].map(chat_label);
 
