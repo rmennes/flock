@@ -1,8 +1,8 @@
 //! Fictional sessions, for tests and for running flock without live agents.
 
 use crate::model::{
-    Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatRole,
-    ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
+    Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatLog,
+    ChatRole, ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
 };
 use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
@@ -376,14 +376,17 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
     ]
 }
 
-pub(crate) fn chat(entries: &[(ChatRole, &str)]) -> Vec<ChatEntry> {
-    entries
-        .iter()
-        .map(|&(role, text)| ChatEntry {
-            role,
-            text: text.into(),
-        })
-        .collect()
+pub(crate) fn chat(entries: &[(ChatRole, &str)]) -> ChatLog {
+    ChatLog {
+        entries: entries
+            .iter()
+            .map(|&(role, text)| ChatEntry {
+                role,
+                text: text.into(),
+            })
+            .collect(),
+        omitted: 0,
+    }
 }
 
 fn tokens_of(total: u64) -> TokenUsage {

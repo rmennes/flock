@@ -5,11 +5,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::charts::{self, GraphLayer};
-use super::fields::{CHAT_LABEL_WIDTH, LABEL_WIDTH, chat_heading, chat_label, label, labelled};
+use super::fields::{
+    CHAT_LABEL_WIDTH, LABEL_WIDTH, chat_heading, chat_label, label, labelled, omitted_messages_row,
+};
 use super::format::{self, COST_PREFIX, MISSING};
 use super::{attention, numbered_panel, pending_request_view, theme};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow};
-use crate::model::{ChatEntry, EpochMillis, Session, Subagent, TokenUsage};
+use crate::model::{ChatEntry, ChatLog, EpochMillis, Session, Subagent, TokenUsage};
 
 /// From this inner width the chat log sits beside the stats instead of below them.
 const SIDE_BY_SIDE_MIN_WIDTH: u16 = 110;
@@ -338,19 +340,36 @@ fn cost_line(session: &Session) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The newest messages that fit `height` rows under the heading, one line each, newest at
-/// the bottom.
-fn chat_lines(chat: &[ChatEntry], width: u16, height: u16) -> Vec<Line<'static>> {
+/// The first prompt, a `+N messages` row and the newest messages that fit `height` rows under
+/// the heading, one line each, newest at the bottom. The prompt and the row appear only when
+/// at least one newer message still fits beside them.
+fn chat_lines(chat: &ChatLog, width: u16, height: u16) -> Vec<Line<'static>> {
     let mut lines = vec![chat_heading(chat)];
-    let message_rows = usize::from(height).saturating_sub(lines.len());
-    let text_width = usize::from(width).saturating_sub(CHAT_LABEL_WIDTH);
-    if chat.is_empty() {
+    let Some((first, tail)) = chat.entries.split_first() else {
         lines.push(Line::from(MISSING.dim()));
         return lines;
+    };
+    let message_rows = usize::from(height).saturating_sub(lines.len());
+    let text_width = usize::from(width).saturating_sub(CHAT_LABEL_WIDTH);
+    let tail_cut_by_height = tail.len() > message_rows.saturating_sub(1);
+    let prompt_rows = 1 + usize::from(chat.omitted > 0 || tail_cut_by_height);
+    if message_rows <= prompt_rows {
+        let newest = chat.entries.len().min(message_rows);
+        lines.extend(
+            chat.entries[chat.entries.len() - newest..]
+                .iter()
+                .map(|entry| chat_line(entry, text_width)),
+        );
+        return lines;
     }
-    let first_shown = chat.len().saturating_sub(message_rows);
+    let tail_shown = tail.len().min(message_rows - prompt_rows);
+    let omitted = chat.total() - 1 - tail_shown;
+    lines.push(chat_line(first, text_width));
+    if omitted > 0 {
+        lines.push(omitted_messages_row(omitted));
+    }
     lines.extend(
-        chat[first_shown..]
+        tail[tail.len() - tail_shown..]
             .iter()
             .map(|entry| chat_line(entry, text_width)),
     );
@@ -381,14 +400,21 @@ mod tests {
     }
 
     fn chatting(entries: &[(ChatRole, &str)]) -> Session {
+        chatting_with_omitted(entries, 0)
+    }
+
+    fn chatting_with_omitted(entries: &[(ChatRole, &str)], omitted: usize) -> Session {
         Session {
-            recent_chat: entries
-                .iter()
-                .map(|&(role, text)| ChatEntry {
-                    role,
-                    text: text.into(),
-                })
-                .collect(),
+            recent_chat: ChatLog {
+                entries: entries
+                    .iter()
+                    .map(|&(role, text)| ChatEntry {
+                        role,
+                        text: text.into(),
+                    })
+                    .collect(),
+                omitted,
+            },
             ..Session::default()
         }
     }
@@ -408,6 +434,68 @@ mod tests {
             text_of(&lines),
             ["chat (4)", "⚙ Bash cargo test", "A fourth"]
         );
+    }
+
+    #[test]
+    fn chat_shows_the_prompt_then_the_omitted_count_then_the_tail() {
+        let session = chatting_with_omitted(
+            &[
+                (ChatRole::User, "first prompt"),
+                (ChatRole::Assistant, "latest"),
+            ],
+            5,
+        );
+
+        let lines = chat_lines(&session.recent_chat, 40, 6);
+
+        assert_eq!(
+            text_of(&lines),
+            ["chat (7)", "U first prompt", "+5 messages", "A latest"]
+        );
+    }
+
+    #[test]
+    fn chat_hides_the_omitted_row_when_nothing_was_omitted() {
+        let session = chatting(&[
+            (ChatRole::User, "first prompt"),
+            (ChatRole::Assistant, "latest"),
+        ]);
+
+        let lines = chat_lines(&session.recent_chat, 40, 6);
+
+        assert_eq!(text_of(&lines), ["chat (2)", "U first prompt", "A latest"]);
+    }
+
+    #[test]
+    fn chat_counts_messages_the_height_hides_in_the_omitted_row() {
+        let session = chatting(&[
+            (ChatRole::User, "first prompt"),
+            (ChatRole::Assistant, "two"),
+            (ChatRole::Assistant, "three"),
+            (ChatRole::Assistant, "four"),
+        ]);
+
+        let lines = chat_lines(&session.recent_chat, 40, 4);
+
+        assert_eq!(
+            text_of(&lines),
+            ["chat (4)", "U first prompt", "+2 messages", "A four"]
+        );
+    }
+
+    #[test]
+    fn chat_drops_the_prompt_and_row_when_no_newer_message_fits_beside_them() {
+        let session = chatting_with_omitted(
+            &[
+                (ChatRole::User, "first prompt"),
+                (ChatRole::Assistant, "latest"),
+            ],
+            5,
+        );
+
+        let lines = chat_lines(&session.recent_chat, 40, 3);
+
+        assert_eq!(text_of(&lines), ["chat (7)", "U first prompt", "A latest"]);
     }
 
     #[test]
@@ -453,7 +541,7 @@ mod tests {
 
     #[test]
     fn an_empty_chat_shows_a_placeholder() {
-        let lines = chat_lines(&[], 40, 4);
+        let lines = chat_lines(&ChatLog::default(), 40, 4);
 
         assert_eq!(text_of(&lines), ["chat (0)", "-"]);
     }

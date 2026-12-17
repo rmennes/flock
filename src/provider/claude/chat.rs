@@ -1,21 +1,30 @@
 use std::collections::VecDeque;
 
-use crate::model::{ChatEntry, ChatRole};
+use crate::model::{ChatEntry, ChatLog, ChatRole};
 
 use super::capped_text::CappedText;
 use super::transcript_line::is_same_reply;
 
-pub(crate) const CHAT_ENTRIES_KEPT: usize = 20;
+pub(crate) const SESSION_CHAT_ENTRIES_KEPT: usize = 11;
+pub(crate) const SUBAGENT_CHAT_ENTRIES_KEPT: usize = 20;
 pub(crate) const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
 pub(crate) const TOOL_CALL_MAX_BYTES: usize = 1024;
 pub(crate) const REPLY_TEXT_SEPARATOR: &str = "\n\n";
 pub(crate) const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 
-/// The latest prompts, reply texts and tool calls of a conversation, in transcript order.
-#[derive(Debug, Default, Clone, PartialEq)]
+/// The first prompt and the latest prompts, reply texts and tool calls of a conversation, in
+/// transcript order. Entries in between are dropped but still counted.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ChatTail {
     entries: VecDeque<TailEntry>,
-    keeps_first_entry: bool,
+    entries_kept: usize,
+    entries_added: usize,
+}
+
+impl Default for ChatTail {
+    fn default() -> Self {
+        Self::keeping(SESSION_CHAT_ENTRIES_KEPT)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,23 +35,30 @@ struct TailEntry {
 }
 
 impl ChatTail {
-    /// A tail that never drops its first entry, so a subagent's prompt stays visible while
-    /// the entries between it and the latest ones are dropped.
-    pub(crate) fn keeping_first_entry() -> Self {
+    pub(crate) fn for_subagent() -> Self {
+        Self::keeping(SUBAGENT_CHAT_ENTRIES_KEPT)
+    }
+
+    fn keeping(entries_kept: usize) -> Self {
         Self {
-            keeps_first_entry: true,
-            ..Self::default()
+            entries: VecDeque::new(),
+            entries_kept,
+            entries_added: 0,
         }
     }
 
-    pub(crate) fn entries(&self) -> Vec<ChatEntry> {
-        self.entries
-            .iter()
-            .map(|entry| ChatEntry {
-                role: entry.role,
-                text: entry.text.as_str().to_owned(),
-            })
-            .collect()
+    pub(crate) fn log(&self) -> ChatLog {
+        ChatLog {
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| ChatEntry {
+                    role: entry.role,
+                    text: entry.text.as_str().to_owned(),
+                })
+                .collect(),
+            omitted: self.entries_added - self.entries.len(),
+        }
     }
 
     pub(crate) fn add_prompt(&mut self, prompt: &str) {
@@ -80,13 +96,82 @@ impl ChatTail {
             reply_id: reply_id.map(str::to_owned),
             text: capped,
         });
-        if self.entries.len() <= CHAT_ENTRIES_KEPT {
-            return;
-        }
-        if self.keeps_first_entry {
+        self.entries_added += 1;
+        if self.entries.len() > self.entries_kept {
             self.entries.remove(1);
-        } else {
-            self.entries.pop_front();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(tail: &ChatTail) -> Vec<String> {
+        tail.log()
+            .entries
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    #[test]
+    fn the_first_prompt_survives_when_more_than_the_cap_arrives() {
+        let mut tail = ChatTail::default();
+        for index in 0..SESSION_CHAT_ENTRIES_KEPT + 4 {
+            tail.add_prompt(&format!("prompt {index}"));
+        }
+
+        let texts = texts(&tail);
+
+        assert_eq!(texts.len(), SESSION_CHAT_ENTRIES_KEPT);
+        assert_eq!(texts[0], "prompt 0");
+        assert_eq!(texts[1], "prompt 5");
+    }
+
+    #[test]
+    fn the_omitted_count_is_exact_for_a_session_and_a_subagent() {
+        let mut session = ChatTail::default();
+        let mut subagent = ChatTail::for_subagent();
+        for index in 0..30 {
+            session.add_tool_call(&format!("Bash {index}"));
+            subagent.add_tool_call(&format!("Bash {index}"));
+        }
+
+        assert_eq!(session.log().omitted, 30 - SESSION_CHAT_ENTRIES_KEPT);
+        assert_eq!(subagent.log().omitted, 30 - SUBAGENT_CHAT_ENTRIES_KEPT);
+    }
+
+    #[test]
+    fn nothing_is_omitted_while_the_tail_has_room() {
+        let mut tail = ChatTail::default();
+        tail.add_prompt("ask");
+
+        assert_eq!(tail.log().omitted, 0);
+    }
+
+    #[test]
+    fn reply_text_joining_an_open_reply_does_not_count_as_a_new_message() {
+        let mut tail = ChatTail::default();
+        tail.add_prompt("ask");
+        tail.add_reply_text(Some("msg_1"), "one");
+        tail.add_reply_text(Some("msg_1"), "two");
+
+        let log = tail.log();
+
+        assert_eq!(log.total(), 2);
+        assert_eq!(log.entries[1].text, "one\n\ntwo");
+    }
+
+    #[test]
+    fn joined_reply_text_is_not_counted_after_entries_were_dropped() {
+        let mut tail = ChatTail::default();
+        for index in 0..SESSION_CHAT_ENTRIES_KEPT + 2 {
+            tail.add_prompt(&format!("prompt {index}"));
+        }
+        tail.add_reply_text(Some("msg_1"), "one");
+        tail.add_reply_text(Some("msg_1"), "two");
+
+        assert_eq!(tail.log().total(), SESSION_CHAT_ENTRIES_KEPT + 3);
     }
 }

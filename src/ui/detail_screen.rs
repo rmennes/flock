@@ -11,7 +11,7 @@ use super::{
     theme,
 };
 use crate::app::{App, Viewport};
-use crate::model::{Attention, ChatEntry, EpochMillis, Session, Subagent};
+use crate::model::{Attention, ChatEntry, ChatLog, EpochMillis, Session, Subagent};
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
     let [header_area, body_area, footer_area] = split_screen(frame.area());
@@ -125,18 +125,22 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
     ]
 }
 
-/// The whole chat tail, each message wrapped under its label and set apart by a blank line.
-fn chat_section(chat: &[ChatEntry], width: u16) -> Vec<Line<'static>> {
+/// The first prompt, a `+N messages` row and the whole chat tail, each message wrapped under
+/// its label and set apart by a blank line.
+fn chat_section(chat: &ChatLog, width: u16) -> Vec<Line<'static>> {
     let mut lines = vec![Line::default(), fields::chat_heading(chat)];
-    if chat.is_empty() {
+    let Some((first, tail)) = chat.entries.split_first() else {
         lines.push(Line::from(MISSING));
         return lines;
-    }
+    };
     let text_width = usize::from(width).saturating_sub(fields::CHAT_LABEL_WIDTH);
-    for (position, entry) in chat.iter().enumerate() {
-        if position > 0 {
-            lines.push(Line::default());
-        }
+    lines.extend(message_lines(first, text_width));
+    if chat.omitted > 0 {
+        lines.push(Line::default());
+        lines.push(fields::omitted_messages_row(chat.omitted));
+    }
+    for entry in tail {
+        lines.push(Line::default());
         lines.extend(message_lines(entry, text_width));
     }
     lines

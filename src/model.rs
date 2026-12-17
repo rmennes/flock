@@ -59,9 +59,9 @@ pub struct Session {
     pub last_prompt: Option<String>,
     #[serde(skip_serializing)]
     pub last_answer: Option<String>,
-    /// The tail of the main-thread conversation, oldest first.
+    /// The first prompt and the tail of the main-thread conversation.
     #[serde(skip_serializing)]
-    pub recent_chat: Vec<ChatEntry>,
+    pub recent_chat: ChatLog,
     /// Every subagent the session spawned, in spawn order; nested ones follow their parent.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<Subagent>,
@@ -183,6 +183,20 @@ impl AutoCompactWindowSource {
     }
 }
 
+/// A conversation's first entry followed by its latest ones, oldest first. `omitted` counts
+/// the entries dropped between the first and the rest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatLog {
+    pub entries: Vec<ChatEntry>,
+    pub omitted: usize,
+}
+
+impl ChatLog {
+    pub fn total(&self) -> usize {
+        self.entries.len() + self.omitted
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatEntry {
     pub role: ChatRole,
@@ -213,7 +227,7 @@ pub struct Subagent {
     pub last_activity_at: Option<EpochMillis>,
     /// The prompt the parent gave it, then its latest replies and tool calls; older ones in between are dropped.
     #[serde(skip_serializing)]
-    pub recent_chat: Vec<ChatEntry>,
+    pub recent_chat: ChatLog,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
