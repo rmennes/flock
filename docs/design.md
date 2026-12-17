@@ -128,7 +128,7 @@ The layout borrows abtop's shape: a dense, btop-style dashboard rather than a pl
 - **Header**: session count, how many need you, and the combined estimated cost of all live sessions.
 - **Overview band**, shown when the terminal is tall enough:
   - A usage panel with total tokens by kind and a token-rate sparkline.
-  - A context panel with a bar per session showing how close it is to compacting, plus how full its whole window is.
+  - A context panel with a bar per session showing how close it is to compacting, plus how full its whole window is. It is ordered by compaction percent, highest first, whatever the table's sort, so a session about to compact is never in the hidden rows.
 - **Session table**, sortable. Attention order is the default: sessions waiting for you on top, then errored, then unread (when tracked), then working, with idle sessions at the bottom. `s` cycles the sort column (name, age, compaction, context, tokens, cost), and `S` reverses it. Less important columns drop out on narrow terminals; compaction outlasts context. The panel title says how many columns a narrow terminal dropped, so nothing disappears silently.
   - A **model** column shows each session's model as family and version, coloured by family but subdued so it never competes with the attention colours. A subagent on its session's model shows a ditto mark, so the rows that differ stand out, and a folded session counts its subagents on another model.
   - An optional **repo** column names the repository the project view groups by, so the two always agree. A git worktree counts as part of its main repository and is marked as a worktree; a submodule stays a repository of its own.

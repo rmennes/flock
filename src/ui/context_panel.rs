@@ -21,7 +21,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let row_count = usize::from(inner.height);
-    let sessions: Vec<&Session> = app.visible_sessions().map(|(session, _)| session).collect();
+    let sessions = app.sessions_by_compaction();
     let bar_width = usize::from(inner.width).saturating_sub(NAME_WIDTH + 2 * PERCENT_WIDTH + 1);
     let shown_count = if sessions.len() <= row_count {
         sessions.len()
