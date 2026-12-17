@@ -11,7 +11,7 @@ use super::{
     theme,
 };
 use crate::app::{App, Viewport};
-use crate::model::{Attention, ChatEntry, EpochMillis, Session};
+use crate::model::{Attention, ChatEntry, EpochMillis, Session, Subagent};
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
     let [header_area, body_area, footer_area] = split_screen(frame.area());
@@ -20,7 +20,11 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
     let (Some(session), Some(view)) = (app.selected_session(), app.detail_view()) else {
         return;
     };
-    let block = panel(detail_panel::title(session), theme::DETAIL_BORDER);
+    let title = match app.selected_subagent() {
+        Some(subagent) => detail_panel::subagent_title(subagent, session),
+        None => detail_panel::title(session),
+    };
+    let block = panel(title, theme::DETAIL_BORDER);
     let inner = block.inner(body_area);
     let lines = content_lines(app, session, inner.width);
     let block = block.title_bottom(scroll_position(
@@ -60,6 +64,19 @@ fn split_screen(area: Rect) -> [Rect; 3] {
 }
 
 fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
+    match app.selected_subagent() {
+        Some(subagent) => subagent_content_lines(subagent, width),
+        None => session_content_lines(app, session, width),
+    }
+}
+
+fn subagent_content_lines(subagent: &Subagent, width: u16) -> Vec<Line<'static>> {
+    let mut lines = detail_panel::subagent_lines(subagent, EpochMillis::now());
+    lines.extend(chat_section(&subagent.recent_chat, width));
+    lines
+}
+
+fn session_content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
     let mut lines =
         pending_request_view::block_lines(session, EpochMillis::now(), width, usize::MAX);
     if session.attention == Attention::NeedsPlan {
@@ -72,7 +89,7 @@ fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>>
         width,
     ));
     lines.extend(state_lines(session, EpochMillis::now()));
-    lines.extend(chat_section(session, width));
+    lines.extend(chat_section(&session.recent_chat, width));
     lines
 }
 
@@ -109,14 +126,14 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
 }
 
 /// The whole chat tail, each message wrapped under its label and set apart by a blank line.
-fn chat_section(session: &Session, width: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::default(), fields::chat_heading(session)];
-    if session.recent_chat.is_empty() {
+fn chat_section(chat: &[ChatEntry], width: u16) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::default(), fields::chat_heading(chat)];
+    if chat.is_empty() {
         lines.push(Line::from(MISSING));
         return lines;
     }
     let text_width = usize::from(width).saturating_sub(fields::CHAT_LABEL_WIDTH);
-    for (position, entry) in session.recent_chat.iter().enumerate() {
+    for (position, entry) in chat.iter().enumerate() {
         if position > 0 {
             lines.push(Line::default());
         }

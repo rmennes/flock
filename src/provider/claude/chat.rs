@@ -14,6 +14,7 @@ pub(crate) const LAST_ANSWER_MAX_BYTES: usize = 4 * 1024;
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ChatTail {
     entries: VecDeque<TailEntry>,
+    keeps_first_entry: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,15 @@ struct TailEntry {
 }
 
 impl ChatTail {
+    /// A tail that never drops its first entry, so a subagent's prompt stays visible while
+    /// the entries between it and the latest ones are dropped.
+    pub(crate) fn keeping_first_entry() -> Self {
+        Self {
+            keeps_first_entry: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn entries(&self) -> Vec<ChatEntry> {
         self.entries
             .iter()
@@ -65,7 +75,12 @@ impl ChatTail {
             reply_id: reply_id.map(str::to_owned),
             text: capped,
         });
-        if self.entries.len() > CHAT_ENTRIES_KEPT {
+        if self.entries.len() <= CHAT_ENTRIES_KEPT {
+            return;
+        }
+        if self.keeps_first_entry {
+            self.entries.remove(1);
+        } else {
             self.entries.pop_front();
         }
     }

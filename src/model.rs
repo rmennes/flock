@@ -211,6 +211,9 @@ pub struct Subagent {
     pub estimated_cost_usd: Option<f64>,
     pub started_at: Option<EpochMillis>,
     pub last_activity_at: Option<EpochMillis>,
+    /// The prompt the parent gave it, then its latest replies and tool calls; older ones in between are dropped.
+    #[serde(skip_serializing)]
+    pub recent_chat: Vec<ChatEntry>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]

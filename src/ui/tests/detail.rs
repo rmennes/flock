@@ -141,6 +141,55 @@ fn a_selected_subagent_fills_the_detail_pane() {
 }
 
 #[test]
+fn a_selected_subagent_shows_its_chat_in_the_detail_panel() {
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
+    select_row_containing(&mut app, CAPTURE, "Find every form that posts");
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(
+        &screen,
+        &[
+            "chat (6)",
+            "U Find every form that posts credentials.",
+            "⚙ Read src/components/LoginForm.tsx",
+            "A Two forms post credentials so far",
+        ],
+    );
+}
+
+#[test]
+fn a_subagent_without_chat_shows_a_placeholder_in_the_detail_panel() {
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
+    select_row_containing(&mut app, CAPTURE, "test-runner");
+
+    let screen = render_to_text(&mut app, CAPTURE);
+
+    assert_shows(&screen, &["chat (0)"]);
+}
+
+#[test]
+fn detail_view_of_a_subagent_shows_its_whole_chat_and_not_the_session_chat() {
+    let mut app = app_in_view(ViewMode::Tree, demo_sessions_without_requests());
+    select_row_containing(&mut app, CAPTURE, "Find every form that posts");
+    press(&mut app, KeyCode::Tab);
+
+    let screen = render_to_text(&mut app, Size::new(140, 44));
+
+    assert_shows(
+        &screen,
+        &[
+            "Explore · Fix login form validation",
+            "type    Explore",
+            "chat (6)",
+            "U Find every form that posts credentials. List the file, the endpoint it posts to and whether it validates the password client-side.",
+            "⚙ Grep resetPassword",
+        ],
+    );
+    assert!(!screen.contains("The login form accepts empty"), "{screen}");
+}
+
+#[test]
 fn detail_panel_leads_with_the_request_a_session_waits_on() {
     let mut app = app_with(demo_sessions());
 

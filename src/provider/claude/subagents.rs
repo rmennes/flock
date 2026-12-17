@@ -1,5 +1,4 @@
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -9,14 +8,20 @@ use crate::fs_util::read_dir_if_present;
 use crate::model::{EpochMillis, Subagent};
 use crate::pending_request::{PendingRequest, RequestOrigin};
 
+use super::chat::ChatTail;
 use super::jsonl_follower::{JsonlFollower, LineSink};
 use super::layout;
 use super::pending_tool_calls::PendingToolCalls;
+use super::prompt_text::typed_text;
 use super::request_capture::{ToolCall, capture_request};
+use super::spawn_order::in_spawn_order;
 use super::subagent_meta::SubagentMetaFile;
 use super::timestamp::parse_utc_timestamp;
+use super::tool_description::{TOOL_ARGUMENT_KEYS, describe_tool_call};
 use super::transcript::tool_result_ids;
-use super::transcript_line::{AssistantMessage, BlockKind, LineKind, TranscriptLine, UserContent};
+use super::transcript_line::{
+    AssistantBlock, AssistantMessage, BlockKind, LineKind, TranscriptLine, UserContent,
+};
 use super::usage::{UsageLedger, UsageTotals};
 
 const META_FILE_EXTENSION: &str = "meta.json";
@@ -40,7 +45,7 @@ struct TrackedSubagent {
     meta_file: SubagentMetaFile,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct SubagentActivity {
     usage: UsageLedger,
     model: Option<String>,
@@ -49,7 +54,24 @@ struct SubagentActivity {
     has_ended_turn: bool,
     spawn_tool_use_ids: Vec<String>,
     pending_calls: PendingToolCalls,
+    chat: ChatTail,
     skipped_lines: usize,
+}
+
+impl Default for SubagentActivity {
+    fn default() -> Self {
+        Self {
+            usage: UsageLedger::default(),
+            model: None,
+            started_at: None,
+            last_activity_at: None,
+            has_ended_turn: false,
+            spawn_tool_use_ids: Vec::new(),
+            pending_calls: PendingToolCalls::default(),
+            chat: ChatTail::keeping_first_entry(),
+            skipped_lines: 0,
+        }
+    }
 }
 
 pub(super) fn is_spawn_tool(tool_name: &str) -> bool {
@@ -155,6 +177,7 @@ impl SessionSubagents {
                     estimated_cost_usd: usage.estimated_cost_usd(),
                     started_at: tracked.activity.started_at,
                     last_activity_at: tracked.activity.last_activity_at,
+                    recent_chat: tracked.activity.chat.entries(),
                 }
             })
             .collect();
@@ -241,35 +264,55 @@ impl SubagentActivity {
             );
         }
         self.has_ended_turn = message.stop_reason.as_deref() == Some(END_TURN_STOP_REASON);
+        let reply_id = message.id.as_deref();
         for block in message.blocks() {
-            if block.kind != BlockKind::ToolUse {
-                continue;
+            match block.kind {
+                BlockKind::Text => {
+                    if let Some(text) = block.text.as_deref().map(str::trim)
+                        && !text.is_empty()
+                    {
+                        self.chat.add_reply_text(reply_id, text);
+                    }
+                }
+                BlockKind::ToolUse => self.apply_tool_call(&block, cwd),
+                _ => {}
             }
-            let (Some(id), Some(name)) = (block.id.as_deref(), block.name.as_deref()) else {
-                continue;
-            };
-            if is_spawn_tool(name) {
-                self.spawn_tool_use_ids.push(id.to_owned());
-            }
-            let request = capture_request(&ToolCall {
-                id,
-                name,
-                input_json: block.input_json(),
-                cwd,
-            });
-            self.pending_calls.record_call(request, None);
         }
+    }
+
+    fn apply_tool_call(&mut self, block: &AssistantBlock, cwd: Option<&str>) {
+        let (Some(id), Some(name)) = (block.id.as_deref(), block.name.as_deref()) else {
+            return;
+        };
+        let description = describe_tool_call(name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
+        self.chat.add_tool_call(&description);
+        if is_spawn_tool(name) {
+            self.spawn_tool_use_ids.push(id.to_owned());
+        }
+        let request = capture_request(&ToolCall {
+            id,
+            name,
+            input_json: block.input_json(),
+            cwd,
+        });
+        self.pending_calls.record_call(request, None);
     }
 
     fn apply_user_line(&mut self, line: &TranscriptLine) {
         self.has_ended_turn = false;
-        let Some(UserContent::Blocks(blocks)) =
-            line.user_message().and_then(|message| message.content())
-        else {
+        let Some(content) = line.user_message().and_then(|message| message.content()) else {
             return;
         };
-        for answered_id in tool_result_ids(&blocks) {
-            self.pending_calls.answer(answered_id);
+        if let UserContent::Blocks(blocks) = &content {
+            for answered_id in tool_result_ids(blocks) {
+                self.pending_calls.answer(answered_id);
+            }
+        }
+        if line.is_meta {
+            return;
+        }
+        if let Some(prompt) = typed_text(&content) {
+            self.chat.add_prompt(&prompt);
         }
     }
 }
@@ -306,82 +349,13 @@ impl LineSink for SubagentActivity {
     }
 }
 
-/// Orders by start time, then places each subagent right after the one that spawned it. A
-/// subagent whose parent is unknown counts as spawned by the main thread.
-fn in_spawn_order(mut subagents: Vec<Subagent>) -> Vec<Subagent> {
-    subagents.sort_by(compare_start);
-    let known_ids: HashSet<&str> = subagents
-        .iter()
-        .map(|subagent| subagent.agent_id.as_str())
-        .collect();
-    let is_root = |subagent: &Subagent| {
-        subagent
-            .parent_agent_id
-            .as_deref()
-            .is_none_or(|parent| !known_ids.contains(parent))
-    };
-    let mut tree = SpawnTree {
-        subagents: &subagents,
-        is_placed: vec![false; subagents.len()],
-        order: Vec::with_capacity(subagents.len()),
-    };
-    for (index, subagent) in subagents.iter().enumerate() {
-        if is_root(subagent) {
-            tree.place_with_descendants(index);
-        }
-    }
-    // Members of a parent cycle have no root above them; they keep start order at the end.
-    for index in 0..subagents.len() {
-        tree.place_with_descendants(index);
-    }
-    let order = tree.order;
-    let mut slots: Vec<Option<Subagent>> = subagents.into_iter().map(Some).collect();
-    order
-        .into_iter()
-        .filter_map(|index| slots[index].take())
-        .collect()
-}
-
-/// A subagent without a timestamped line yet has only just started.
-fn compare_start(left: &Subagent, right: &Subagent) -> Ordering {
-    let start_key = |subagent: &Subagent| (subagent.started_at.is_none(), subagent.started_at);
-    start_key(left)
-        .cmp(&start_key(right))
-        .then_with(|| left.agent_id.cmp(&right.agent_id))
-}
-
-struct SpawnTree<'a> {
-    subagents: &'a [Subagent],
-    is_placed: Vec<bool>,
-    order: Vec<usize>,
-}
-
-impl SpawnTree<'_> {
-    fn place_with_descendants(&mut self, index: usize) {
-        if self.is_placed[index] {
-            return;
-        }
-        self.is_placed[index] = true;
-        self.order.push(index);
-        let agent_id = self.subagents[index].agent_id.as_str();
-        let children: Vec<usize> = self
-            .subagents
-            .iter()
-            .enumerate()
-            .filter(|(_, candidate)| candidate.parent_agent_id.as_deref() == Some(agent_id))
-            .map(|(child_index, _)| child_index)
-            .collect();
-        for child_index in children {
-            self.place_with_descendants(child_index);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::model::ChatRole;
+    use crate::provider::claude::chat::CHAT_ENTRIES_KEPT;
     use crate::provider::claude::test_lines::{append, jsonl};
 
     const HAIKU: &str = "claude-haiku-5-5";
@@ -1040,5 +1014,91 @@ mod tests {
             requests[0].origin,
             RequestOrigin::Subagent { name: "a1".into() }
         );
+    }
+
+    fn chat_of_only_subagent(fixture: &SubagentsFixture) -> Vec<(ChatRole, String)> {
+        read(&mut fixture.tracker())[0]
+            .recent_chat
+            .iter()
+            .map(|entry| (entry.role, entry.text.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_subagents_chat_holds_its_prompt_replies_and_tool_calls_in_order() {
+        let fixture = SubagentsFixture::new();
+        let tool_result = jsonl(json!({
+            "type": "user", "isSidechain": true, "timestamp": "2026-12-07T10:00:03Z",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": "src/main.rs"}
+            ]},
+        }));
+        fixture.append(
+            "a1",
+            &[
+                prompt_at("2026-12-07T10:00:00Z"),
+                reply_at(
+                    "2026-12-07T10:00:01Z",
+                    "tool_use",
+                    json!({"type": "text", "text": "Looking."}),
+                ),
+                reply_at(
+                    "2026-12-07T10:00:02Z",
+                    "tool_use",
+                    json!({"type": "tool_use", "id": "toolu_1", "name": "Read",
+                           "input": {"file_path": "src/main.rs"}}),
+                ),
+                tool_result,
+                final_reply_at("2026-12-07T10:00:04Z"),
+            ],
+        );
+
+        let chat = chat_of_only_subagent(&fixture);
+
+        assert_eq!(
+            chat,
+            [
+                (ChatRole::User, "look around".to_owned()),
+                (ChatRole::Assistant, "Looking.".to_owned()),
+                (ChatRole::Tool, "Read src/main.rs".to_owned()),
+                (ChatRole::Assistant, "done".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_subagents_chat_keeps_its_prompt_and_the_latest_entries() {
+        let fixture = SubagentsFixture::new();
+        let mut lines = vec![prompt_at("2026-12-07T09:59:59Z")];
+        lines.extend((0..CHAT_ENTRIES_KEPT + 5).map(|index| {
+            reply_at(
+                &format!("2026-12-07T10:00:{index:02}Z"),
+                "tool_use",
+                json!({"type": "tool_use", "id": format!("toolu_{index}"), "name": "Bash",
+                       "input": {"command": format!("step-{index}")}}),
+            )
+        }));
+        fixture.append("a1", &lines);
+
+        let chat = chat_of_only_subagent(&fixture);
+
+        assert_eq!(chat.len(), CHAT_ENTRIES_KEPT);
+        assert_eq!(chat[0], (ChatRole::User, "look around".to_owned()));
+        assert_eq!(chat[1].1, "Bash step-6");
+        assert_eq!(chat[CHAT_ENTRIES_KEPT - 1].1, "Bash step-24");
+    }
+
+    #[test]
+    fn a_subagents_chat_leaves_out_harness_text() {
+        let fixture = SubagentsFixture::new();
+        let reminder = jsonl(json!({
+            "type": "user", "isSidechain": true, "timestamp": "2026-12-07T10:00:01Z",
+            "message": {"role": "user", "content": "<system-reminder>be brief</system-reminder>"},
+        }));
+        fixture.append("a1", &[prompt_at("2026-12-07T10:00:00Z"), reminder]);
+
+        let chat = chat_of_only_subagent(&fixture);
+
+        assert_eq!(chat, [(ChatRole::User, "look around".to_owned())]);
     }
 }

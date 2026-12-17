@@ -169,6 +169,8 @@ What is captured depends on the tool, and always with a size cap that records wh
 
 The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable.
 
+A selected subagent gets the same log: the prompt its parent gave it, its replies and its tool calls, read from its own transcript. Each subagent keeps a bounded tail, its prompt plus the latest entries with the ones in between dropped, so dozens of them stay cheap. It is read-only and not searchable, and Enter still jumps to the owning session.
+
 ## Actions
 
 Besides jumping, flock can act on the selected session, the way abtop can. Actions are for the agent you can see is wrong from the dashboard, such as one stuck in a loop or burning tokens, without hunting for its window first.
