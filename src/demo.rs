@@ -6,6 +6,7 @@ use crate::model::{
 };
 use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
+mod chats;
 mod history;
 mod plan;
 
@@ -88,41 +89,13 @@ fn webapp_session(now: u64) -> Session {
              the test suite to confirm nothing else depends on the old toast."
                 .into(),
         ),
-        recent_chat: webapp_chat(),
+        recent_chat: chats::webapp_chat(),
         subagents: webapp_subagents(now),
         location: Location::Rex {
             block_id: "block:01a2".into(),
         },
         ..Session::default()
     }
-}
-
-fn webapp_chat() -> Vec<ChatEntry> {
-    chat(&[
-        (ChatRole::User, "The login form accepts empty passwords"),
-        (
-            ChatRole::Assistant,
-            "I'll look at the form validation first.",
-        ),
-        (ChatRole::Tool, "Read src/components/LoginForm.tsx"),
-        (ChatRole::Tool, "Grep validatePassword"),
-        (
-            ChatRole::Assistant,
-            "The password check only runs on blur, so submitting skips it. I'll move \
-             it into the submit handler and keep the blur check for early feedback.",
-        ),
-        (ChatRole::Tool, "Edit src/components/LoginForm.tsx"),
-        (
-            ChatRole::User,
-            "Also validate the email field and show the error inline",
-        ),
-        (
-            ChatRole::Assistant,
-            "I added an email validator next to the password check.\n\n\
-             The error now renders under the field instead of in a toast.",
-        ),
-        (ChatRole::Tool, "Bash npm test"),
-    ])
 }
 
 fn connector_session(now: u64) -> Session {
@@ -329,6 +302,7 @@ fn webapp_subagents(now: u64) -> Vec<Subagent> {
             estimated_cost_usd: Some(0.04),
             started_at: Some(EpochMillis(now - 3 * MINUTE_MILLIS)),
             last_activity_at: Some(EpochMillis(now - MINUTE_MILLIS)),
+            recent_chat: chats::credential_forms_explorer_chat(),
             ..Subagent::default()
         },
         Subagent {
@@ -373,6 +347,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             estimated_cost_usd: Some(0.02),
             started_at: minutes_ago(15),
             last_activity_at: minutes_ago(1),
+            ..Subagent::default()
         },
         Subagent {
             agent_id: "flock-widths".into(),

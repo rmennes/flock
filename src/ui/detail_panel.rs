@@ -38,13 +38,19 @@ fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
     let block = numbered_panel(Panel::Detail, title(session), theme::DETAIL_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let (stats_area, chat_area) = split_stats_and_chat(inner, session, repository);
+    let stat_count =
+        u16::try_from(panel_lines(session, repository, inner.width).len()).unwrap_or(u16::MAX);
+    let (stats_area, chat_area) = split_stats_and_chat(inner, stat_count);
     frame.render_widget(
         Paragraph::new(panel_lines(session, repository, stats_area.width)),
         stats_area,
     );
     frame.render_widget(
-        Paragraph::new(chat_lines(session, chat_area.width, chat_area.height)),
+        Paragraph::new(chat_lines(
+            &session.recent_chat,
+            chat_area.width,
+            chat_area.height,
+        )),
         chat_area,
     );
 }
@@ -52,21 +58,33 @@ fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
 fn render_subagent(frame: &mut Frame, area: Rect, session: &Session, subagent: &Subagent) {
     let block = numbered_panel(
         Panel::Detail,
-        Line::from(vec![
-            format!(" {} ", subagent.agent_type).into(),
-            format!("· {} ", session.display_name()).dim(),
-        ]),
+        subagent_title(subagent, session),
         theme::DETAIL_BORDER,
     );
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let stat_lines = subagent_lines(subagent, EpochMillis::now());
+    let stat_count = u16::try_from(stat_lines.len()).unwrap_or(u16::MAX);
+    let (stats_area, chat_area) = split_stats_and_chat(inner, stat_count);
+    frame.render_widget(Paragraph::new(stat_lines), stats_area);
     frame.render_widget(
-        Paragraph::new(subagent_lines(subagent, EpochMillis::now())),
-        inner,
+        Paragraph::new(chat_lines(
+            &subagent.recent_chat,
+            chat_area.width,
+            chat_area.height,
+        )),
+        chat_area,
     );
 }
 
-fn subagent_lines(subagent: &Subagent, now: EpochMillis) -> Vec<Line<'static>> {
+pub(super) fn subagent_title(subagent: &Subagent, session: &Session) -> Line<'static> {
+    Line::from(vec![
+        format!(" {} ", subagent.agent_type).into(),
+        format!("· {} ", session.display_name()).dim(),
+    ])
+}
+
+pub(super) fn subagent_lines(subagent: &Subagent, now: EpochMillis) -> Vec<Line<'static>> {
     let age_of = |at: Option<EpochMillis>| {
         at.map_or_else(
             || MISSING.to_owned(),
@@ -144,11 +162,7 @@ pub(super) fn title(session: &Session) -> Line<'static> {
     ])
 }
 
-fn split_stats_and_chat(
-    inner: Rect,
-    session: &Session,
-    repository: Option<&Repository>,
-) -> (Rect, Rect) {
+fn split_stats_and_chat(inner: Rect, stat_count: u16) -> (Rect, Rect) {
     if inner.width >= SIDE_BY_SIDE_MIN_WIDTH {
         let [stats_area, chat_area] =
             Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -156,8 +170,6 @@ fn split_stats_and_chat(
                 .areas(inner);
         return (stats_area, chat_area);
     }
-    let stat_count =
-        u16::try_from(panel_lines(session, repository, inner.width).len()).unwrap_or(u16::MAX);
     let stats_height = stat_count.min(inner.height.saturating_sub(CHAT_MIN_ROWS));
     let [stats_area, chat_area] =
         Layout::vertical([Constraint::Length(stats_height), Constraint::Fill(1)]).areas(inner);
@@ -328,17 +340,17 @@ fn cost_line(session: &Session) -> Line<'static> {
 
 /// The newest messages that fit `height` rows under the heading, one line each, newest at
 /// the bottom.
-fn chat_lines(session: &Session, width: u16, height: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![chat_heading(session)];
+fn chat_lines(chat: &[ChatEntry], width: u16, height: u16) -> Vec<Line<'static>> {
+    let mut lines = vec![chat_heading(chat)];
     let message_rows = usize::from(height).saturating_sub(lines.len());
     let text_width = usize::from(width).saturating_sub(CHAT_LABEL_WIDTH);
-    if session.recent_chat.is_empty() {
+    if chat.is_empty() {
         lines.push(Line::from(MISSING.dim()));
         return lines;
     }
-    let first_shown = session.recent_chat.len().saturating_sub(message_rows);
+    let first_shown = chat.len().saturating_sub(message_rows);
     lines.extend(
-        session.recent_chat[first_shown..]
+        chat[first_shown..]
             .iter()
             .map(|entry| chat_line(entry, text_width)),
     );
@@ -390,7 +402,7 @@ mod tests {
             (ChatRole::Assistant, "fourth"),
         ]);
 
-        let lines = chat_lines(&session, 40, 3);
+        let lines = chat_lines(&session.recent_chat, 40, 3);
 
         assert_eq!(
             text_of(&lines),
@@ -405,7 +417,7 @@ mod tests {
             "\n  I added an email validator next to the password check.\nMore detail.",
         )]);
 
-        let lines = chat_lines(&session, 20, 2);
+        let lines = chat_lines(&session.recent_chat, 20, 2);
 
         assert_eq!(text_of(&lines), ["chat (1)", "A I added an email…"]);
     }
@@ -426,7 +438,7 @@ mod tests {
 
     #[test]
     fn an_empty_chat_shows_a_placeholder() {
-        let lines = chat_lines(&Session::default(), 40, 4);
+        let lines = chat_lines(&[], 40, 4);
 
         assert_eq!(text_of(&lines), ["chat (0)", "-"]);
     }

@@ -17,6 +17,7 @@ pub(crate) mod prompt_text;
 mod request_capture;
 mod session_file;
 mod settings;
+mod spawn_order;
 mod subagent_meta;
 mod subagents;
 pub(crate) mod timestamp;

@@ -2,7 +2,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
 use super::{format, theme};
-use crate::model::{ChatRole, Session};
+use crate::model::{ChatEntry, ChatRole};
 
 pub(super) const LABEL_WIDTH: usize = 8;
 pub(super) const CHAT_LABEL_WIDTH: usize = 2;
@@ -27,10 +27,6 @@ pub(super) fn chat_label(role: ChatRole) -> Span<'static> {
     }
 }
 
-pub(super) fn chat_heading(session: &Session) -> Line<'static> {
-    Line::from(
-        format!("chat ({})", session.recent_chat.len())
-            .bold()
-            .fg(theme::ACCENT),
-    )
+pub(super) fn chat_heading(chat: &[ChatEntry]) -> Line<'static> {
+    Line::from(format!("chat ({})", chat.len()).bold().fg(theme::ACCENT))
 }
