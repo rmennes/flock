@@ -7,8 +7,8 @@ const DOTS_PER_CELL_ROW: usize = 4;
 const LEFT_COLUMN_DOTS: [u32; DOTS_PER_CELL_ROW] = [0x40, 0x04, 0x02, 0x01];
 const RIGHT_COLUMN_DOTS: [u32; DOTS_PER_CELL_ROW] = [0x80, 0x20, 0x10, 0x08];
 const METER_CELL: &str = "■";
-const WARNING_PERCENT: f64 = 80.0;
-const CRITICAL_PERCENT: f64 = 90.0;
+const WARNING_PERCENT: f64 = 70.0;
+const CRITICAL_PERCENT: f64 = 85.0;
 
 pub(super) struct GraphLayer<'a> {
     pub values: &'a [u64],
@@ -236,9 +236,10 @@ mod tests {
     }
 
     #[test]
-    fn context_colour_warns_at_80_and_alerts_at_90_percent() {
-        assert_eq!(context_colour(79.9), Color::Green);
-        assert_eq!(context_colour(80.0), Color::Yellow);
-        assert_eq!(context_colour(90.0), Color::Red);
+    fn context_colour_warns_at_70_and_alerts_at_85_percent() {
+        assert_eq!(context_colour(69.9), Color::Green);
+        assert_eq!(context_colour(70.0), Color::Yellow);
+        assert_eq!(context_colour(84.9), Color::Yellow);
+        assert_eq!(context_colour(85.0), Color::Red);
     }
 }
