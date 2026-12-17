@@ -5,6 +5,7 @@ pub(crate) mod capped_text;
 pub(crate) mod chat;
 pub(crate) mod config_roots;
 mod discovery;
+pub(crate) mod full_chat;
 mod jsonl_follower;
 mod last_answer;
 pub(crate) mod layout;
@@ -203,6 +204,7 @@ impl ClaudeProvider {
         );
         let session = build_session(&live.discovered.file, &transcript);
         Session {
+            transcript_path: self.located_transcript_path(session_id),
             attention: plan_attention(session.attention, &pending_requests),
             process_start_time: Some(live.process.start_time.clone()),
             tokens: usage.tokens(),
@@ -231,6 +233,11 @@ impl ClaudeProvider {
             .map(|session| &session.process)
             .collect();
         self.locations.retain_only(&live_processes);
+    }
+
+    fn located_transcript_path(&self, session_id: &str) -> Option<PathBuf> {
+        let tail = self.transcripts_by_session_id.get(session_id)?;
+        Some(tail.path().to_owned())
     }
 
     fn last_known_summary(&self, session_id: &str) -> TranscriptSummary {

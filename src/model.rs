@@ -6,6 +6,10 @@ use serde::{Serialize, Serializer};
 
 use crate::pending_request::PendingRequests;
 
+mod chat;
+
+pub(crate) use chat::{ChatEntry, ChatLog, ChatRole};
+
 const SHELL_TOOL_PREFIX: &str = "Bash ";
 
 /// One live agent session, merged from every signal a provider has about it.
@@ -62,6 +66,9 @@ pub struct Session {
     /// The first prompt and the tail of the main-thread conversation.
     #[serde(skip_serializing)]
     pub recent_chat: ChatLog,
+    /// The transcript the chat was read from, for loading the whole conversation on demand.
+    #[serde(skip_serializing)]
+    pub transcript_path: Option<PathBuf>,
     /// Every subagent the session spawned, in spawn order; nested ones follow their parent.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<Subagent>,
@@ -181,34 +188,6 @@ impl AutoCompactWindowSource {
     pub fn is_estimate(self) -> bool {
         self == AutoCompactWindowSource::EstimatedDefault
     }
-}
-
-/// A conversation's first entry followed by its latest ones, oldest first. `omitted` counts
-/// the entries dropped between the first and the rest.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ChatLog {
-    pub entries: Vec<ChatEntry>,
-    pub omitted: usize,
-}
-
-impl ChatLog {
-    pub fn total(&self) -> usize {
-        self.entries.len() + self.omitted
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatEntry {
-    pub role: ChatRole,
-    /// For a tool call, the tool name and its first argument, such as `Edit src/main.rs`.
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChatRole {
-    User,
-    Assistant,
-    Tool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

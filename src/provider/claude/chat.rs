@@ -7,6 +7,7 @@ use super::transcript_line::is_same_reply;
 
 pub(crate) const SESSION_CHAT_ENTRIES_KEPT: usize = 11;
 pub(crate) const SUBAGENT_CHAT_ENTRIES_KEPT: usize = 20;
+pub(crate) const FULL_CHAT_ENTRIES_KEPT: usize = 3000;
 pub(crate) const CHAT_ENTRY_MAX_BYTES: usize = 2 * 1024;
 pub(crate) const TOOL_CALL_MAX_BYTES: usize = 1024;
 pub(crate) const REPLY_TEXT_SEPARATOR: &str = "\n\n";
@@ -37,6 +38,10 @@ struct TailEntry {
 impl ChatTail {
     pub(crate) fn for_subagent() -> Self {
         Self::keeping(SUBAGENT_CHAT_ENTRIES_KEPT)
+    }
+
+    pub(crate) fn for_full_history() -> Self {
+        Self::keeping(FULL_CHAT_ENTRIES_KEPT)
     }
 
     fn keeping(entries_kept: usize) -> Self {

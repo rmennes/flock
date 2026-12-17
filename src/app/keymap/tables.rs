@@ -1,8 +1,8 @@
 use crossterm::event::KeyCode;
 
 use super::Availability::{
-    self, Always, HistoryFiltered, HistoryUnfiltered, NeedsPromptAnswers, SelectedRowCan,
-    SessionNeedsYou,
+    self, Always, ChatHistoryCollapsed, ChatHistoryExpanded, HistoryFiltered, HistoryUnfiltered,
+    NeedsPromptAnswers, SelectedRowCan, SessionNeedsYou,
 };
 use super::HelpGroup::{self, Navigate, Other, Sessions, View};
 use super::RowCapability::{
@@ -213,6 +213,16 @@ pub(super) const DETAIL: &[Binding] = &[
         .described(Navigate, "scroll")
         .footer("j/k scroll"),
     bind("j/k  ↑/↓", &[typed('k'), UP], Action::MoveUp),
+    bind("e", &[typed('e')], Action::ToggleChatHistory)
+        .described(
+            View,
+            "show or hide the messages between the prompt and the latest ones",
+        )
+        .footer("e show all messages")
+        .when(ChatHistoryCollapsed),
+    bind("e", &[typed('e')], Action::ToggleChatHistory)
+        .footer("e hide older messages")
+        .when(ChatHistoryExpanded),
     bind("pgup/pgdn", &[PAGE_DOWN], Action::PageDown).described(Navigate, "scroll a page"),
     bind("pgup/pgdn", &[PAGE_UP], Action::PageUp),
     bind("g/G", &[typed('g'), HOME], Action::MoveToStart)

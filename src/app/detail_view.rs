@@ -1,6 +1,7 @@
 //! The full-screen view of the selected session.
 
 use super::App;
+use super::chat_history::ChatHistory;
 use super::keymap::Movement;
 use super::mode::Mode;
 
@@ -8,9 +9,31 @@ use super::mode::Mode;
 pub struct DetailView {
     session_id: String,
     scroll_offset: u16,
+    chat_history: ChatHistory,
+    is_chat_expanded: bool,
 }
 
 impl DetailView {
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn chat_history(&self) -> &ChatHistory {
+        &self.chat_history
+    }
+
+    pub fn is_chat_expanded(&self) -> bool {
+        self.is_chat_expanded
+    }
+
+    pub(super) fn set_chat_history(&mut self, chat_history: ChatHistory) {
+        self.chat_history = chat_history;
+    }
+
+    pub(super) fn toggle_chat_expanded(&mut self) {
+        self.is_chat_expanded = !self.is_chat_expanded;
+    }
+
     pub fn scroll_offset(&self) -> u16 {
         self.scroll_offset
     }
@@ -53,7 +76,10 @@ impl App {
         self.enter_mode(Mode::Detail(DetailView {
             session_id,
             scroll_offset: 0,
+            chat_history: ChatHistory::TailOnly,
+            is_chat_expanded: false,
         }));
+        self.request_chat_history_if_needed();
     }
 
     pub(super) fn close_detail_view_if_its_session_ended(&mut self) {

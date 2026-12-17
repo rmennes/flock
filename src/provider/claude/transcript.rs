@@ -42,7 +42,7 @@ pub(crate) struct TranscriptSummary {
     recent_turn_tokens: VecDeque<u64>,
     current_reply_id: Option<String>,
     last_answer: LastAnswer,
-    chat: ChatTail,
+    pub(super) chat: ChatTail,
     pending_tools: PendingToolCalls,
     plan_file_path: Option<String>,
     background_tasks: BackgroundTasks,

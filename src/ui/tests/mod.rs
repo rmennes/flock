@@ -2,6 +2,7 @@ mod columns;
 mod detail;
 mod footer;
 mod footer_actions;
+mod full_history;
 mod header_cost;
 mod help;
 mod keymap;

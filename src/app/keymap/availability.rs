@@ -10,6 +10,8 @@ pub(crate) enum Availability {
     HistoryFiltered,
     HistoryUnfiltered,
     CanSaveSettings,
+    ChatHistoryCollapsed,
+    ChatHistoryExpanded,
     SelectedRowCan(RowCapability),
 }
 
@@ -39,6 +41,12 @@ impl Availability {
             Self::HistoryFiltered => app.history().is_some_and(|screen| screen.is_filtered()),
             Self::HistoryUnfiltered => app.history().is_some_and(|screen| !screen.is_filtered()),
             Self::CanSaveSettings => app.can_save_settings(),
+            Self::ChatHistoryCollapsed => {
+                app.can_toggle_chat_history() && !app.is_chat_history_expanded()
+            }
+            Self::ChatHistoryExpanded => {
+                app.can_toggle_chat_history() && app.is_chat_history_expanded()
+            }
             Self::SelectedRowCan(capability) => capability.holds(app),
         }
     }
@@ -47,7 +55,10 @@ impl Availability {
     /// Dismissing is listed only while unread tracking is on.
     pub(super) fn is_listed_in_help(self, app: &App) -> bool {
         match self {
-            Self::Always | Self::SessionNeedsYou => true,
+            Self::Always
+            | Self::SessionNeedsYou
+            | Self::ChatHistoryCollapsed
+            | Self::ChatHistoryExpanded => true,
             Self::SelectedRowCan(RowCapability::Dismiss) => app.is_tracking_unread(),
             Self::SelectedRowCan(_) => true,
             Self::NeedsPromptAnswers
@@ -63,7 +74,9 @@ impl Availability {
             Self::NeedsPromptAnswers
             | Self::HistoryFiltered
             | Self::HistoryUnfiltered
-            | Self::CanSaveSettings => self.holds(app),
+            | Self::CanSaveSettings
+            | Self::ChatHistoryCollapsed
+            | Self::ChatHistoryExpanded => self.holds(app),
             Self::Always | Self::SessionNeedsYou | Self::SelectedRowCan(_) => true,
         }
     }

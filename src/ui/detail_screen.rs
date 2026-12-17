@@ -10,7 +10,7 @@ use super::{
     FOOTER_ROWS, HEADER_ROWS, attention, detail_panel, footer, header, panel, pending_request_view,
     theme,
 };
-use crate::app::{App, Viewport};
+use crate::app::{App, COLLAPSED_CHAT_TAIL_LEN, ChatHistory, Viewport};
 use crate::model::{Attention, ChatEntry, ChatLog, EpochMillis, Session, Subagent};
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
@@ -72,7 +72,11 @@ fn content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>>
 
 fn subagent_content_lines(subagent: &Subagent, width: u16) -> Vec<Line<'static>> {
     let mut lines = detail_panel::subagent_lines(subagent, EpochMillis::now());
-    lines.extend(chat_section(&subagent.recent_chat, width));
+    lines.extend(chat_section(
+        &subagent.recent_chat,
+        width,
+        fields::omitted_messages_row(subagent.recent_chat.omitted),
+    ));
     lines
 }
 
@@ -89,7 +93,7 @@ fn session_content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'
         width,
     ));
     lines.extend(state_lines(session, EpochMillis::now()));
-    lines.extend(chat_section(&session.recent_chat, width));
+    lines.extend(session_chat_lines(app, session, width));
     lines
 }
 
@@ -125,9 +129,41 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
     ]
 }
 
-/// The first prompt, a `+N messages` row and the whole chat tail, each message wrapped under
-/// its label and set apart by a blank line.
-fn chat_section(chat: &ChatLog, width: u16) -> Vec<Line<'static>> {
+fn session_chat_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
+    let tail = &session.recent_chat;
+    let Some(view) = app.detail_view() else {
+        return chat_section(tail, width, fields::omitted_messages_row(tail.omitted));
+    };
+    match view.chat_history() {
+        ChatHistory::TailOnly => {
+            chat_section(tail, width, fields::omitted_messages_row(tail.omitted))
+        }
+        ChatHistory::Loading => {
+            let mut lines = chat_section(tail, width, fields::omitted_messages_row(tail.omitted));
+            lines.insert(2, fields::loading_history_row());
+            lines
+        }
+        ChatHistory::Failed(error) => {
+            let mut lines = chat_section(tail, width, fields::omitted_messages_row(tail.omitted));
+            lines.insert(2, fields::history_failed_row(error));
+            lines
+        }
+        ChatHistory::Loaded(log) if view.is_chat_expanded() => chat_section(
+            log,
+            width,
+            fields::older_messages_not_shown_row(log.omitted),
+        ),
+        ChatHistory::Loaded(log) => {
+            let collapsed = log.collapsed(COLLAPSED_CHAT_TAIL_LEN);
+            let omitted_row = fields::omitted_messages_row(collapsed.omitted);
+            chat_section(&collapsed, width, omitted_row)
+        }
+    }
+}
+
+/// The first prompt, `omitted_row` where messages are left out and the rest of the chat,
+/// each message wrapped under its label and set apart by a blank line.
+fn chat_section(chat: &ChatLog, width: u16, omitted_row: Line<'static>) -> Vec<Line<'static>> {
     let mut lines = vec![Line::default(), fields::chat_heading(chat)];
     let Some((first, tail)) = chat.entries.split_first() else {
         lines.push(Line::from(MISSING));
@@ -137,7 +173,7 @@ fn chat_section(chat: &ChatLog, width: u16) -> Vec<Line<'static>> {
     lines.extend(message_lines(first, text_width));
     if chat.omitted > 0 {
         lines.push(Line::default());
-        lines.push(fields::omitted_messages_row(chat.omitted));
+        lines.push(omitted_row);
     }
     for entry in tail {
         lines.push(Line::default());
@@ -145,7 +181,6 @@ fn chat_section(chat: &ChatLog, width: u16) -> Vec<Line<'static>> {
     }
     lines
 }
-
 fn message_lines(entry: &ChatEntry, text_width: usize) -> Vec<Line<'static>> {
     format::hanging_indent_lines(fields::chat_label(entry.role), &entry.text, text_width)
 }

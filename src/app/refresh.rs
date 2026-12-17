@@ -90,6 +90,7 @@ impl App {
         }
         self.rebuild_rows_keeping_selection(selected);
         self.close_detail_view_if_its_session_ended();
+        self.request_chat_history_if_needed();
     }
 }
 
