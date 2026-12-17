@@ -167,7 +167,7 @@ What is captured depends on the tool, and always with a size cap that records wh
 
 ## Chat log
 
-The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable.
+The detail pane shows the conversation the way abtop does: the most recent messages, one line each, newest at the bottom. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same tail wrapped and scrollable. Tool calls are kept whole there, the tool name plus the entire argument (every line of a command, the full path) up to a 1 KB cap marked with an ellipsis, while the pane shows only the first line of each. The table's current task keeps its own short one-line form.
 
 A selected subagent gets the same log: the prompt its parent gave it, its replies and its tool calls, read from its own transcript. Each subagent keeps a bounded tail, its prompt plus the latest entries with the ones in between dropped, so dozens of them stay cheap. It is read-only and not searchable, and Enter still jumps to the owning session.
 

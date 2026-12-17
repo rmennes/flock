@@ -273,7 +273,7 @@ impl TranscriptSummary {
         };
         let description =
             describe_tool_call(tool_name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
-        self.chat.add_tool_call(&description);
+        self.chat.add_tool_call(&description.full);
         self.remember_plan_file_written_by(tool_name, block);
         if let Some(id) = block.id.as_deref() {
             let request = capture_request(&ToolCall {
@@ -282,7 +282,8 @@ impl TranscriptSummary {
                 input_json: block.input_json(),
                 cwd,
             });
-            self.pending_tools.record_call(request, Some(description));
+            self.pending_tools
+                .record_call(request, Some(description.short));
         }
     }
 
@@ -1067,11 +1068,62 @@ mod tests {
             [
                 entry(ChatRole::User, "fix the build\nplease"),
                 entry(ChatRole::Assistant, "Looking."),
-                entry(ChatRole::Tool, "Bash cargo build"),
+                entry(ChatRole::Tool, "Bash cargo build\ncargo test"),
                 entry(ChatRole::Assistant, "Found it."),
-                entry(ChatRole::Tool, "Edit src/main.rs"),
+                entry(ChatRole::Tool, "Edit /repo/src/main.rs"),
                 entry(ChatRole::Assistant, "Fixed."),
             ]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_in_the_chat_keeps_its_whole_multi_line_argument() {
+        let transcript = tool_use(
+            "t1",
+            "Bash",
+            json!({"command": "cd /Users/someone/git/project\ncargo build && cargo test"}),
+        );
+
+        assert_eq!(
+            chat_of(&transcript),
+            [entry(
+                ChatRole::Tool,
+                "Bash cd /Users/someone/git/project\ncargo build && cargo test"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_in_the_chat_is_cut_at_one_kilobyte() {
+        let transcript = tool_use("t1", "Bash", json!({"command": "é".repeat(2000)}));
+
+        let chat = chat_of(&transcript);
+
+        let text = &chat[0].1;
+        assert_eq!(text.len(), 1024);
+        assert!(text.starts_with("Bash éé"));
+        assert!(text.ends_with('…'));
+    }
+
+    #[test]
+    fn the_current_task_stays_the_short_form_of_a_long_multi_line_tool_call() {
+        let long_command = format!("cargo build --{}\ncargo test", "x".repeat(100));
+
+        let summary = summary_of(&tool_use("t1", "Bash", json!({"command": long_command})));
+
+        let task = summary.current_task().expect("current task");
+        assert_eq!(task.chars().count(), "Bash ".len() + 60);
+        assert!(task.ends_with('…'));
+        assert!(!task.contains('\n'));
+    }
+
+    #[test]
+    fn the_current_task_shortens_a_path_while_the_chat_keeps_it_whole() {
+        let transcript = tool_use("t1", "Edit", json!({"file_path": "/repo/src/main.rs"}));
+
+        assert_eq!(
+            summary_of(&transcript).current_task(),
+            Some("Edit src/main.rs")
         );
     }
 
@@ -1116,7 +1168,7 @@ mod tests {
             chat_of(&transcript),
             [
                 entry(ChatRole::Assistant, "First part.\n\nSecond part."),
-                entry(ChatRole::Tool, "Read b/c.rs"),
+                entry(ChatRole::Tool, "Read a/b/c.rs"),
                 entry(ChatRole::Assistant, "After the call."),
                 entry(ChatRole::Assistant, "Next reply."),
             ]

@@ -285,7 +285,7 @@ impl SubagentActivity {
             return;
         };
         let description = describe_tool_call(name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
-        self.chat.add_tool_call(&description);
+        self.chat.add_tool_call(&description.full);
         if is_spawn_tool(name) {
             self.spawn_tool_use_ids.push(id.to_owned());
         }
@@ -1063,6 +1063,33 @@ mod tests {
                 (ChatRole::Tool, "Read src/main.rs".to_owned()),
                 (ChatRole::Assistant, "done".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_subagents_chat_keeps_a_tool_calls_whole_multi_line_argument() {
+        let fixture = SubagentsFixture::new();
+        fixture.append(
+            "a1",
+            &[
+                prompt_at("2026-12-07T10:00:00Z"),
+                reply_at(
+                    "2026-12-07T10:00:01Z",
+                    "tool_use",
+                    json!({"type": "tool_use", "id": "toolu_1", "name": "Bash",
+                           "input": {"command": "cd /repo/service\ncargo test"}}),
+                ),
+            ],
+        );
+
+        let chat = chat_of_only_subagent(&fixture);
+
+        assert_eq!(
+            chat[1],
+            (
+                ChatRole::Tool,
+                "Bash cd /repo/service\ncargo test".to_owned()
+            )
         );
     }
 
