@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/rmennes/flock/compare/v0.6.1...v0.7.0) - 2026-12-17
+
+### Added
+
+- warn on context usage at 70% and alert at 85% ([#82](https://github.com/rmennes/flock/pull/82))
+- load the full chat history lazily in the detail view ([#80](https://github.com/rmennes/flock/pull/80))
+- keep the first prompt in the chat and count omitted messages ([#79](https://github.com/rmennes/flock/pull/79))
+- order the context panel by compaction percent and fix its bar width ([#78](https://github.com/rmennes/flock/pull/78))
+- show a selected subagent's chat in the detail panel and view ([#77](https://github.com/rmennes/flock/pull/77))
+- edit and save the config from a settings overlay ([#73](https://github.com/rmennes/flock/pull/73))
+
+### Fixed
+
+- do not resolve an unknown working directory against the process directory ([#76](https://github.com/rmennes/flock/pull/76))
+- ignore background tasks whose notification arrived before their start ([#75](https://github.com/rmennes/flock/pull/75))
+
 ## [0.6.1](https://github.com/rmennes/flock/compare/v0.6.0...v0.6.1) - 2026-12-16
 
 ### Fixed
