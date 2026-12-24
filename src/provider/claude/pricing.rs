@@ -1,6 +1,5 @@
-//! Claude API list prices and context windows, taken from the model tables of Anthropic's
-//! `claude-api` skill (cached 2026-11-03): `SKILL.md` "Current Models", `shared/models.md`,
-//! `shared/model-migration.md` and `shared/prompt-caching.md`.
+//! Claude API list prices and context windows, from Anthropic's published "Models overview" and
+//! "Pricing" pages (checked 2026-12-24).
 
 use super::usage::ReplyTokens;
 
@@ -89,6 +88,11 @@ const KNOWN_MODELS: &[KnownModel] = &[
         EXTENDED_CONTEXT_WINDOW,
     ),
     known_model(
+        "claude-opus-5-6",
+        rate_card(4.0, 20.0, 0.20),
+        EXTENDED_CONTEXT_WINDOW,
+    ),
+    known_model(
         "claude-opus-5-5",
         rate_card(4.0, 20.0, 0.20),
         EXTENDED_CONTEXT_WINDOW,
@@ -111,6 +115,11 @@ const KNOWN_MODELS: &[KnownModel] = &[
     known_model(
         "claude-opus-4-6",
         rate_card(5.0, 25.0, 0.50),
+        EXTENDED_CONTEXT_WINDOW,
+    ),
+    known_model(
+        "claude-sonnet-5-6",
+        rate_card(2.0, 10.0, 0.10),
         EXTENDED_CONTEXT_WINDOW,
     ),
     known_model(
@@ -256,6 +265,24 @@ mod tests {
         );
 
         assert_close(cost, 2.0 + 10.0 + 0.10 + 2.5 + 4.0);
+    }
+
+    #[test]
+    fn the_5_6_models_have_their_list_prices_and_a_1m_window() {
+        let tokens = ReplyTokens {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 1_000_000,
+            ..ReplyTokens::default()
+        };
+
+        for (model, expected_cost) in [
+            ("claude-opus-5-6", 4.0 + 20.0 + 0.20),
+            ("claude-sonnet-5-6", 2.0 + 10.0 + 0.10),
+        ] {
+            assert_close(reply_cost_usd(model, tokens), expected_cost);
+            assert_eq!(context_window_tokens(model, false, 10), 1_000_000);
+        }
     }
 
     #[test]
