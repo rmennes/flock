@@ -111,7 +111,7 @@ const KNOWN_MODELS: &[KnownModel] = &[
     known_model(
         "claude-opus-4-6",
         rate_card(5.0, 25.0, 0.50),
-        EXTENDED_CONTEXT_WINDOW,
+        STANDARD_CONTEXT_WINDOW,
     ),
     known_model(
         "claude-sonnet-5-5",
@@ -126,7 +126,7 @@ const KNOWN_MODELS: &[KnownModel] = &[
     known_model(
         "claude-sonnet-4-6",
         rate_card(3.0, 15.0, 0.30),
-        EXTENDED_CONTEXT_WINDOW,
+        STANDARD_CONTEXT_WINDOW,
     ),
     KnownModel {
         id: "claude-haiku-5-5",
@@ -167,8 +167,7 @@ pub(super) fn context_window_tokens(
     is_extended_context_selected: bool,
     used_tokens: u64,
 ) -> u64 {
-    let table_window = find_known_model(model)
-        .map_or(STANDARD_CONTEXT_WINDOW, |known| known.context_window_tokens);
+    let table_window = native_context_window_tokens(model);
     let selected_window = if is_extended_context_selected || is_extended_context_model(model) {
         table_window.max(EXTENDED_CONTEXT_WINDOW)
     } else {
@@ -181,6 +180,11 @@ pub(super) fn context_window_tokens(
         .into_iter()
         .find(|window| *window >= used_tokens)
         .unwrap_or(EXTENDED_CONTEXT_WINDOW)
+}
+
+/// The window `model` runs in when no `[1m]` variant is selected.
+pub(super) fn native_context_window_tokens(model: &str) -> u64 {
+    find_known_model(model).map_or(STANDARD_CONTEXT_WINDOW, |known| known.context_window_tokens)
 }
 
 pub(super) fn is_extended_context_model(model: &str) -> bool {

@@ -2,12 +2,14 @@ use super::pricing::EXTENDED_CONTEXT_WINDOW;
 use crate::model::{AutoCompactWindow, AutoCompactWindowSource};
 
 pub(super) const WINDOW_ENV_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
-/// Claude Code's default for its cli, desktop, VS Code and SDK clients on a 1M-window model.
+/// Claude Code's default for its cli, desktop, VS Code and SDK clients on a natively 1M model.
 const CLIENT_DEFAULT_WINDOW: u64 = 400_000;
 
-/// Where Claude Code compacts a session whose model has `full_window_tokens`. A window the
-/// user configured is capped at the full window, as Claude Code does.
+/// Where Claude Code compacts a session running in `full_window_tokens`. A window the user
+/// configured is capped at the full window, as Claude Code does. A model that reaches 1M only
+/// through its `[1m]` variant gets no early default.
 pub(super) fn resolve_window(
+    native_window_tokens: u64,
     full_window_tokens: u64,
     configured_tokens: Option<u64>,
 ) -> AutoCompactWindow {
@@ -17,7 +19,7 @@ pub(super) fn resolve_window(
             source: AutoCompactWindowSource::Configured,
         };
     }
-    if full_window_tokens >= EXTENDED_CONTEXT_WINDOW {
+    if native_window_tokens >= EXTENDED_CONTEXT_WINDOW {
         return AutoCompactWindow {
             tokens: CLIENT_DEFAULT_WINDOW,
             source: AutoCompactWindowSource::EstimatedDefault,
@@ -41,7 +43,7 @@ mod tests {
     #[test]
     fn configured_window_is_used_as_set() {
         assert_eq!(
-            resolve_window(1_000_000, Some(600_000)),
+            resolve_window(1_000_000, 1_000_000, Some(600_000)),
             AutoCompactWindow {
                 tokens: 600_000,
                 source: AutoCompactWindowSource::Configured,
@@ -51,13 +53,16 @@ mod tests {
 
     #[test]
     fn configured_window_is_capped_at_the_full_window() {
-        assert_eq!(resolve_window(200_000, Some(1_000_000)).tokens, 200_000);
+        assert_eq!(
+            resolve_window(200_000, 200_000, Some(1_000_000)).tokens,
+            200_000
+        );
     }
 
     #[test]
     fn a_1m_model_defaults_to_an_estimated_400k() {
         assert_eq!(
-            resolve_window(1_000_000, None),
+            resolve_window(1_000_000, 1_000_000, None),
             AutoCompactWindow {
                 tokens: 400_000,
                 source: AutoCompactWindowSource::EstimatedDefault,
@@ -68,7 +73,7 @@ mod tests {
     #[test]
     fn a_200k_model_compacts_near_its_full_window() {
         assert_eq!(
-            resolve_window(200_000, None),
+            resolve_window(200_000, 200_000, None),
             AutoCompactWindow {
                 tokens: 200_000,
                 source: AutoCompactWindowSource::FullWindow,
