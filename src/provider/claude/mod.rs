@@ -349,7 +349,11 @@ fn context_usage(
     Some(ContextUsage {
         used_tokens,
         window_tokens,
-        auto_compact_window: auto_compact::resolve_window(window_tokens, configured_compact_tokens),
+        auto_compact_window: auto_compact::resolve_window(
+            pricing::native_context_window_tokens(model),
+            window_tokens,
+            configured_compact_tokens,
+        ),
     })
 }
 
@@ -886,6 +890,36 @@ mod tests {
             Some(AutoCompactWindow {
                 tokens: 400_000,
                 source: AutoCompactWindowSource::EstimatedDefault,
+            })
+        );
+    }
+
+    #[test]
+    fn a_4_6_model_without_1m_compacts_at_200k() {
+        let config = ConfigRoot::new();
+
+        for model in ["claude-opus-4-6", "claude-sonnet-4-6"] {
+            assert_eq!(
+                auto_compact_window_of(&config, model),
+                Some(AutoCompactWindow {
+                    tokens: 200_000,
+                    source: AutoCompactWindowSource::FullWindow,
+                }),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_4_6_model_with_1m_selected_compacts_at_its_full_window() {
+        let config = ConfigRoot::new();
+        config.write_user_settings(json!({"model": "opus[1m]"}));
+
+        assert_eq!(
+            auto_compact_window_of(&config, "claude-opus-4-6"),
+            Some(AutoCompactWindow {
+                tokens: 1_000_000,
+                source: AutoCompactWindowSource::FullWindow,
             })
         );
     }
