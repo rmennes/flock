@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/rmennes/flock/compare/v0.7.0...v0.8.0) - 2026-12-25
+
+### Added
+
+- price Claude Opus 5.6 and Sonnet 5.6 ([#84](https://github.com/rmennes/flock/pull/84))
+
+### Fixed
+
+- show the right compaction window for Opus 4.6 and Sonnet 4.6 ([#83](https://github.com/rmennes/flock/pull/83))
+
+### Other
+
+- bump the cargo group with 3 updates ([#87](https://github.com/rmennes/flock/pull/87))
+
 ## [0.7.0](https://github.com/rmennes/flock/compare/v0.6.1...v0.7.0) - 2026-12-17
 
 ### Added
