@@ -46,8 +46,9 @@ Or build it with Cargo:
 cargo install --git https://github.com/rmennes/flock
 ```
 
-Or download a prebuilt binary (macOS on Apple silicon or Intel, or Linux x86_64) from the
+Or download a prebuilt binary (macOS on Apple silicon, or Linux x86_64) from the
 [latest release](https://github.com/rmennes/flock/releases/latest) and put `flock` on your `PATH`.
+On an Intel Mac, build it with Cargo.
 
 Or from a clone:
 

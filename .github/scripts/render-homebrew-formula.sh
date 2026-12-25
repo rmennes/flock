@@ -18,13 +18,11 @@ class Flock < Formula
   license "MIT"
 
   on_macos do
+    depends_on arch: :arm64
+
     on_arm do
       url "${base_url}-aarch64-apple-darwin.tar.gz"
       sha256 "$(checksum_for aarch64-apple-darwin)"
-    end
-    on_intel do
-      url "${base_url}-x86_64-apple-darwin.tar.gz"
-      sha256 "$(checksum_for x86_64-apple-darwin)"
     end
   end
 
