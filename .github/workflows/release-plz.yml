@@ -16,7 +16,7 @@ jobs:
       contents: write
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -38,7 +38,7 @@ jobs:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -51,7 +51,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
       - name: Check out the release PR branch
         if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(steps.release-plz.outputs.pr).head_branch }}
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
@@ -63,7 +63,7 @@ jobs:
         run: sudo apt-get install --yes zsh
       - name: Re-record the README screenshots
         if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
-        uses: charmbracelet/vhs-action@v2
+        uses: charmbracelet/vhs-action@v3
         with:
           path: assets/screenshots.tape
       - name: Push updated screenshots to the release PR
