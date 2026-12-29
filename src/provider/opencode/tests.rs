@@ -1,0 +1,298 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::server::PendingPermission;
+use super::*;
+use crate::model::{EpochMillis, Location, SessionProcess};
+use crate::provider::windows::AgentWindow;
+
+const WINDOW_START_TEXT: &str = "Mon Dec  7 14:26:39 2026";
+const WINDOW_STARTED_AT: u64 = 1_796_653_599_000;
+const PROJECT: &str = "/work/webapp";
+
+struct FakeServer(Option<Snapshot>);
+
+impl OpenCodeServer for FakeServer {
+    fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>> {
+        Ok(self.0.clone())
+    }
+}
+
+struct FakeWindows {
+    windows: Vec<AgentWindow>,
+    listings: Arc<AtomicUsize>,
+}
+
+impl WindowLister for FakeWindows {
+    fn windows_of(&mut self, program: &str) -> anyhow::Result<Vec<AgentWindow>> {
+        assert_eq!(program, "opencode");
+        self.listings.fetch_add(1, Ordering::Relaxed);
+        Ok(self.windows.clone())
+    }
+}
+
+fn session(id: &str) -> ServerSession {
+    ServerSession {
+        id: id.into(),
+        directory: PROJECT.into(),
+        created_at: EpochMillis(WINDOW_STARTED_AT),
+        updated_at: EpochMillis(WINDOW_STARTED_AT + 2),
+        idle_at: Some(EpochMillis(WINDOW_STARTED_AT + 1)),
+        ..ServerSession::default()
+    }
+}
+
+fn viewed(id: &str, after_window_start: u64) -> ServerSession {
+    ServerSession {
+        viewed_at: Some(EpochMillis(WINDOW_STARTED_AT + after_window_start)),
+        ..session(id)
+    }
+}
+
+fn window(pid: u32, arguments: &[&str]) -> AgentWindow {
+    AgentWindow {
+        process: SessionProcess {
+            pid,
+            start_time: WINDOW_START_TEXT.into(),
+        },
+        directory: PROJECT.into(),
+        arguments: std::iter::once("opencode")
+            .chain(arguments.iter().copied())
+            .map(str::to_owned)
+            .collect(),
+        location: Location::Tmux {
+            pane: format!("%{pid}"),
+        },
+    }
+}
+
+fn snapshot_of(sessions: Vec<ServerSession>) -> Snapshot {
+    Snapshot {
+        sessions,
+        ..Snapshot::default()
+    }
+}
+
+fn active(mut snapshot: Snapshot, id: &str) -> Snapshot {
+    snapshot.active_session_ids.insert(id.into());
+    snapshot
+}
+
+fn collect(snapshot: Snapshot, windows: Vec<AgentWindow>) -> Vec<Session> {
+    let lister = FakeWindows {
+        windows,
+        listings: Arc::default(),
+    };
+    OpenCodeProvider::new(Box::new(FakeServer(Some(snapshot))), Box::new(lister))
+        .collect()
+        .expect("collects")
+}
+
+fn ids(sessions: &[Session]) -> Vec<&str> {
+    sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect()
+}
+
+fn pid_of(session: &Session) -> Option<u32> {
+    session.process.as_ref().map(|process| process.pid)
+}
+
+#[test]
+fn no_server_means_no_sessions_and_no_window_listing() {
+    let listings = Arc::new(AtomicUsize::new(0));
+    let lister = FakeWindows {
+        windows: Vec::new(),
+        listings: Arc::clone(&listings),
+    };
+    let mut provider = OpenCodeProvider::new(Box::new(FakeServer(None)), Box::new(lister));
+
+    let sessions = provider.collect().expect("collects");
+
+    assert!(sessions.is_empty());
+    assert_eq!(listings.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn a_pending_permission_outranks_working_and_names_only_its_kind() {
+    let mut snapshot = active(snapshot_of(vec![session("a")]), "a");
+    snapshot.permissions = vec![PendingPermission {
+        session_id: "a".into(),
+        action: "shell".into(),
+    }];
+
+    let sessions = collect(snapshot, Vec::new());
+
+    assert_eq!(sessions[0].attention, Attention::NeedsPermission);
+    assert_eq!(
+        sessions[0].waiting_reason.as_deref(),
+        Some("permission: shell")
+    );
+    assert_eq!(sessions[0].attention_source, AttentionSource::Reported);
+}
+
+#[test]
+fn a_pending_form_needs_an_answer() {
+    let mut snapshot = active(snapshot_of(vec![session("a")]), "a");
+    snapshot.form_session_ids = HashSet::from(["a".to_owned()]);
+
+    let sessions = collect(snapshot, Vec::new());
+
+    assert_eq!(sessions[0].attention, Attention::NeedsAnswer);
+}
+
+#[test]
+fn a_working_session_without_a_window_has_a_row_without_a_process() {
+    let snapshot = active(snapshot_of(vec![session("a")]), "a");
+
+    let sessions = collect(snapshot, Vec::new());
+
+    assert_eq!(sessions[0].attention, Attention::Working);
+    assert_eq!(sessions[0].location, Location::Unknown);
+    assert_eq!(sessions[0].process, None);
+}
+
+#[test]
+fn an_idle_session_without_a_window_has_no_row() {
+    let sessions = collect(snapshot_of(vec![viewed("a", 5)]), Vec::new());
+
+    assert!(sessions.is_empty());
+}
+
+#[test]
+fn an_idle_session_viewed_in_the_only_window_of_its_directory_is_paired_with_it() {
+    let sessions = collect(snapshot_of(vec![viewed("a", 5)]), vec![window(7, &[])]);
+
+    assert_eq!(pid_of(&sessions[0]), Some(7));
+    assert_eq!(sessions[0].location, Location::Tmux { pane: "%7".into() });
+    assert_eq!(sessions[0].attention, Attention::Idle);
+    assert_eq!(
+        sessions[0].status_updated_at,
+        Some(EpochMillis(WINDOW_STARTED_AT + 1))
+    );
+}
+
+#[test]
+fn a_window_claims_only_the_session_viewed_last_since_it_started() {
+    let before_start = ServerSession {
+        viewed_at: Some(EpochMillis(WINDOW_STARTED_AT - 1)),
+        ..session("before")
+    };
+    let snapshot = snapshot_of(vec![
+        before_start,
+        viewed("earlier", 5),
+        viewed("latest", 9),
+    ]);
+
+    let sessions = collect(snapshot, vec![window(7, &[])]);
+
+    assert_eq!(ids(&sessions), ["latest"]);
+}
+
+#[test]
+fn a_session_never_prompted_has_no_row_even_when_a_window_shows_it() {
+    let empty = ServerSession {
+        idle_at: None,
+        ..viewed("empty", 9)
+    };
+    let snapshot = snapshot_of(vec![viewed("earlier", 5), empty]);
+
+    let sessions = collect(snapshot, vec![window(7, &[])]);
+
+    assert!(sessions.is_empty());
+}
+
+#[test]
+fn two_windows_in_a_directory_give_two_claimed_rows_and_no_window_to_jump_to() {
+    let snapshot = snapshot_of(vec![viewed("first", 5), viewed("second", 9)]);
+
+    let sessions = collect(snapshot, vec![window(7, &[]), window(8, &[])]);
+
+    assert_eq!(ids(&sessions), ["first", "second"]);
+    for session in &sessions {
+        assert_eq!(session.location, Location::Ambiguous { window_count: 2 });
+        assert_eq!(session.process, None);
+    }
+}
+
+#[test]
+fn the_session_named_on_a_command_line_is_in_that_window() {
+    let snapshot = snapshot_of(vec![session("resumed")]);
+
+    let sessions = collect(
+        snapshot,
+        vec![window(7, &["-s", "resumed"]), window(8, &[])],
+    );
+
+    assert_eq!(pid_of(&sessions[0]), Some(7));
+}
+
+#[test]
+fn servers_and_one_shot_commands_are_not_counted_as_windows() {
+    let processes = vec![
+        window(1, &["serve"]),
+        window(2, &["run", "fix it"]),
+        window(7, &[]),
+    ];
+
+    let sessions = collect(snapshot_of(vec![viewed("a", 5)]), processes);
+
+    assert_eq!(pid_of(&sessions[0]), Some(7));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_directory_matches_the_directory_it_points_to() {
+    let parent = tempfile::tempdir().expect("temp dir");
+    let real = parent.path().join("real");
+    let link = parent.path().join("link");
+    std::fs::create_dir(&real).expect("directory");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let in_link = ServerSession {
+        directory: link,
+        ..viewed("a", 5)
+    };
+    let in_real = AgentWindow {
+        directory: real,
+        ..window(7, &[])
+    };
+
+    let sessions = collect(snapshot_of(vec![in_link]), vec![in_real]);
+
+    assert_eq!(pid_of(&sessions[0]), Some(7));
+}
+
+#[test]
+fn a_failed_last_turn_reads_as_errored() {
+    let failed = ServerSession {
+        has_failed: true,
+        ..viewed("a", 5)
+    };
+
+    let sessions = collect(snapshot_of(vec![failed]), vec![window(7, &[])]);
+
+    assert_eq!(sessions[0].attention, Attention::Errored);
+}
+
+#[test]
+fn a_session_is_named_after_its_directory_and_titled_by_the_server() {
+    let titled = ServerSession {
+        title: Some("Fix the login".into()),
+        model: Some("fake-model".into()),
+        ..session("a")
+    };
+    let mut snapshot = active(snapshot_of(vec![titled]), "a");
+    snapshot.version = Some("2.5.1".into());
+
+    let sessions = collect(snapshot, Vec::new());
+
+    assert_eq!(sessions[0].agent, Agent::OpenCode);
+    assert_eq!(sessions[0].name, "webapp");
+    assert_eq!(sessions[0].title.as_deref(), Some("Fix the login"));
+    assert_eq!(sessions[0].model.as_deref(), Some("fake-model"));
+    assert_eq!(sessions[0].version.as_deref(), Some("2.5.1"));
+    assert_eq!(sessions[0].cwd, PathBuf::from(PROJECT));
+}

@@ -27,7 +27,10 @@ pub trait Provider: Send {
 }
 
 pub fn default_providers() -> Vec<Box<dyn Provider>> {
-    vec![Box::new(claude::ClaudeProvider::new())]
+    vec![
+        Box::new(claude::ClaudeProvider::new()),
+        Box::new(opencode::default_provider()),
+    ]
 }
 
 /// Reads the whole conversation of a session from its transcript, with the same parsing the

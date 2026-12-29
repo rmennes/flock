@@ -1,3 +1,170 @@
-//! Sessions of OpenCode, read from its background server.
+//! Sessions of OpenCode, read from its background server and paired with the windows that
+//! are open on this machine.
 
+mod git_branch;
+mod pairing;
 mod server;
+mod unwired;
+mod window_command;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+
+use anyhow::Context;
+
+use crate::model::{Agent, Attention, AttentionSource, Session};
+use crate::provider::Provider;
+use crate::provider::windows::WindowLister;
+
+use pairing::{DirectoryIndex, Placement, Windows};
+use server::{OpenCodeServer, ServerSession, Snapshot};
+
+const PROGRAM: &str = "opencode";
+
+pub(super) fn default_provider() -> OpenCodeProvider {
+    OpenCodeProvider::new(unwired::connect_server(), unwired::window_lister())
+}
+
+pub(super) struct OpenCodeProvider {
+    server: Box<dyn OpenCodeServer>,
+    window_lister: Box<dyn WindowLister>,
+}
+
+impl OpenCodeProvider {
+    fn new(server: Box<dyn OpenCodeServer>, window_lister: Box<dyn WindowLister>) -> Self {
+        Self {
+            server,
+            window_lister,
+        }
+    }
+}
+
+impl Provider for OpenCodeProvider {
+    fn name(&self) -> &'static str {
+        PROGRAM
+    }
+
+    fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+        let Some(snapshot) = self
+            .server
+            .snapshot()
+            .context("reading the OpenCode server")?
+        else {
+            return Ok(Vec::new());
+        };
+        let processes = self
+            .window_lister
+            .windows_of(PROGRAM)
+            .context("listing OpenCode windows")?;
+        let mut directories = DirectoryIndex::default();
+        let windows = Windows::of(processes, &mut directories);
+        let claimed_ids = windows.claimed_session_ids(&snapshot.sessions, &mut directories);
+        Ok(snapshot
+            .sessions
+            .iter()
+            .filter_map(|session| {
+                let state = State::of(session, &snapshot);
+                let is_listed = state.is_unfinished()
+                    || (was_prompted(session) && claimed_ids.contains(session.id.as_str()));
+                is_listed.then(|| {
+                    let placement =
+                        windows.placement_of(&session.id, &directories.resolve(&session.directory));
+                    build_session(session, state, placement, snapshot.version.as_deref())
+                })
+            })
+            .collect())
+    }
+}
+
+struct State {
+    attention: Attention,
+    waiting_reason: Option<String>,
+}
+
+impl State {
+    fn of(session: &ServerSession, snapshot: &Snapshot) -> Self {
+        let permission = snapshot
+            .permissions
+            .iter()
+            .find(|permission| permission.session_id == session.id);
+        if let Some(permission) = permission {
+            return Self {
+                attention: Attention::NeedsPermission,
+                waiting_reason: Some(format!("permission: {}", permission.action)),
+            };
+        }
+        if snapshot.form_session_ids.contains(&session.id) {
+            return Self {
+                attention: Attention::NeedsAnswer,
+                waiting_reason: Some("form".to_owned()),
+            };
+        }
+        let attention = if snapshot.active_session_ids.contains(&session.id) {
+            Attention::Working
+        } else if session.has_failed {
+            Attention::Errored
+        } else {
+            Attention::Idle
+        };
+        Self {
+            attention,
+            waiting_reason: None,
+        }
+    }
+
+    /// Working or waiting on the user, so worth a row even without a window.
+    fn is_unfinished(&self) -> bool {
+        self.attention == Attention::Working || self.attention.is_inbox()
+    }
+}
+
+fn was_prompted(session: &ServerSession) -> bool {
+    session.idle_at.is_some() || session.has_failed
+}
+
+fn build_session(
+    session: &ServerSession,
+    state: State,
+    placement: Placement,
+    version: Option<&str>,
+) -> Session {
+    let mut problems = Vec::new();
+    let git_branch = git_branch::branch_of(&session.directory).unwrap_or_else(|error| {
+        problems.push(format!("{error:#}"));
+        None
+    });
+    let status_updated_at = if state.is_unfinished() {
+        Some(session.updated_at)
+    } else {
+        session.idle_at
+    };
+    Session {
+        agent: Agent::OpenCode,
+        process: placement.process,
+        session_id: session.id.clone(),
+        name: directory_name(&session.directory),
+        title: session.title.clone().filter(|title| !title.is_empty()),
+        model: session.model.clone(),
+        cwd: session.directory.clone(),
+        git_branch,
+        entrypoint: PROGRAM.to_owned(),
+        version: version.map(str::to_owned),
+        started_at: session.created_at,
+        status_updated_at,
+        attention: state.attention,
+        attention_source: AttentionSource::Reported,
+        waiting_reason: state.waiting_reason,
+        location: placement.location,
+        problems,
+        ..Session::default()
+    }
+}
+
+fn directory_name(directory: &Path) -> String {
+    directory.file_name().map_or_else(
+        || directory.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
