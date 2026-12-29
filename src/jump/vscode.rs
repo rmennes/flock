@@ -4,11 +4,10 @@ use std::path::{Path, PathBuf};
 
 use super::JumpOutcome;
 use super::command;
-use super::locate::Environment;
+use super::locate::{Environment, JETBRAINS_TERMINAL, TERMS_OF_OTHER_TERMINALS};
 use crate::command_line::CommandLine;
 
 const TERM_PROGRAM: &str = "vscode";
-const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
 const GUESSED_FOLDER_HINT: &str = "its folder was guessed: a new window means it runs elsewhere";
 const PROJECT_MARKERS_MISSING: &str =
     "no .git or .vscode folder found; add a .vscode folder to the project";
@@ -55,6 +54,9 @@ pub(super) fn terminal_bundle_id(environment: &Environment) -> Option<&str> {
     // A JetBrains terminal sets no TERM_PROGRAM, so an IDE started from the editor keeps it.
     if environment.get("TERM_PROGRAM") != Some(TERM_PROGRAM)
         || environment.get("TERMINAL_EMULATOR") == Some(JETBRAINS_TERMINAL)
+        || environment
+            .get("TERM")
+            .is_some_and(|term| TERMS_OF_OTHER_TERMINALS.contains(&term))
     {
         return None;
     }
@@ -267,20 +269,6 @@ mod tests {
         ]);
 
         assert_eq!(location, Location::Tmux { pane: "%3".into() });
-    }
-
-    #[test]
-    fn classify_keeps_the_multiplexer_when_there_is_no_terminal() {
-        let location = classify_with_tty(
-            &[
-                "REX_BLOCK=block:01a2",
-                "TERM_PROGRAM=vscode",
-                CURSOR_ASKPASS,
-            ],
-            None,
-        );
-
-        assert!(matches!(location, Location::Rex { .. }));
     }
 
     #[test]

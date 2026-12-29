@@ -6,16 +6,15 @@ use serde::Deserialize;
 
 use super::JumpOutcome;
 use super::command::{self, Platform};
-use super::locate::Environment;
+use super::locate::{Environment, TERMS_OF_OTHER_TERMINALS};
 use crate::command_line::CommandLine;
 use crate::model::Location;
 
 pub(super) const TERM_PROGRAM: &str = "WezTerm";
-const BUNDLE_ID: &str = "com.github.wez.wezterm";
+pub(super) const BUNDLE_ID: &str = "com.github.wez.wezterm";
 const MACOS_APP_PROGRAM: &str = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 /// Terminals that set `TERM` but no `TERM_PROGRAM`, so one started from a WezTerm pane
 /// still carries WezTerm's. Rejecting them here lets their own location claim them.
-const TERMS_OF_OTHER_TERMINALS: [&str; 2] = ["xterm-kitty", "alacritty"];
 const OLD_RELEASE_ERRORS: [&str; 3] = [
     "unrecognized subcommand",
     "wasn't recognized",

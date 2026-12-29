@@ -1,6 +1,6 @@
 use std::io;
 
-use anyhow::{anyhow, bail};
+use anyhow::{Context, anyhow, bail};
 
 use super::JumpOutcome;
 use super::command::{self, Platform};
@@ -96,7 +96,7 @@ fn activate_instead(
     let Some(activate_host) = activate_host else {
         return Err(anyhow!(reason));
     };
-    run(&activate_host)?;
+    run(&activate_host).with_context(|| format!("bringing the app forward ({reason})"))?;
     Ok(JumpOutcome::AppActivatedBecause(reason))
 }
 

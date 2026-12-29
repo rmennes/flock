@@ -51,7 +51,7 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 | Other desktop apps | the app | yes | no | |
 
 - **WezTerm:** on Linux, and between several WezTerm windows or workspaces, you switch to the window yourself.
-- **Zellij:** from outside Zellij on macOS, the jump also brings forward the app the session was started from.
+- **Zellij:** from outside Zellij on macOS, the jump also brings forward the app the session was started from. Inside a VS Code or Cursor terminal, the jump goes to the editor window.
 - **VS Code and Cursor:** the project folder is the nearest `.vscode` or `.git` above the agent's directory. It is a guess: if it is not the folder you have open, it opens in a new window and your other windows are left alone.
 
 ### kitty remote control
