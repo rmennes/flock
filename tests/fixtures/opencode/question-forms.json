@@ -1,0 +1,40 @@
+{
+ "location": {
+  "directory": "/work/project"
+ },
+ "data": [
+  {
+   "id": "frm_2c233ca4c001fl19tzXikcw0Ez",
+   "sessionID": "ses_d3dcd7a8cffeCmYPu6a6CTGD6f",
+   "title": "Questions",
+   "metadata": {
+    "kind": "question",
+    "tool": {
+     "messageID": "msg_2c233ca38001DrQYXCHdZdEsw1",
+     "id": "call_28"
+    }
+   },
+   "fields": [
+    {
+     "key": "q0",
+     "title": "Colour",
+     "description": "Which colour?",
+     "type": "string",
+     "options": [
+      {
+       "value": "Blue",
+       "label": "Blue",
+       "description": "blue"
+      },
+      {
+       "value": "Red",
+       "label": "Red",
+       "description": "red"
+      }
+     ],
+     "custom": true
+    }
+   ]
+  }
+ ]
+}

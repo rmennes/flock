@@ -1,9 +1,18 @@
 //! What lek reads from OpenCode's background server.
 
+mod api;
+mod discovery;
+mod http;
+#[cfg(test)]
+mod tests;
+mod wire;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::model::EpochMillis;
+
+pub(super) use http::HttpServer;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ServerSession {
