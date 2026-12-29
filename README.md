@@ -30,22 +30,43 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 
 ## Requirements
 
-- macOS or Linux. Jumping to a tmux pane works on both, as does jumping to a Zellij pane, which needs Zellij 0.44.1 or newer; from outside Zellij on macOS it also brings forward the app the session was started from. The Rex and cmux jumps focus the pane through their own CLIs, and on macOS then bring the app forward with `open`, so they work on Linux too. iTerm2, Ghostty, JetBrains, VS Code, Cursor and desktop-app jumps are macOS only. Reaching the exact Ghostty tab needs Ghostty 1.4 or newer with AppleScript left on (the default).
-- Jumping to a WezTerm pane works on macOS and Linux and needs release 20230408 or later; on Linux, and between several WezTerm windows or workspaces, you switch to the window yourself.
-- A VS Code or Cursor jump raises the project window, found by the nearest `.vscode` or `.git` above the agent's directory, not the terminal tab. The folder is a guess: if it is not the one you have open, it opens in a new window and your other windows are left alone.
-- Jumping to a kitty window works on macOS and Linux with kitty 0.27 or newer, and needs remote control. The narrowest setup allows nothing but focusing windows without asking you; add it to `kitty.conf` and restart kitty:
-
-  ```conf
-  allow_remote_control password
-  remote_control_password "" focus-window
-  listen_on unix:/tmp/kitty
-  ```
-
-  This is not a hard limit on other actions: as always in password mode, a program that sends a password kitty does not know, even one on a remote machine writing to a kitty terminal, makes kitty ask you whether to allow it.
-
-  If you already use `allow_remote_control yes`, `socket` or `socket-only` with `listen_on`, that works as it is. With `allow_remote_control password` you need the `remote_control_password ""` line, even if you have named passwords. flock never sends a remote-control password, and it recognises kitty by the default `term xterm-kitty`.
+- macOS or Linux. Which jumps work where is listed under [supported terminals and editors](#supported-terminals-and-editors).
 - Claude Code.
 - Rust 1.95 or newer to build from source.
+
+## Supported terminals and editors
+
+| Where the agent runs | Enter lands on | macOS | Linux | Needs |
+|---|---|---|---|---|
+| Rex | the pane | yes | yes | |
+| cmux | the workspace | yes | yes | |
+| tmux | the pane | yes | yes | |
+| Zellij | the pane | yes | yes | Zellij 0.44.1 or newer |
+| kitty | the window | yes | yes | kitty 0.27 or newer with [remote control](#kitty-remote-control) |
+| WezTerm | the pane | yes | yes | WezTerm 20230408 or newer |
+| iTerm2 | the tab | yes | no | |
+| Ghostty | the tab | yes | no | Ghostty 1.4 or newer with AppleScript left on (the default) |
+| JetBrains IDEs | the project window | yes | no | |
+| VS Code, Cursor | the project window | yes | no | |
+| Other desktop apps | the app | yes | no | |
+
+- **WezTerm:** on Linux, and between several WezTerm windows or workspaces, you switch to the window yourself.
+- **Zellij:** from outside Zellij on macOS, the jump also brings forward the app the session was started from.
+- **VS Code and Cursor:** the project folder is the nearest `.vscode` or `.git` above the agent's directory. It is a guess: if it is not the folder you have open, it opens in a new window and your other windows are left alone.
+
+### kitty remote control
+
+The narrowest setup allows nothing but focusing windows without asking you. Add it to `kitty.conf` and restart kitty:
+
+```conf
+allow_remote_control password
+remote_control_password "" focus-window
+listen_on unix:/tmp/kitty
+```
+
+This is not a hard limit on other actions: as always in password mode, a program that sends a password kitty does not know, even one on a remote machine writing to a kitty terminal, makes kitty ask you whether to allow it.
+
+If you already use `allow_remote_control yes`, `socket` or `socket-only` with `listen_on`, that works as it is. With `allow_remote_control password` you need the `remote_control_password ""` line, even if you have named passwords. flock never sends a remote-control password, and it recognises kitty by the default `term xterm-kitty`.
 
 ## Install
 
