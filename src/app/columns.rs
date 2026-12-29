@@ -1,3 +1,4 @@
+use super::App;
 use crate::named_choice::NamedChoice;
 
 /// A session table column, declared in display order.
@@ -5,6 +6,7 @@ use crate::named_choice::NamedChoice;
 pub enum Column {
     State,
     Name,
+    Agent,
     Repository,
     Directory,
     Branch,
@@ -22,6 +24,7 @@ impl NamedChoice for Column {
     const ALL: &'static [Self] = &[
         Column::State,
         Column::Name,
+        Column::Agent,
         Column::Repository,
         Column::Directory,
         Column::Branch,
@@ -40,6 +43,7 @@ impl NamedChoice for Column {
         match self {
             Column::State => "state",
             Column::Name => "name",
+            Column::Agent => "agent",
             Column::Repository => "repo",
             Column::Directory => "dir",
             Column::Branch => "branch",
@@ -95,6 +99,11 @@ impl EnabledColumns {
         self.0.len()
     }
 
+    pub fn without(mut self, column: Column) -> Self {
+        self.0.retain(|&candidate| candidate != column);
+        self
+    }
+
     /// Flips `column`, except the ones that are always shown.
     pub fn toggle(&mut self, column: Column) {
         if column.is_always_shown() {
@@ -105,6 +114,22 @@ impl EnabledColumns {
             .copied()
             .filter(|&candidate| self.contains(candidate) != (candidate == column))
             .collect();
+    }
+}
+
+impl App {
+    /// The enabled columns that say something about this list: the agent marker only tells
+    /// rows apart once two agents are in it.
+    pub(crate) fn table_columns(&self) -> EnabledColumns {
+        let mut agents = self.sessions().iter().map(|session| session.agent);
+        let first_agent = agents.next();
+        let has_several_agents = agents.any(|agent| Some(agent) != first_agent);
+        let enabled = self.enabled_columns().clone();
+        if has_several_agents {
+            enabled
+        } else {
+            enabled.without(Column::Agent)
+        }
     }
 }
 

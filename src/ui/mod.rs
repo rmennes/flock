@@ -15,6 +15,7 @@ mod pending_request_view;
 mod plan_approval;
 mod popup;
 mod search_bar;
+mod session_stats;
 mod session_table;
 mod settings_popup;
 mod theme;

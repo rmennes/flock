@@ -24,6 +24,14 @@ impl App {
         let Some(session) = self.session_to_kill() else {
             return self.fail("select a single session to kill");
         };
+        if !session.agent.can_be_killed() {
+            let message = format!(
+                "stopping an {} session is not supported yet",
+                session.agent.name()
+            );
+            self.fail(message);
+            return;
+        }
         let Some(process) = session.process.clone() else {
             let message = format!("cannot kill {}: it has no process", session.name);
             self.fail(message);
@@ -48,7 +56,8 @@ impl App {
     }
 
     pub fn can_kill_selected(&self) -> bool {
-        self.session_to_kill().is_some()
+        self.session_to_kill()
+            .is_some_and(|session| session.agent.can_be_killed())
     }
 
     pub(super) fn confirm_kill(&mut self) {

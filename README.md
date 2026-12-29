@@ -7,7 +7,7 @@
 
 lek is a terminal dashboard for the AI coding agents running on your machine. It answers three questions about each one — *where is it, what is it doing, and is it waiting for me?* — and jumps you to its window when it needs you.
 
-It supports Claude Code today. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
+It supports Claude Code, and [OpenCode](#opencode-experimental) experimentally. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
 
 ![A session starts waiting for permission, moves to the top of the lek dashboard, and is selected to show the command it asks to run](assets/demo.gif)
 
@@ -28,6 +28,34 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 Claude Code has a built-in [agent view](https://code.claude.com/docs/en/agent-view) (`claude agents`) for your background sessions, which it can also start and manage. Interactive sessions open in other terminals don't appear there until you background them. lek watches those sessions where they already run.
 
 The reasoning behind lek's choices is in the [design doc](docs/design.md).
+
+## OpenCode (experimental)
+
+OpenCode sessions appear in the same table as Claude Code sessions. It is experimental: expect gaps, and changes when OpenCode changes.
+
+lek asks OpenCode's background server which sessions exist and what each one is doing. lek connects only to a server that is already running on this machine and never starts one, so without it there are no OpenCode rows. A server that is running but cannot be read is reported in the footer.
+
+### What shows
+
+| OpenCode session | Row |
+| --- | --- |
+| Working or waiting for you | Always, even with no window |
+| Idle, with a window | Yes |
+| Idle with no window, or never prompted | No |
+
+The states are `working`, `permission`, `question`, `idle` and `error`, plus `unread` with `track_unread`. A waiting session says what kind of request it is, not what the request contains. Once the list holds both agents, an `AG` column marks each row `cc` (Claude Code) or `oc` (OpenCode), and the detail panel names the agent.
+
+### Which window a session is in
+
+OpenCode's server does not say which window shows a session, so lek pairs them by directory. It knows the window when the window was started to resume that session, or when it is the only OpenCode window in the session's directory. With several, the host column says `unclear`, and `enter` says how many windows there are instead of picking one.
+
+One case is wrong: if you close a window while its session keeps working, and one other OpenCode window is open in the same directory, lek takes that other window for the session's and jumps to it.
+
+### Not available yet
+
+- Stopping a session: `x` says it is not supported.
+- Tokens, cost, context, the chat log and what a permission prompt asks for. The header total counts Claude Code only, with a `+` to say so.
+- Answering permission prompts from the dashboard, and [history](#history).
 
 ## Install
 

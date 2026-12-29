@@ -37,10 +37,11 @@ pub(super) fn viewport(area: Rect) -> Viewport {
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let inner = panel(PANEL_TITLE, theme::TABLE_BORDER).inner(area);
-    let columns = visible_columns(app.enabled_columns(), inner.width);
+    let enabled = app.table_columns();
+    let columns = visible_columns(&enabled, inner.width);
     let has_visible_rows = app.selected_index().is_some();
     let hidden_count = if has_visible_rows {
-        hidden_column_count(app, &columns)
+        enabled.count() - columns.len()
     } else {
         0
     };
@@ -54,10 +55,6 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
     render_table(frame, inner, app, &columns);
-}
-
-fn hidden_column_count(app: &App, shown_columns: &[Column]) -> usize {
-    app.enabled_columns().count() - shown_columns.len()
 }
 
 /// Says how many enabled columns did not fit, so a narrow terminal does not hide them silently.

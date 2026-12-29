@@ -106,12 +106,9 @@ impl RowRenderer<'_> {
             .map(|&column| match column {
                 Column::Tokens => aligned_cell(
                     column,
-                    Line::from(format::compact_count(
-                        members
-                            .iter()
-                            .filter_map(|session| session.known_total_tokens())
-                            .sum(),
-                    )),
+                    Line::from(format::tokens_or_missing(format::total_known_tokens(
+                        &members,
+                    ))),
                 ),
                 Column::Cost => aligned_cell(
                     column,

@@ -28,6 +28,9 @@ enum Waiting<'a> {
 /// call is not what its dialog asks, so the reason Claude Code reported stands alone.
 fn waiting_on(session: &Session) -> Option<Waiting<'_>> {
     match session.attention {
+        Attention::NeedsPermission if !session.agent.has_transcript() => {
+            Some(Waiting::Note(unreadable_request_note(session)))
+        }
         Attention::NeedsPermission => Some(match &session.pending_requests {
             PendingRequests::One(request) => Waiting::Request(request),
             PendingRequests::Several { count } => {
@@ -61,6 +64,14 @@ fn waiting_on(session: &Session) -> Option<Waiting<'_>> {
             },
         ),
         _ => None,
+    }
+}
+
+fn unreadable_request_note(session: &Session) -> String {
+    let unavailable = "request detail is not available";
+    match &session.waiting_reason {
+        Some(reason) => format!("{reason} · {unavailable}"),
+        None => unavailable.to_owned(),
     }
 }
 

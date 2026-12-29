@@ -6,7 +6,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::SortDirection;
 use crate::jump;
-use crate::model::{EpochMillis, Location, Session};
+use crate::model::{Agent, EpochMillis, Location, Session};
 use crate::provider::claude::base_model_id;
 use crate::search;
 
@@ -241,6 +241,21 @@ pub(super) fn tail_truncate(
     (truncated, shifted_indices)
 }
 
+pub(super) fn agent_tag(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "cc",
+        Agent::OpenCode => "oc",
+    }
+}
+
+/// `None` when no session has recorded tokens, which is not the same as zero.
+pub(super) fn total_known_tokens(sessions: &[&Session]) -> Option<u64> {
+    sessions
+        .iter()
+        .filter_map(|session| session.known_total_tokens())
+        .reduce(|sum, tokens| sum + tokens)
+}
+
 pub(super) fn location_tag(location: &Location, width: usize) -> String {
     match location {
         Location::Rex { .. } => "rex".to_owned(),
@@ -257,7 +272,7 @@ pub(super) fn location_tag(location: &Location, width: usize) -> String {
             name: Some(name), ..
         } => truncate_to_width(name, width),
         Location::App { name: None, .. } => "app".to_owned(),
-        Location::Ambiguous { .. } => "?".to_owned(),
+        Location::Ambiguous { .. } => "unclear".to_owned(),
         Location::Unknown => "-".to_owned(),
     }
 }
@@ -306,7 +321,7 @@ pub(super) fn location_description(location: &Location) -> String {
             name: None,
         } => format!("app {bundle_id}"),
         Location::Ambiguous { window_count } => {
-            format!("one of {window_count} windows, cannot jump")
+            format!("can't tell which of {window_count} windows, cannot jump")
         }
         Location::Unknown => "unknown, cannot jump".to_owned(),
     }

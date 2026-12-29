@@ -76,7 +76,7 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
             return Ok(JumpOutcome::AppActivated);
         }
         Location::Ambiguous { window_count } => {
-            bail!("can't tell which of {window_count} windows in this directory runs this session")
+            bail!("can't tell which of {window_count} windows here is this session")
         }
         Location::Unknown => bail!("no window found for this session"),
     }

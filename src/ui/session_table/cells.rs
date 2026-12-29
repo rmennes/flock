@@ -44,6 +44,7 @@ impl CellContext<'_> {
         match column {
             Column::State => state_cell(session),
             Column::Name => Cell::from(self.name_line()),
+            Column::Agent => Cell::from(format::agent_tag(session.agent).dim()),
             Column::Repository => Cell::from(self.repository_line()),
             Column::Directory => Cell::from(self.directory_line(width)),
             Column::Branch => Cell::from(highlighted(

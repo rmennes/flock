@@ -1,4 +1,5 @@
 use super::super::{App, TableRow};
+use crate::approval;
 
 /// When a binding applies: whether its hint is in the footer, whether the help lists it, and
 /// whether its key does anything.
@@ -60,11 +61,19 @@ impl Availability {
             | Self::ChatHistoryCollapsed
             | Self::ChatHistoryExpanded => true,
             Self::SelectedRowCan(RowCapability::Dismiss) => app.is_tracking_unread(),
+            Self::SelectedRowCan(RowCapability::Kill) => app
+                .selected_session()
+                .is_none_or(|session| session.agent.can_be_killed()),
             Self::SelectedRowCan(_) => true,
-            Self::NeedsPromptAnswers
-            | Self::HistoryFiltered
-            | Self::HistoryUnfiltered
-            | Self::CanSaveSettings => self.holds(app),
+            Self::NeedsPromptAnswers => {
+                self.holds(app)
+                    && app
+                        .selected_session()
+                        .is_none_or(|session| approval::answers_prompts_of(session.agent))
+            }
+            Self::HistoryFiltered | Self::HistoryUnfiltered | Self::CanSaveSettings => {
+                self.holds(app)
+            }
         }
     }
 

@@ -2,7 +2,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 
 use super::{format, theme};
-use crate::model::{ChatLog, ChatRole};
+use crate::model::{Agent, ChatLog, ChatRole};
 
 pub(super) const LABEL_WIDTH: usize = 8;
 pub(super) const CHAT_LABEL_WIDTH: usize = 2;
@@ -46,4 +46,11 @@ pub(super) fn loading_history_row() -> Line<'static> {
 
 pub(super) fn history_failed_row(error: &str) -> Line<'static> {
     Line::from(format!("could not load the full history: {error}").red())
+}
+
+pub(super) fn unavailable_chat_rows(agent: Agent) -> [Line<'static>; 2] {
+    [
+        Line::from("chat".bold()),
+        Line::from(format!("chat is not available for {}", agent.name()).dim()),
+    ]
 }

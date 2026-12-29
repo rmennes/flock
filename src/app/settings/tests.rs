@@ -245,6 +245,7 @@ fn the_columns_checklist_toggles_a_column_but_not_the_always_shown_ones() {
 
     fixture.key(KeyCode::Char('j'));
     fixture.key(KeyCode::Char('j'));
+    fixture.key(KeyCode::Char('j'));
     fixture.key(KeyCode::Char(' '));
 
     assert!(fixture.draft_config().columns.contains(Column::Repository));

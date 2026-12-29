@@ -1,25 +1,24 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style, Stylize};
-use ratatui::text::{Line, Span};
+use ratatui::style::Stylize;
+use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
-use super::charts::{self, GraphLayer};
 use super::fields::{
-    CHAT_LABEL_WIDTH, LABEL_WIDTH, chat_heading, chat_label, label, labelled, omitted_messages_row,
+    CHAT_LABEL_WIDTH, chat_heading, chat_label, label, labelled, omitted_messages_row,
+    unavailable_chat_rows,
 };
 use super::format::{self, COST_PREFIX, MISSING};
+use super::session_stats::{stat_lines, token_breakdown};
 use super::{attention, numbered_panel, pending_request_view, theme};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow};
-use crate::model::{ChatEntry, ChatLog, EpochMillis, Session, Subagent, TokenUsage};
+use crate::model::{ChatEntry, ChatLog, EpochMillis, Session, Subagent};
 
 /// From this inner width the chat log sits beside the stats instead of below them.
 const SIDE_BY_SIDE_MIN_WIDTH: u16 = 110;
 /// The chat title and the latest message.
 const CHAT_MIN_ROWS: u16 = 2;
 const PANEL_REQUEST_BODY_LINES: usize = 8;
-const CONTEXT_METER_WIDTH: usize = 16;
-const TURN_SPARKLINE_MAX_WIDTH: usize = 16;
 
 /// Details of the selected row: a session, a subagent, or the members of a group.
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
@@ -47,14 +46,12 @@ fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
         Paragraph::new(panel_lines(session, repository, stats_area.width)),
         stats_area,
     );
-    frame.render_widget(
-        Paragraph::new(chat_lines(
-            &session.recent_chat,
-            chat_area.width,
-            chat_area.height,
-        )),
-        chat_area,
-    );
+    let chat = if session.agent.has_transcript() {
+        chat_lines(&session.recent_chat, chat_area.width, chat_area.height)
+    } else {
+        unavailable_chat_rows(session.agent).to_vec()
+    };
+    frame.render_widget(Paragraph::new(chat), chat_area);
 }
 
 fn render_subagent(frame: &mut Frame, area: Rect, session: &Session, subagent: &Subagent) {
@@ -193,154 +190,6 @@ fn panel_lines(
     lines
 }
 
-pub(super) fn stat_lines(
-    session: &Session,
-    repository: Option<&Repository>,
-    width: u16,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        repository_line(repository),
-        directory_line(session),
-        labelled("where", format::location_description(&session.location)),
-        process_line(session),
-        compaction_line(session),
-        context_line(session),
-        tokens_line(session, width),
-        cost_line(session),
-    ];
-    if !session.problems.is_empty() {
-        lines.push(Line::from(vec![
-            label("error"),
-            Span::styled(session.problems.join("; "), theme::error()),
-        ]));
-    }
-    lines
-}
-
-fn repository_line(repository: Option<&Repository>) -> Line<'static> {
-    let Some(repository) = repository else {
-        return labelled("repo", MISSING.to_owned());
-    };
-    let mut spans = vec![label("repo"), repository.name.clone().into()];
-    if repository.is_worktree {
-        spans.push(format!("  worktree of {}", format::home_relative(&repository.root)).dim());
-    }
-    Line::from(spans)
-}
-
-fn directory_line(session: &Session) -> Line<'static> {
-    let mut spans = vec![label("dir"), format::home_relative(&session.cwd).into()];
-    if let Some(branch) = &session.git_branch {
-        spans.push("  on ".dim());
-        spans.push(branch.clone().into());
-    }
-    Line::from(spans)
-}
-
-fn process_line(session: &Session) -> Line<'static> {
-    let model = session.model.as_deref().unwrap_or(MISSING);
-    let mut launcher = session.entrypoint.clone();
-    if let Some(version) = &session.version {
-        launcher.push(' ');
-        launcher.push_str(version);
-    }
-    let mut details = format!("{model} · {}", launcher.trim_start());
-    if let Some(process) = &session.process {
-        details.push_str(&format!(" · pid {}", process.pid));
-    }
-    labelled("model", details)
-}
-
-/// `compact  ████░░ 57%  229k/~400k`, with `~` when lek assumed Claude Code's default.
-fn compaction_line(session: &Session) -> Line<'static> {
-    let mut spans = vec![label("compact")];
-    let Some(context) = session.context else {
-        spans.push(MISSING.into());
-        return Line::from(spans);
-    };
-    let window = context.auto_compact_window;
-    let estimate_marker = format::estimate_marker(window.source.is_estimate());
-    spans.extend(gauge_spans(
-        context.auto_compact_percent(),
-        context.used_tokens,
-        format!("{estimate_marker}{}", format::compact_count(window.tokens)),
-    ));
-    Line::from(spans)
-}
-
-fn context_line(session: &Session) -> Line<'static> {
-    let mut spans = vec![label("context")];
-    match session.context {
-        Some(context) => spans.extend(gauge_spans(
-            context.percent(),
-            context.used_tokens,
-            format::compact_count(context.window_tokens),
-        )),
-        None => spans.push(MISSING.into()),
-    }
-    if session.compactions > 0 {
-        spans.push(format!("  compacted {}×", session.compactions).into());
-    }
-    Line::from(spans)
-}
-
-fn gauge_spans(percent: f64, used_tokens: u64, window: String) -> Vec<Span<'static>> {
-    let colour = charts::context_colour(percent);
-    let mut spans = charts::meter(percent, CONTEXT_METER_WIDTH, colour);
-    spans.push(format!(" {}", format::percent(percent)).fg(colour).bold());
-    spans.push(format!("  {}/{window}", format::compact_count(used_tokens)).dim());
-    spans
-}
-
-fn tokens_line(session: &Session, width: u16) -> Line<'static> {
-    if session.known_total_tokens().is_none() {
-        return labelled("tokens", MISSING.to_owned());
-    }
-    let breakdown = token_breakdown(session.tokens);
-    let used_width = LABEL_WIDTH + breakdown.chars().count() + 2;
-    let mut spans = vec![label("tokens"), breakdown.into()];
-    let sparkline_width = usize::from(width)
-        .saturating_sub(used_width)
-        .min(TURN_SPARKLINE_MAX_WIDTH);
-    if !session.recent_turn_tokens.is_empty() && sparkline_width > 0 {
-        let turn_layer = GraphLayer {
-            values: &session.recent_turn_tokens,
-            colour: Color::Magenta,
-        };
-        let sparkline = charts::stacked_braille_graph(&[turn_layer], sparkline_width, 1);
-        spans.push("  ".into());
-        spans.extend(sparkline.into_iter().flat_map(|row| row.spans));
-    }
-    Line::from(spans)
-}
-
-fn token_breakdown(tokens: TokenUsage) -> String {
-    if tokens.total() == 0 {
-        return MISSING.to_owned();
-    }
-    format!(
-        "{}  in {}  out {}  cache r {} w {}",
-        format::compact_count(tokens.total()),
-        format::compact_count(tokens.input),
-        format::compact_count(tokens.output),
-        format::compact_count(tokens.cache_read),
-        format::compact_count(tokens.cache_write),
-    )
-}
-
-fn cost_line(session: &Session) -> Line<'static> {
-    let cost = format::cost_or_missing(session.estimated_cost_usd);
-    let mut spans = vec![label("cost"), format!("{COST_PREFIX}{cost}").bold()];
-    if let Some(pr_url) = &session.pr_url {
-        spans.push("  PR ".dim());
-        spans.push(Span::styled(
-            pr_url.clone(),
-            Style::new().fg(Color::Blue).underlined(),
-        ));
-    }
-    Line::from(spans)
-}
-
 /// The first prompt, a `+N messages` row and the newest messages that fit `height` rows under
 /// the heading, one line each, newest at the bottom. The prompt and the row appear only when
 /// at least one newer message still fits beside them.
@@ -395,6 +244,7 @@ fn chat_line(entry: &ChatEntry, text_width: usize) -> Line<'static> {
 mod tests {
     use super::*;
     use crate::model::ChatRole;
+    use ratatui::style::Color;
 
     fn text_of(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|line| line.to_string()).collect()
@@ -545,32 +395,5 @@ mod tests {
         let lines = chat_lines(&ChatLog::default(), 40, 4);
 
         assert_eq!(text_of(&lines), ["chat (0)", "-"]);
-    }
-
-    #[test]
-    fn the_repository_line_names_the_main_repository_of_a_worktree() {
-        let repository = Repository {
-            root: "/work/acme/webapp".into(),
-            name: "webapp".into(),
-            is_worktree: true,
-        };
-
-        let lines = stat_lines(&Session::default(), Some(&repository), 80);
-
-        assert_eq!(
-            text_of(&lines)[0],
-            "repo    webapp  worktree of /work/acme/webapp"
-        );
-    }
-
-    #[test]
-    fn missing_usage_renders_as_placeholders() {
-        let lines = stat_lines(&Session::default(), None, 80);
-
-        let text = text_of(&lines).join("\n");
-        assert!(text.contains("context -"), "{text}");
-        assert!(text.contains("tokens  -"), "{text}");
-        assert!(text.contains("cost    ≈$-"), "{text}");
-        assert!(text.contains("model   - · "), "{text}");
     }
 }

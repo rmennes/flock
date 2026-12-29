@@ -93,7 +93,8 @@ pub(super) fn total_cost(sessions: &[&Session]) -> String {
         return format!("{COST_PREFIX}{MISSING}");
     };
     let has_unpriced_usage = sessions.iter().any(|session| {
-        session.estimated_cost_usd.is_none() && session.known_total_tokens().is_some()
+        session.estimated_cost_usd.is_none()
+            && (session.known_total_tokens().is_some() || !session.agent.has_transcript())
     });
     format_cost(total_usd, cost_bound(has_unpriced_usage))
 }

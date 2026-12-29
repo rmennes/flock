@@ -10,7 +10,7 @@ use super::charts::{self, GraphLayer};
 use super::format;
 use super::{numbered_panel, theme};
 use crate::app::{App, GRAPH_WINDOW, Panel};
-use crate::model::TokenUsage;
+use crate::model::{Agent, TokenUsage};
 
 const TOTALS_WIDTH: u16 = 16;
 const ONE_MINUTE: Duration = Duration::from_secs(60);
@@ -24,6 +24,11 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let block = numbered_panel(Panel::Usage, " usage ", theme::USAGE_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    if let Some(agent) = sole_agent_without_usage(app) {
+        let note = format!("token usage is not available for {}", agent.name());
+        frame.render_widget(Paragraph::new(note).dim(), inner);
+        return;
+    }
     let tokens = summed_tokens(app);
     let [totals_area, rate_area] =
         Layout::horizontal([Constraint::Length(TOTALS_WIDTH), Constraint::Fill(1)])
@@ -31,6 +36,18 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
             .areas(inner);
     frame.render_widget(Paragraph::new(token_kind_lines(tokens)), totals_area);
     render_rate(frame, rate_area, app, tokens.total());
+}
+
+/// An agent to name when no listed session reports usage, so the panel would only show zeros.
+fn sole_agent_without_usage(app: &App) -> Option<Agent> {
+    let is_any_reporting = app
+        .sessions()
+        .iter()
+        .any(|session| session.agent.has_transcript());
+    if is_any_reporting {
+        return None;
+    }
+    app.sessions().first().map(|session| session.agent)
 }
 
 fn summed_tokens(app: &App) -> TokenUsage {
