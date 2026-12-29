@@ -35,14 +35,31 @@ pub(super) struct Placement {
     /// `None` unless exactly one window can be the session's.
     pub(super) process: Option<SessionProcess>,
     /// Every window that could be the session's.
-    pub(super) candidates: Vec<SessionProcess>,
+    candidates: Vec<(SessionProcess, WindowStart)>,
 }
 
 impl Placement {
+    /// The candidates that can have run the turn that ended at `turn_end`, or all of them
+    /// while a turn is unfinished.
+    pub(super) fn windows_able_to_show(
+        &self,
+        turn_end: Option<EpochMillis>,
+    ) -> Vec<SessionProcess> {
+        self.candidates
+            .iter()
+            .filter(|(_, start)| {
+                start.is_continuing
+                    || turn_end
+                        .is_none_or(|end| start.at.is_none_or(|started_at| started_at <= end))
+            })
+            .map(|(process, _)| process.clone())
+            .collect()
+    }
+
     fn among(windows: &[&Window]) -> Self {
         let candidates = windows
             .iter()
-            .map(|window| window.process.clone())
+            .map(|window| (window.process.clone(), window.start()))
             .collect();
         match windows {
             [] => Self {

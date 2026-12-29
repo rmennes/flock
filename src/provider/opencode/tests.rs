@@ -528,6 +528,17 @@ fn closing_a_window_opened_after_a_turn_keeps_the_session_where_it_was() {
 }
 
 #[test]
+fn closing_a_window_that_was_opened_after_the_turn_before_lek_started_loses_nothing() {
+    let later = started_after_any_closing(window(8, &[]));
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), later]);
+    watched.refresh();
+
+    watched.close(8);
+
+    assert_eq!(ids(&watched.refresh()), ["a"]);
+}
+
+#[test]
 fn a_window_opened_to_continue_a_closed_session_is_paired_with_it() {
     let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
     watched.refresh();

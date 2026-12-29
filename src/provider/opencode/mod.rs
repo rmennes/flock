@@ -80,8 +80,10 @@ impl Provider for OpenCodeProvider {
         for session in &snapshot.sessions {
             let directory = directories.resolve(&session.directory);
             let placement = windows.placement_of(&session.id, &directory, &self.memory);
-            self.memory.remember(session, placement.candidates.clone());
             let state = State::of(session, &snapshot);
+            let turn_end = session.idle_at.filter(|_| !state.is_unfinished());
+            self.memory
+                .remember(session, placement.windows_able_to_show(turn_end));
             if state.is_unfinished()
                 || (was_prompted(session) && claimed_ids.contains(session.id.as_str()))
             {
