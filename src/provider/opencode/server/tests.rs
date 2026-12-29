@@ -244,7 +244,7 @@ fn a_subagent_of_a_session_beyond_the_recent_page_counts_for_that_session() {
             "/api/permission/request",
             fixture("subagent-permissions.json"),
         ),
-        ok("/api/form", fixture("permission-forms.json")),
+        ok("/api/form", fixture("subagent-forms.json")),
     ]);
 
     let snapshot = snapshot_of(&server.url)
@@ -260,6 +260,18 @@ fn a_subagent_of_a_session_beyond_the_recent_page_counts_for_that_session() {
     assert!(snapshot.active_session_ids.contains("ses_parent"));
     assert_eq!(snapshot.active_session_ids.len(), 1);
     assert_eq!(snapshot.permissions[0].session_id, "ses_parent");
+    assert_eq!(
+        snapshot.form_session_ids,
+        ["ses_parent".to_owned()].into_iter().collect()
+    );
+    let pending_queries: Vec<String> = server.targets().split_off(4);
+    assert_eq!(
+        pending_queries,
+        [
+            "/api/permission/request?location%5Bdirectory%5D=%2Fwork%2Fchild",
+            "/api/form?location%5Bdirectory%5D=%2Fwork%2Fchild",
+        ]
+    );
 }
 
 #[test]

@@ -102,9 +102,9 @@ fn read_sessions(api: &Api<'_>, active: ActiveSessions) -> anyhow::Result<Snapsh
     let mut snapshot = Snapshot::default();
     let mut active_directories = BTreeSet::new();
     for session_id in active.into_keys() {
-        if let Some(root) = roots.find(api, &session_id)? {
-            active_directories.insert(root.directory);
-            snapshot.active_session_ids.insert(root.id);
+        if let Some(lineage) = roots.trace(api, &session_id)? {
+            active_directories.insert(lineage.directory);
+            snapshot.active_session_ids.insert(lineage.root_id);
         }
     }
     for directory in &active_directories {
@@ -115,17 +115,17 @@ fn read_sessions(api: &Api<'_>, active: ActiveSessions) -> anyhow::Result<Snapsh
         let permissions: Envelope<Vec<PermissionRequest>> =
             api.get("/api/permission/request", &query)?;
         for request in permissions.data {
-            if let Some(root) = roots.find(api, &request.session_id)? {
+            if let Some(lineage) = roots.trace(api, &request.session_id)? {
                 snapshot.permissions.push(PendingPermission {
-                    session_id: root.id,
+                    session_id: lineage.root_id,
                     action: request.action,
                 });
             }
         }
         let forms: Envelope<Vec<Form>> = api.get("/api/form", &query)?;
         for form in forms.data {
-            if let Some(root) = roots.find(api, &form.session_id)? {
-                snapshot.form_session_ids.insert(root.id);
+            if let Some(lineage) = roots.trace(api, &form.session_id)? {
+                snapshot.form_session_ids.insert(lineage.root_id);
             }
         }
     }
@@ -137,15 +137,16 @@ fn read_sessions(api: &Api<'_>, active: ActiveSessions) -> anyhow::Result<Snapsh
 }
 
 #[derive(Clone)]
-struct Root {
-    id: String,
+struct Lineage {
+    root_id: String,
+    /// The session's own directory, which scopes its pending requests.
     directory: PathBuf,
 }
 
 /// The root sessions seen so far, fetching those the recent page did not include.
 struct RootSessions {
     sessions: HashMap<String, Session>,
-    root_of_subagent: HashMap<String, Root>,
+    subagents: HashMap<String, Lineage>,
 }
 
 impl RootSessions {
@@ -155,17 +156,18 @@ impl RootSessions {
                 .into_iter()
                 .map(|session| (session.id.clone(), session))
                 .collect(),
-            root_of_subagent: HashMap::new(),
+            subagents: HashMap::new(),
         }
     }
 
     /// `None` when `session_id` names no session, such as one deleted a moment ago.
-    fn find(&mut self, api: &Api<'_>, session_id: &str) -> anyhow::Result<Option<Root>> {
+    fn trace(&mut self, api: &Api<'_>, session_id: &str) -> anyhow::Result<Option<Lineage>> {
+        if let Some(lineage) = self.subagents.get(session_id) {
+            return Ok(Some(lineage.clone()));
+        }
         let mut current_id = session_id.to_owned();
+        let mut own_directory = None;
         for _ in 0..MAX_SUBAGENT_DEPTH {
-            if let Some(root) = self.root_of_subagent.get(&current_id) {
-                return Ok(Some(root.clone()));
-            }
             let session = match self.sessions.remove(&current_id) {
                 Some(known) => known,
                 None => match fetch_session(api, &current_id)? {
@@ -173,20 +175,21 @@ impl RootSessions {
                     None => return Ok(None),
                 },
             };
+            let directory = own_directory.get_or_insert_with(|| session.directory().clone());
             if let Some(parent_id) = session.parent_id {
                 current_id = parent_id;
                 continue;
             }
-            let root = Root {
-                id: session.id.clone(),
-                directory: session.directory().clone(),
+            let lineage = Lineage {
+                root_id: session.id.clone(),
+                directory: directory.clone(),
             };
-            if session_id != root.id {
-                self.root_of_subagent
-                    .insert(session_id.to_owned(), root.clone());
+            if session_id != lineage.root_id {
+                self.subagents
+                    .insert(session_id.to_owned(), lineage.clone());
             }
-            self.sessions.insert(root.id.clone(), session);
-            return Ok(Some(root));
+            self.sessions.insert(session.id.clone(), session);
+            return Ok(Some(lineage));
         }
         bail!("OpenCode subagents are nested deeper than {MAX_SUBAGENT_DEPTH} sessions")
     }
