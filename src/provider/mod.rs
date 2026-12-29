@@ -1,6 +1,8 @@
 pub(crate) mod claude;
 pub(crate) mod liveness;
 mod locations;
+pub(crate) mod opencode;
+mod windows;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -32,7 +34,10 @@ pub fn default_providers() -> Vec<Box<dyn Provider>> {
 /// live tail uses.
 pub(crate) fn read_full_chat(agent: Agent, path: &Path) -> anyhow::Result<ChatLog> {
     let chat = match agent {
-        Agent::Claude => claude::full_chat::read_full_chat(path),
+        Agent::Claude => claude::full_chat::read_full_chat(path).map_err(anyhow::Error::from),
+        Agent::OpenCode => Err(anyhow::anyhow!(
+            "the chat of an OpenCode session cannot be read yet"
+        )),
     };
     chat.with_context(|| format!("reading transcript {}", path.display()))
 }

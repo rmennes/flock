@@ -134,6 +134,7 @@ pub(super) fn host_of(location: &Location) -> Group {
         Location::Ghostty { .. } => ("ghostty".to_owned(), "Ghostty".to_owned()),
         Location::Kitty { .. } => ("kitty".to_owned(), "kitty".to_owned()),
         Location::WezTerm { .. } => ("wezterm".to_owned(), "WezTerm".to_owned()),
+        Location::Ambiguous { .. } => ("ambiguous".to_owned(), "Unclear window".to_owned()),
         Location::Unknown => ("unknown".to_owned(), "Unknown".to_owned()),
     };
     Group {

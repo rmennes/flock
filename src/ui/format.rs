@@ -257,6 +257,7 @@ pub(super) fn location_tag(location: &Location, width: usize) -> String {
             name: Some(name), ..
         } => truncate_to_width(name, width),
         Location::App { name: None, .. } => "app".to_owned(),
+        Location::Ambiguous { .. } => "?".to_owned(),
         Location::Unknown => "-".to_owned(),
     }
 }
@@ -304,6 +305,9 @@ pub(super) fn location_description(location: &Location) -> String {
             bundle_id,
             name: None,
         } => format!("app {bundle_id}"),
+        Location::Ambiguous { window_count } => {
+            format!("one of {window_count} windows, cannot jump")
+        }
         Location::Unknown => "unknown, cannot jump".to_owned(),
     }
 }

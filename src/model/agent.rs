@@ -6,4 +6,5 @@ use serde::Serialize;
 pub enum Agent {
     #[default]
     Claude,
+    OpenCode,
 }

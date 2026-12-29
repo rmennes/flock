@@ -20,6 +20,7 @@ impl Decision {
     pub fn send(self, agent: Agent, location: &Location) -> anyhow::Result<()> {
         match agent {
             Agent::Claude => self.send_to_claude_dialog(location),
+            Agent::OpenCode => anyhow::bail!("can't answer prompts of an OpenCode session"),
         }
     }
 
@@ -64,6 +65,7 @@ pub(crate) enum Refusal {
     NoSessionRowSelected,
     NotWaitingForPermission,
     UnsupportedTerminal,
+    UnsupportedAgent,
     RequestUnknown,
     RequestNotOnScreen,
     RequestCutOff,
@@ -86,6 +88,7 @@ impl fmt::Display for Refusal {
             Self::NoSessionRowSelected => "select a session row first",
             Self::NotWaitingForPermission => "not waiting for a permission prompt",
             Self::UnsupportedTerminal => "can't answer prompts in this terminal · enter to jump",
+            Self::UnsupportedAgent => "can't answer prompts for this agent · enter to jump",
             Self::RequestUnknown => "can't read request · enter to jump",
             Self::RequestNotOnScreen => {
                 "request not on screen · show the detail panel or press tab"
@@ -120,6 +123,7 @@ pub(crate) fn check_displayed(
     // The keys sent are specific to Claude's dialogs, so each agent is admitted explicitly.
     match session.agent {
         Agent::Claude => {}
+        Agent::OpenCode => return Err(Refusal::UnsupportedAgent),
     }
     if !matches!(
         session.attention,

@@ -48,6 +48,7 @@ pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Re
         | Location::Kitty { .. }
         | Location::WezTerm { .. }
         | Location::App { .. }
+        | Location::Ambiguous { .. }
         | Location::Unknown => bail!("sending keys is not supported for this terminal"),
     }
 }
@@ -65,6 +66,7 @@ fn capture_screen(location: &Location) -> anyhow::Result<String> {
         | Location::Kitty { .. }
         | Location::WezTerm { .. }
         | Location::App { .. }
+        | Location::Ambiguous { .. }
         | Location::Unknown => bail!("reading the screen is not supported for this terminal"),
     }
 }
