@@ -47,11 +47,17 @@ The states are `working`, `permission`, `question`, `idle` and `error`, plus `un
 
 ### Which window a session is in
 
-OpenCode's server does not say which window shows a session, so lek pairs them. It knows the window when the window was started with `--session`, or when it is the only OpenCode window in the session's directory. With several, the host column says `unclear`, and `enter` says how many windows there are instead of picking one. Windows started with `--server` or `--standalone` talk to another server and are ignored.
+OpenCode's server does not say which window shows a session, so lek pairs them. It knows the window when the window was started with `--session`, or when it is the only OpenCode window in the session's directory. With several, the host column says `unclear`, and `enter` says how many windows there are instead of picking one. Windows started with `--server` or `--standalone` talk to another server and are ignored, and `--fork` starts a session the command line does not name.
 
 An idle session has a row only when lek can tell that a window shows it: the window names it with `--session`, or a turn finished in that directory since the window started, or the window was started with `--continue`. A session you open from inside a window, for example from the session list, has no row until it finishes a turn there. A window started with `--session` keeps being paired with that session: a new one you start in it with `/new` shows while it works or waits, but not once it is idle.
 
-One case is wrong: if you close a window while its session keeps working, and one other OpenCode window is open in the same directory, lek takes that other window for the session's and jumps to it.
+When you close a window, lek does not assume another one shows the same session. Until that session finishes a turn, it has no window while it works, and no row once idle, unless a window names it with `--session` or you open one with `--continue`.
+
+Three cases are wrong, and in each lek pairs a session with a window that does not show it:
+
+- A session keeps working after you close its window. Once it finishes the turn, another OpenCode window in the same directory is taken for it.
+- You closed the window before lek started, so lek never saw it.
+- An `opencode run` finishes in the directory of an open window, which is then taken for its session.
 
 ### Not available yet
 
