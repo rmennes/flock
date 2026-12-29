@@ -46,9 +46,8 @@ pub(crate) struct SeenStore {
     seen: BTreeMap<String, u64>,
     /// The providers whose idle sessions have been marked seen once.
     seeded_providers: BTreeSet<String>,
-    /// Those of them that have listed nothing yet, as an agent whose server is not running
-    /// does. They are not recorded, so the next run seeds them again.
-    empty_providers: BTreeSet<String>,
+    /// Set until a first run has written its file.
+    is_new_file: bool,
 }
 
 impl SeenStore {
@@ -60,7 +59,7 @@ impl SeenStore {
                 path,
                 seen: BTreeMap::new(),
                 seeded_providers: BTreeSet::new(),
-                empty_providers: BTreeSet::new(),
+                is_new_file: true,
             });
         };
         let mut seeded_providers = file.seeded.into_owned();
@@ -69,7 +68,7 @@ impl SeenStore {
             path,
             seen: file.seen.into_owned(),
             seeded_providers,
-            empty_providers: BTreeSet::new(),
+            is_new_file: false,
         })
     }
 
@@ -79,27 +78,22 @@ impl SeenStore {
         self.seeded_providers.clear();
     }
 
-    /// Marks the idle sessions of each provider seen the first time it is listed, so a
-    /// provider that only answers later does not flood the user with sessions that finished
-    /// long ago. Returns whether there is something new to record.
+    /// Marks the idle sessions of each provider seen the first time it lists any, so a
+    /// provider that is new to the user does not flood them with sessions that finished long
+    /// ago. An agent whose server is not running lists none. Returns whether there is
+    /// something to write.
     pub(crate) fn seed<'a>(
         &mut self,
         listed: impl IntoIterator<Item = (&'static str, &'a HashSet<String>)>,
         sessions: &[Session],
     ) -> bool {
-        let mut newly_listed: Vec<&HashSet<String>> = Vec::new();
-        let mut has_news = false;
-        for (provider, session_ids) in listed {
-            if self.seeded_providers.insert(provider.to_owned()) {
-                has_news = true;
-                newly_listed.push(session_ids);
-                if session_ids.is_empty() {
-                    self.empty_providers.insert(provider.to_owned());
-                }
-            } else if !session_ids.is_empty() {
-                has_news |= self.empty_providers.remove(provider);
-            }
-        }
+        let newly_listed: Vec<&HashSet<String>> = listed
+            .into_iter()
+            .filter(|(provider, session_ids)| {
+                !session_ids.is_empty() && self.seeded_providers.insert((*provider).to_owned())
+            })
+            .map(|(_, session_ids)| session_ids)
+            .collect();
         for session in sessions.iter().filter(|session| {
             session.attention == Attention::Idle
                 && newly_listed
@@ -108,7 +102,7 @@ impl SeenStore {
         }) {
             self.mark_seen(session);
         }
-        has_news
+        std::mem::take(&mut self.is_new_file) || !newly_listed.is_empty()
     }
 
     /// Only a session whose agent reported it idle at a known time, after at least one reply,
@@ -153,7 +147,7 @@ impl SeenStore {
     pub(crate) fn save_without_pruning(&mut self) -> anyhow::Result<()> {
         let recorded_providers: BTreeSet<String> = self
             .seeded_providers
-            .difference(&self.empty_providers)
+            .iter()
             .filter(|provider| *provider != ALWAYS_SEEDED_PROVIDER)
             .cloned()
             .collect();
@@ -368,6 +362,29 @@ mod tests {
         let path = seen_path(directory);
         fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
         fs::write(path, content).expect("write file");
+    }
+
+    #[test]
+    fn a_provider_listing_nothing_gives_nothing_to_write_to_an_existing_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        write_file(&directory, r#"{"version":1,"seen":{}}"#);
+        let mut store = store_in(&directory);
+
+        assert!(!store.seed([("opencode", &listing_of(&[]))], &[]));
+    }
+
+    #[test]
+    fn a_provider_that_listed_nothing_is_seeded_when_it_first_lists_a_session() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut store = store_in(&directory);
+        store.seed([("opencode", &listing_of(&[]))], &[]);
+
+        store.seed(
+            [("opencode", &listing_of(&["a"]))],
+            &[session("a", Some(100))],
+        );
+
+        assert!(!store.is_unread(&session("a", Some(100))));
     }
 
     #[test]
