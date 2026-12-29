@@ -38,7 +38,6 @@ struct Times {
     created: u64,
     updated: u64,
     idle: Option<u64>,
-    viewed: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -62,7 +61,6 @@ impl From<Session> for ServerSession {
             created_at: EpochMillis(session.time.created),
             updated_at: EpochMillis(session.time.updated),
             idle_at: session.time.idle.map(EpochMillis),
-            viewed_at: session.time.viewed.map(EpochMillis),
             has_failed: session.outcome.as_deref() == Some("failed"),
         }
     }

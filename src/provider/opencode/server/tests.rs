@@ -181,7 +181,6 @@ fn a_pending_permission_is_read_with_its_session() {
             created_at: EpochMillis(1_798_554_420_604),
             updated_at: EpochMillis(1_798_554_491_502),
             idle_at: Some(EpochMillis(1_798_554_456_070)),
-            viewed_at: Some(EpochMillis(1_798_554_456_070)),
             has_failed: false,
         }
     );

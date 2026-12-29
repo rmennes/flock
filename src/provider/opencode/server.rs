@@ -24,8 +24,6 @@ pub(super) struct ServerSession {
     pub updated_at: EpochMillis,
     /// When the latest turn ended.
     pub idle_at: Option<EpochMillis>,
-    /// When a window last showed the session.
-    pub viewed_at: Option<EpochMillis>,
     pub has_failed: bool,
 }
 

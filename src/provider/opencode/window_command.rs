@@ -43,6 +43,8 @@ const FLAGS_WITH_VALUE: &[&str] = &["--session", "-s", "--prompt", "-p", "--log-
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct WindowCommand {
     pub(super) session_id: Option<String>,
+    /// Whether it was started to continue the last session.
+    pub(super) is_continuing: bool,
     /// The directory argument, as typed.
     pub(super) directory: Option<PathBuf>,
 }
@@ -71,6 +73,9 @@ impl WindowCommand {
             if DISQUALIFYING_FLAGS.contains(&flag) {
                 return None;
             }
+            if matches!(flag, "--continue" | "-c") {
+                command.is_continuing = true;
+            }
             if FLAGS_WITH_VALUE.contains(&flag) {
                 let value = attached_value.or_else(|| arguments.next().map(String::as_str));
                 if matches!(flag, "--session" | "-s") {
@@ -95,7 +100,7 @@ mod tests {
     fn a_bare_or_interactive_command_is_a_window() {
         for line in [
             "opencode",
-            "/opt/homebrew/bin/opencode --continue",
+            "/opt/homebrew/bin/opencode",
             "opencode mini",
             "opencode --log-level debug --auto",
         ] {
@@ -130,6 +135,15 @@ mod tests {
             let command = parse(line).expect("a window");
 
             assert_eq!(command.session_id.as_deref(), Some("ses_1"), "{line}");
+        }
+    }
+
+    #[test]
+    fn continuing_the_last_session_is_recognised() {
+        for line in ["opencode --continue", "opencode -c", "opencode mini -c"] {
+            let command = parse(line).expect("a window");
+
+            assert!(command.is_continuing, "{line}");
         }
     }
 

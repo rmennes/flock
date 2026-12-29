@@ -60,7 +60,9 @@ struct Window {
     process: SessionProcess,
     directory: PathBuf,
     location: Location,
+    started_at: Option<EpochMillis>,
     named_session_id: Option<String>,
+    is_continuing: bool,
 }
 
 /// The windows showing sessions of the background server.
@@ -72,47 +74,72 @@ impl Windows {
             let command = WindowCommand::parse(&window.arguments)?;
             Some(Window {
                 directory: directories.resolve(&started_in(&window.directory, command.directory)),
+                started_at: liveness::started_at(&window.process),
                 process: window.process,
                 location: window.location,
                 named_session_id: command.session_id,
+                is_continuing: command.is_continuing,
             })
         });
         Self(windows.collect())
     }
 
     /// The sessions some window is taken to be showing: the one it names, or else the one in
-    /// its directory that was viewed last since it started. No two windows claim the same.
+    /// its directory whose turn ended last since it started. A window continuing the last
+    /// session with no such turn yet takes the one updated last among those that already
+    /// existed. No two windows claim the same.
     pub(super) fn claimed_session_ids<'a>(
         &self,
         sessions: &'a [ServerSession],
         directories: &mut DirectoryIndex,
     ) -> HashSet<&'a str> {
-        let mut claimed_ids = HashSet::new();
-        let mut unnamed = Vec::new();
-        for window in &self.0 {
-            let named = sessions
+        let mut claimed_ids: HashSet<&str> = sessions
+            .iter()
+            .map(|session| session.id.as_str())
+            .filter(|&id| {
+                self.0
+                    .iter()
+                    .any(|window| window.named_session_id.as_deref() == Some(id))
+            })
+            .collect();
+        // A window naming a session the server no longer lists counts as naming none.
+        let mut unnamed: Vec<(&Window, EpochMillis)> = self
+            .0
+            .iter()
+            .filter(|window| {
+                !window
+                    .named_session_id
+                    .as_deref()
+                    .is_some_and(|named_id| claimed_ids.contains(named_id))
+            })
+            .filter_map(|window| Some((window, window.started_at?)))
+            .collect();
+        // The newest window has the fewest candidates, so it chooses first.
+        unnamed.sort_by_key(|&(_, started_at)| std::cmp::Reverse(started_at));
+        let mut awaiting_a_turn = Vec::new();
+        for (window, started_at) in unnamed {
+            let finished_last = sessions
                 .iter()
-                .find(|session| window.named_session_id.as_ref() == Some(&session.id));
-            match named {
+                .filter(|session| !claimed_ids.contains(session.id.as_str()))
+                .filter(|session| session.idle_at.is_some_and(|idle_at| idle_at >= started_at))
+                .filter(|session| directories.resolve(&session.directory) == window.directory)
+                .max_by_key(|session| session.idle_at);
+            match finished_last {
                 Some(session) => {
                     claimed_ids.insert(session.id.as_str());
                 }
-                None => unnamed.push(window),
+                None if window.is_continuing => awaiting_a_turn.push((window, started_at)),
+                None => {}
             }
         }
-        // The newest window has the fewest candidates, so it chooses first.
-        unnamed.sort_by_key(|window| std::cmp::Reverse(liveness::started_at(&window.process)));
-        for window in unnamed {
-            let Some(started_at) = liveness::started_at(&window.process) else {
-                continue;
-            };
-            let last_viewed = sessions
+        for (window, started_at) in awaiting_a_turn {
+            let continued = sessions
                 .iter()
                 .filter(|session| !claimed_ids.contains(session.id.as_str()))
-                .filter(|session| viewed_since(session, started_at))
+                .filter(|session| session.created_at < started_at)
                 .filter(|session| directories.resolve(&session.directory) == window.directory)
-                .max_by_key(|session| session.viewed_at);
-            if let Some(session) = last_viewed {
+                .max_by_key(|session| session.updated_at);
+            if let Some(session) = continued {
                 claimed_ids.insert(session.id.as_str());
             }
         }
@@ -135,12 +162,6 @@ impl Windows {
             .collect();
         Placement::among(&in_directory)
     }
-}
-
-fn viewed_since(session: &ServerSession, moment: EpochMillis) -> bool {
-    session
-        .viewed_at
-        .is_some_and(|viewed_at| viewed_at >= moment)
 }
 
 /// OpenCode may or may not have moved into its directory argument, so a relative one that

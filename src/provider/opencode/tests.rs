@@ -33,20 +33,23 @@ impl WindowLister for FakeWindows {
     }
 }
 
+/// A session from before the window started, not used in it.
 fn session(id: &str) -> ServerSession {
     ServerSession {
         id: id.into(),
         directory: PROJECT.into(),
-        created_at: EpochMillis(WINDOW_STARTED_AT),
-        updated_at: EpochMillis(WINDOW_STARTED_AT + 2),
-        idle_at: Some(EpochMillis(WINDOW_STARTED_AT + 1)),
+        created_at: EpochMillis(WINDOW_STARTED_AT - 100),
+        updated_at: EpochMillis(WINDOW_STARTED_AT - 50),
+        idle_at: Some(EpochMillis(WINDOW_STARTED_AT - 50)),
         ..ServerSession::default()
     }
 }
 
-fn viewed(id: &str, after_window_start: u64) -> ServerSession {
+fn finished(id: &str, after_window_start: u64) -> ServerSession {
+    let finished_at = EpochMillis(WINDOW_STARTED_AT + after_window_start);
     ServerSession {
-        viewed_at: Some(EpochMillis(WINDOW_STARTED_AT + after_window_start)),
+        updated_at: finished_at,
+        idle_at: Some(finished_at),
         ..session(id)
     }
 }
@@ -157,34 +160,30 @@ fn a_working_session_without_a_window_has_a_row_without_a_process() {
 
 #[test]
 fn an_idle_session_without_a_window_has_no_row() {
-    let sessions = collect(snapshot_of(vec![viewed("a", 5)]), Vec::new());
+    let sessions = collect(snapshot_of(vec![finished("a", 5)]), Vec::new());
 
     assert!(sessions.is_empty());
 }
 
 #[test]
-fn an_idle_session_viewed_in_the_only_window_of_its_directory_is_paired_with_it() {
-    let sessions = collect(snapshot_of(vec![viewed("a", 5)]), vec![window(7, &[])]);
+fn an_idle_session_that_finished_in_the_only_window_of_its_directory_is_paired_with_it() {
+    let sessions = collect(snapshot_of(vec![finished("a", 5)]), vec![window(7, &[])]);
 
     assert_eq!(pid_of(&sessions[0]), Some(7));
     assert_eq!(sessions[0].location, Location::Tmux { pane: "%7".into() });
     assert_eq!(sessions[0].attention, Attention::Idle);
     assert_eq!(
         sessions[0].status_updated_at,
-        Some(EpochMillis(WINDOW_STARTED_AT + 1))
+        Some(EpochMillis(WINDOW_STARTED_AT + 5))
     );
 }
 
 #[test]
-fn a_window_claims_only_the_session_viewed_last_since_it_started() {
-    let before_start = ServerSession {
-        viewed_at: Some(EpochMillis(WINDOW_STARTED_AT - 1)),
-        ..session("before")
-    };
+fn a_window_claims_only_the_session_that_finished_last_since_it_started() {
     let snapshot = snapshot_of(vec![
-        before_start,
-        viewed("earlier", 5),
-        viewed("latest", 9),
+        session("before"),
+        finished("earlier", 5),
+        finished("latest", 9),
     ]);
 
     let sessions = collect(snapshot, vec![window(7, &[])]);
@@ -193,21 +192,65 @@ fn a_window_claims_only_the_session_viewed_last_since_it_started() {
 }
 
 #[test]
-fn a_session_never_prompted_has_no_row_even_when_a_window_shows_it() {
-    let empty = ServerSession {
-        idle_at: None,
-        ..viewed("empty", 9)
+fn a_window_continuing_the_last_session_claims_it_before_any_turn() {
+    let older = ServerSession {
+        updated_at: EpochMillis(WINDOW_STARTED_AT - 80),
+        ..session("older")
     };
-    let snapshot = snapshot_of(vec![viewed("earlier", 5), empty]);
+    let snapshot = snapshot_of(vec![older, session("last")]);
 
-    let sessions = collect(snapshot, vec![window(7, &[])]);
+    let sessions = collect(snapshot, vec![window(7, &["--continue"])]);
+
+    assert_eq!(ids(&sessions), ["last"]);
+    assert_eq!(pid_of(&sessions[0]), Some(7));
+}
+
+#[test]
+fn a_window_neither_resuming_nor_continuing_claims_no_earlier_session() {
+    let sessions = collect(snapshot_of(vec![session("a")]), vec![window(7, &[])]);
 
     assert!(sessions.is_empty());
 }
 
 #[test]
+fn a_continuing_window_with_a_finished_turn_claims_that_session_only() {
+    let snapshot = snapshot_of(vec![session("earlier"), finished("since", 5)]);
+
+    let sessions = collect(snapshot, vec![window(7, &["-c"])]);
+
+    assert_eq!(ids(&sessions), ["since"]);
+}
+
+#[test]
+fn a_session_never_prompted_has_no_row_even_when_a_window_continues_it() {
+    let empty = ServerSession {
+        idle_at: None,
+        ..session("empty")
+    };
+
+    let sessions = collect(snapshot_of(vec![empty]), vec![window(7, &["-c"])]);
+
+    assert!(sessions.is_empty());
+}
+
+#[test]
+fn a_window_resuming_a_session_from_another_directory_is_that_sessions_window() {
+    let elsewhere = ServerSession {
+        directory: "/work/other".into(),
+        ..session("resumed")
+    };
+
+    let sessions = collect(
+        snapshot_of(vec![elsewhere]),
+        vec![window(7, &["-s", "resumed"])],
+    );
+
+    assert_eq!(pid_of(&sessions[0]), Some(7));
+}
+
+#[test]
 fn two_windows_in_a_directory_give_two_claimed_rows_and_no_window_to_jump_to() {
-    let snapshot = snapshot_of(vec![viewed("first", 5), viewed("second", 9)]);
+    let snapshot = snapshot_of(vec![finished("first", 5), finished("second", 9)]);
 
     let sessions = collect(snapshot, vec![window(7, &[]), window(8, &[])]);
 
@@ -238,7 +281,7 @@ fn servers_and_one_shot_commands_are_not_counted_as_windows() {
         window(7, &[]),
     ];
 
-    let sessions = collect(snapshot_of(vec![viewed("a", 5)]), processes);
+    let sessions = collect(snapshot_of(vec![finished("a", 5)]), processes);
 
     assert_eq!(pid_of(&sessions[0]), Some(7));
 }
@@ -253,7 +296,7 @@ fn a_symlinked_directory_matches_the_directory_it_points_to() {
     std::os::unix::fs::symlink(&real, &link).expect("symlink");
     let in_link = ServerSession {
         directory: link,
-        ..viewed("a", 5)
+        ..finished("a", 5)
     };
     let in_real = AgentWindow {
         directory: real,
@@ -269,7 +312,7 @@ fn a_symlinked_directory_matches_the_directory_it_points_to() {
 fn a_failed_last_turn_reads_as_errored() {
     let failed = ServerSession {
         has_failed: true,
-        ..viewed("a", 5)
+        ..finished("a", 5)
     };
 
     let sessions = collect(snapshot_of(vec![failed]), vec![window(7, &[])]);
