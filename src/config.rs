@@ -1,5 +1,5 @@
-//! The optional config file, `$XDG_CONFIG_HOME/flock/config.toml` or `~/.config/flock/config.toml`.
-//! flock reads it at startup and rewrites it from the settings overlay (`config_writer`). Unknown keys are rejected so a typo is reported instead of ignored.
+//! The optional config file, `$XDG_CONFIG_HOME/lek/config.toml` or `~/.config/lek/config.toml`.
+//! lek reads it at startup and rewrites it from the settings overlay (`config_writer`). Unknown keys are rejected so a typo is reported instead of ignored.
 //!
 //! Top-level keys choose the starting view and sort and the history window; the `[columns]`,
 //! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See the Configuration section
@@ -256,7 +256,7 @@ fn invalid_value_message(key: &str, value: &str, allowed: &[&str]) -> String {
 }
 
 fn config_path(xdg_config_home: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    xdg::flock_directory(xdg_config_home, home, &[".config"])
+    xdg::lek_directory(xdg_config_home, home, &[".config"])
         .map(|directory| directory.join("config.toml"))
 }
 
@@ -645,7 +645,7 @@ mod tests {
     fn xdg_config_home_wins_over_home() {
         let path = config_path(Some("/xdg".into()), Some(PathBuf::from("/home/dev")));
 
-        assert_eq!(path, Some(PathBuf::from("/xdg/flock/config.toml")));
+        assert_eq!(path, Some(PathBuf::from("/xdg/lek/config.toml")));
     }
 
     #[test]
@@ -654,7 +654,7 @@ mod tests {
 
         assert_eq!(
             path,
-            Some(PathBuf::from("/home/dev/.config/flock/config.toml"))
+            Some(PathBuf::from("/home/dev/.config/lek/config.toml"))
         );
     }
 
@@ -733,7 +733,7 @@ mod tests {
 
         assert_eq!(
             path,
-            Some(PathBuf::from("/home/dev/.config/flock/config.toml"))
+            Some(PathBuf::from("/home/dev/.config/lek/config.toml"))
         );
     }
 }

@@ -28,7 +28,7 @@ pub(super) struct Target<'a> {
     pub(super) host_bundle_id: Option<&'a str>,
 }
 
-/// Where flock itself runs.
+/// Where lek itself runs.
 #[derive(Debug, Clone, Copy)]
 struct Viewer<'a> {
     session: Option<&'a str>,
@@ -104,7 +104,7 @@ fn list_clients_command(session: &str) -> CommandLine {
     CommandLine::new("zellij", ["--session", session, "action", "list-clients"])
 }
 
-/// `focus-pane-id` cannot leave its session, so a flock in another Zellij session moves
+/// `focus-pane-id` cannot leave its session, so a lek in another Zellij session moves
 /// its own terminal over to the agent's.
 fn focus_command(target: Target<'_>, own_session: Option<&str>) -> CommandLine {
     match own_session {
@@ -156,7 +156,7 @@ fn failure_reason(
         .downcast_ref::<io::Error>()
         .is_some_and(|cause| cause.kind() == io::ErrorKind::NotFound);
     if is_cli_missing {
-        return "add the zellij command to flock's PATH to reach the pane".to_string();
+        return "add the zellij command to lek's PATH to reach the pane".to_string();
     }
     // A failed version query leaves the original error to explain the jump.
     let is_outdated = run(&CommandLine::new("zellij", ["--version"]))
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn jump_from_another_session_switches_flocks_terminal_to_the_pane() {
+    fn jump_from_another_session_switches_leks_terminal_to_the_pane() {
         let run = run_focus(TARGET, inside("home"), zellij_with_clients(ONE_CLIENT));
 
         assert_eq!(run.outcome.expect("jumps"), JumpOutcome::Focused);
@@ -473,7 +473,7 @@ mod tests {
 
         assert_eq!(
             run.outcome.expect("host comes forward"),
-            activated_because("add the zellij command to flock's PATH to reach the pane")
+            activated_because("add the zellij command to lek's PATH to reach the pane")
         );
     }
 

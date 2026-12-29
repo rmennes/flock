@@ -1,6 +1,6 @@
-# Working on flock
+# Working on lek
 
-flock is a terminal dashboard for AI coding agents (Claude Code today). It is a Rust binary plus a small library. Read [docs/design.md](docs/design.md) for why it works the way it does and the [README](README.md) for what users see.
+lek is a terminal dashboard for AI coding agents (Claude Code today). It is a Rust binary plus a small library. Read [docs/design.md](docs/design.md) for why it works the way it does and the [README](README.md) for what users see.
 
 ## The gate
 

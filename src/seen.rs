@@ -1,5 +1,5 @@
 //! Which finished turns the user has already looked at, kept in
-//! `$XDG_STATE_HOME/flock/seen.json` or `~/.local/state/flock/seen.json` so the marks
+//! `$XDG_STATE_HOME/lek/seen.json` or `~/.local/state/lek/seen.json` so the marks
 //! survive restarts. The file holds only session IDs and timestamps.
 
 use std::borrow::Cow;
@@ -66,7 +66,7 @@ impl SeenStore {
     }
 
     /// Only a session whose agent reported it idle at a known time, after at least one reply,
-    /// can be unread; a state flock merely inferred is too uncertain to call unread, and a
+    /// can be unread; a state lek merely inferred is too uncertain to call unread, and a
     /// session with no reply yet (such as a fresh `/clear`) has no finished turn to read.
     pub(crate) fn is_unread(&self, session: &Session) -> bool {
         if session.attention != Attention::Idle
@@ -126,7 +126,7 @@ pub fn state_path() -> Option<PathBuf> {
 }
 
 fn state_path_from(xdg_state_home: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    xdg::flock_directory(xdg_state_home, home, &[".local", "state"])
+    xdg::lek_directory(xdg_state_home, home, &[".local", "state"])
         .map(|directory| directory.join("seen.json"))
 }
 
@@ -147,7 +147,7 @@ mod tests {
     }
 
     fn seen_path(directory: &tempfile::TempDir) -> PathBuf {
-        directory.path().join("flock").join("seen.json")
+        directory.path().join("lek").join("seen.json")
     }
 
     fn store_in(directory: &tempfile::TempDir) -> SeenStore {
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn a_failed_write_is_an_error_and_keeps_the_marks_in_memory() {
         let directory = tempfile::tempdir().expect("temp dir");
-        let blocker = directory.path().join("flock");
+        let blocker = directory.path().join("lek");
         let live = [session("a", Some(100))];
         let mut store = store_in(&directory);
         fs::write(&blocker, "a file where the state directory should be").expect("write blocker");
@@ -396,7 +396,7 @@ mod tests {
     fn xdg_state_home_wins_over_home() {
         let path = state_path_from(Some("/xdg".into()), Some(PathBuf::from("/home/dev")));
 
-        assert_eq!(path, Some(PathBuf::from("/xdg/flock/seen.json")));
+        assert_eq!(path, Some(PathBuf::from("/xdg/lek/seen.json")));
     }
 
     #[test]
@@ -405,7 +405,7 @@ mod tests {
 
         assert_eq!(
             path,
-            Some(PathBuf::from("/home/dev/.local/state/flock/seen.json"))
+            Some(PathBuf::from("/home/dev/.local/state/lek/seen.json"))
         );
     }
 
@@ -415,7 +415,7 @@ mod tests {
 
         assert_eq!(
             path,
-            Some(PathBuf::from("/home/dev/.local/state/flock/seen.json"))
+            Some(PathBuf::from("/home/dev/.local/state/lek/seen.json"))
         );
     }
 

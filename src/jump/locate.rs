@@ -286,7 +286,7 @@ fn read_bundle_name(app_bundle: &Path) -> Option<String> {
 }
 
 /// Reads the running system. macOS exposes the environment of the user's own
-/// processes, which covers every agent flock shows. Each process is read at most once
+/// processes, which covers every agent lek shows. Each process is read at most once
 /// per table, so share one table across the sessions of a refresh: agents launched
 /// from the same IDE or terminal share their ancestors.
 pub(crate) struct LiveProcessTable {

@@ -1,4 +1,4 @@
-//! The parts of a transcript line flock reads. Strings borrow from the line where they can,
+//! The parts of a transcript line lek reads. Strings borrow from the line where they can,
 //! and message bodies stay raw until a line's type shows they matter, so a pass over a large
 //! transcript allocates little.
 

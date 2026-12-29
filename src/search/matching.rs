@@ -106,7 +106,7 @@ pub(crate) struct Searcher {
 }
 
 impl Searcher {
-    /// `home` lets a query such as `~/git/flock` match the working directory.
+    /// `home` lets a query such as `~/git/lek` match the working directory.
     pub(crate) fn new(home: Option<PathBuf>) -> Self {
         Self {
             pattern: Pattern::default(),
@@ -388,9 +388,9 @@ mod tests {
 
     #[test]
     fn partial_repo_name_narrows_to_that_session() {
-        let sessions = vec![named("abtop"), named("flock"), named("ratatui")];
+        let sessions = vec![named("abtop"), named("lek"), named("ratatui")];
 
-        let matches = searcher().search(&sessions, "floc");
+        let matches = searcher().search(&sessions, "le");
 
         assert_eq!(matched_indices(&matches), vec![1]);
     }
@@ -399,7 +399,7 @@ mod tests {
     fn path_fragment_matches_cwd() {
         let sessions = vec![
             Session {
-                cwd: PathBuf::from("/home/dev/git/rmennes/flock"),
+                cwd: PathBuf::from("/home/dev/git/rmennes/lek"),
                 ..named("one")
             },
             Session {
@@ -408,7 +408,7 @@ mod tests {
             },
         ];
 
-        let matches = searcher().search(&sessions, "rmennes/fl");
+        let matches = searcher().search(&sessions, "rmennes/le");
 
         assert_eq!(matched_indices(&matches), vec![0]);
     }
@@ -417,11 +417,11 @@ mod tests {
     fn home_relative_query_matches_cwd_under_home() {
         let sessions = vec![
             Session {
-                cwd: PathBuf::from("/opt/git/flock"),
+                cwd: PathBuf::from("/opt/git/lek"),
                 ..named("one")
             },
             Session {
-                cwd: PathBuf::from("/home/dev/git/flock"),
+                cwd: PathBuf::from("/home/dev/git/lek"),
                 ..named("two")
             },
         ];
@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn absolute_path_query_highlights_the_home_shortened_cwd() {
         let sessions = vec![Session {
-            cwd: PathBuf::from("/home/dev/git/flock"),
+            cwd: PathBuf::from("/home/dev/git/lek"),
             ..named("one")
         }];
 
@@ -449,11 +449,11 @@ mod tests {
         let sessions = vec![
             Session {
                 git_branch: Some("feature/search".into()),
-                ..named("flock")
+                ..named("lek")
             },
             Session {
                 git_branch: Some("main".into()),
-                ..named("flock")
+                ..named("lek")
             },
             Session {
                 git_branch: Some("main".into()),
@@ -461,7 +461,7 @@ mod tests {
             },
         ];
 
-        let matches = searcher().search(&sessions, "flock main");
+        let matches = searcher().search(&sessions, "lek main");
 
         assert_eq!(matched_indices(&matches), vec![1]);
     }
@@ -471,30 +471,30 @@ mod tests {
         let sessions = vec![
             Session {
                 git_branch: Some("main".into()),
-                ..named("flock")
+                ..named("lek")
             },
-            named("flock"),
+            named("lek"),
         ];
 
-        let matches = searcher().search(&sessions, "flock !main");
+        let matches = searcher().search(&sessions, "lek !main");
 
         assert_eq!(matched_indices(&matches), vec![1]);
     }
 
     #[test]
     fn lowercase_query_ignores_case() {
-        let sessions = vec![named("Flock")];
+        let sessions = vec![named("Lek")];
 
-        let matches = searcher().search(&sessions, "flock");
+        let matches = searcher().search(&sessions, "lek");
 
         assert_eq!(matched_indices(&matches), vec![0]);
     }
 
     #[test]
     fn query_with_uppercase_respects_case() {
-        let sessions = vec![named("flock"), named("Flock")];
+        let sessions = vec![named("lek"), named("Lek")];
 
-        let matches = searcher().search(&sessions, "Flock");
+        let matches = searcher().search(&sessions, "Lek");
 
         assert_eq!(matched_indices(&matches), vec![1]);
     }
@@ -513,19 +513,16 @@ mod tests {
     fn prompt_only_match_ranks_below_name_match() {
         let sessions = vec![
             Session {
-                last_prompt: Some("add search to flock".into()),
+                last_prompt: Some("add search to lek".into()),
                 ..named("abtop")
             },
-            named("flock"),
+            named("lek"),
         ];
 
-        let matches = searcher().search(&sessions, "flock");
+        let matches = searcher().search(&sessions, "lek");
 
         assert_eq!(matched_indices(&matches), vec![1, 0]);
-        assert_eq!(
-            matches[1].highlights(Field::LastPrompt),
-            &[14, 15, 16, 17, 18]
-        );
+        assert_eq!(matches[1].highlights(Field::LastPrompt), &[14, 15, 16]);
         assert!(matches[1].highlights(Field::Name).is_empty());
     }
 
@@ -551,17 +548,14 @@ mod tests {
     #[test]
     fn highlights_cover_matched_chars_of_every_matching_field() {
         let sessions = vec![Session {
-            current_task: Some("Reading flock.rs".into()),
-            ..named("my-flock")
+            current_task: Some("Reading lek.rs".into()),
+            ..named("my-lek")
         }];
 
-        let matches = searcher().search(&sessions, "flock");
+        let matches = searcher().search(&sessions, "lek");
 
-        assert_eq!(matches[0].highlights(Field::Name), &[3, 4, 5, 6, 7]);
-        assert_eq!(
-            matches[0].highlights(Field::CurrentTask),
-            &[8, 9, 10, 11, 12]
-        );
+        assert_eq!(matches[0].highlights(Field::Name), &[3, 4, 5]);
+        assert_eq!(matches[0].highlights(Field::CurrentTask), &[8, 9, 10]);
     }
 
     #[test]
@@ -569,19 +563,19 @@ mod tests {
         let sessions = vec![
             Session {
                 attention: Attention::Working,
-                ..named("flock")
+                ..named("lek")
             },
             Session {
                 attention: Attention::Idle,
-                ..named("flock")
+                ..named("lek")
             },
             Session {
                 attention: Attention::NeedsAnswer,
-                ..named("flock")
+                ..named("lek")
             },
         ];
 
-        let matches = searcher().search(&sessions, "flock");
+        let matches = searcher().search(&sessions, "lek");
 
         assert_eq!(matched_indices(&matches), vec![2, 0, 1]);
     }
@@ -638,12 +632,9 @@ mod tests {
 
     #[test]
     fn a_session_match_ranks_above_a_subagent_only_match() {
-        let sessions = vec![
-            with_subagent("busy", "flock-helper", "help"),
-            named("flock"),
-        ];
+        let sessions = vec![with_subagent("busy", "lek-helper", "help"), named("lek")];
 
-        let matches = searcher().search(&sessions, "flock");
+        let matches = searcher().search(&sessions, "lek");
 
         assert_eq!(matched_indices(&matches), vec![1, 0]);
     }
@@ -673,12 +664,12 @@ mod tests {
 
     #[test]
     fn highlight_spans_without_indices_is_one_plain_span() {
-        let spans = highlight_spans("flock", &[]);
+        let spans = highlight_spans("lek", &[]);
 
         assert_eq!(
             spans,
             vec![HighlightSpan {
-                text: "flock",
+                text: "lek",
                 is_match: false
             }]
         );

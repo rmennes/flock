@@ -446,26 +446,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 
 [[package]]
-name = "flock"
-version = "0.8.0"
-dependencies = [
- "anyhow",
- "clap",
- "crossterm",
- "dirs",
- "notify",
- "nucleo-matcher",
- "ratatui",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "toml",
- "toml_edit",
- "unicode-width",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -683,6 +663,26 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lek"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crossterm",
+ "dirs",
+ "notify",
+ "nucleo-matcher",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "toml",
+ "toml_edit",
+ "unicode-width",
+]
 
 [[package]]
 name = "libc"

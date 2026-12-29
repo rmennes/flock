@@ -289,7 +289,7 @@ mod tests {
     impl Fixture {
         fn with_file(text: Option<&str>) -> Self {
             let directory = tempfile::tempdir().expect("temp dir");
-            let path = directory.path().join("flock").join("config.toml");
+            let path = directory.path().join("lek").join("config.toml");
             if let Some(text) = text {
                 fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
                 fs::write(&path, text).expect("write config");
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn saving_keeps_comments_on_untouched_keys() {
         let fixture = Fixture::with_file(Some(
-            "# my flock setup\nview = \"flat\" # I like it flat\n\n[notify]\n# loud please\nbell = true\n",
+            "# my lek setup\nview = \"flat\" # I like it flat\n\n[notify]\n# loud please\nbell = true\n",
         ));
         let mut config = parse(&fixture.text()).expect("parses");
         config.track_cost = true;
@@ -409,7 +409,7 @@ mod tests {
         save(&fixture.path, &config).expect("saves");
 
         let text = fixture.text();
-        assert!(text.contains("# my flock setup\n"), "{text}");
+        assert!(text.contains("# my lek setup\n"), "{text}");
         assert!(
             text.contains("view = \"flat\" # I like it flat\n"),
             "{text}"

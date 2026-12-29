@@ -45,7 +45,7 @@ pub(super) fn resolve_plan_requests(
 }
 
 /// Reads only files directly inside `<config_root>/plans`, after resolving links, so a path
-/// named in a transcript can never make flock read anything else.
+/// named in a transcript can never make lek read anything else.
 fn read_plan_file(plan_path: Option<&str>, config_root: &Path) -> Result<(String, bool), String> {
     let Some(plan_path) = plan_path else {
         return Err("no plan file in the transcript".to_owned());

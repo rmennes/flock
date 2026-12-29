@@ -101,7 +101,7 @@ mod tests {
 
     fn notification(name: &str) -> Notification {
         Notification {
-            title: "flock: x".to_owned(),
+            title: "lek: x".to_owned(),
             body: "x needs permission".to_owned(),
             name: name.to_owned(),
             state: "needs permission".to_owned(),
@@ -136,7 +136,7 @@ mod tests {
 
         let argv = delivery.argv_for(&notification("a")).expect("argv");
 
-        assert_eq!(argv[argv.len() - 2], "flock: x");
+        assert_eq!(argv[argv.len() - 2], "lek: x");
         assert_eq!(argv[argv.len() - 1], "x needs permission");
     }
 
@@ -149,10 +149,10 @@ mod tests {
 
     #[test]
     fn a_missing_program_reports_its_name() {
-        let error = run(&["flock-no-such-program".to_owned()]).expect_err("fails");
+        let error = run(&["lek-no-such-program".to_owned()]).expect_err("fails");
 
         assert!(
-            format!("{error:#}").contains("flock-no-such-program"),
+            format!("{error:#}").contains("lek-no-such-program"),
             "{error:#}"
         );
     }
@@ -208,14 +208,14 @@ mod tests {
 
     #[test]
     fn delivering_surfaces_a_command_that_does_not_exist() {
-        let delivery = delivery_running(false, "flock-no-such-program {name}");
+        let delivery = delivery_running(false, "lek-no-such-program {name}");
 
         let error = delivery
             .deliver(&notification("web"))
             .expect_err("program is missing");
 
         assert!(
-            format!("{error:#}").contains("flock-no-such-program"),
+            format!("{error:#}").contains("lek-no-such-program"),
             "{error:#}"
         );
     }
@@ -248,7 +248,7 @@ mod tests {
                 "-e",
                 "end run",
                 "--",
-                "flock: x",
+                "lek: x",
                 "x needs permission",
             ]
         );
@@ -259,9 +259,6 @@ mod tests {
     fn the_default_notifier_on_linux_passes_title_and_body_after_a_separator() {
         let argv = default_argv(&notification("web")).expect("argv");
 
-        assert_eq!(
-            argv,
-            ["notify-send", "--", "flock: x", "x needs permission"]
-        );
+        assert_eq!(argv, ["notify-send", "--", "lek: x", "x needs permission"]);
     }
 }

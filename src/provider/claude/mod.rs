@@ -55,7 +55,7 @@ pub(crate) use pricing::base_model_id;
 pub(crate) struct ClaudeProvider {
     home: Option<PathBuf>,
     config_dir_override: Option<PathBuf>,
-    /// Claude Code runs in other processes, so flock can only see this when the user exports
+    /// Claude Code runs in other processes, so lek can only see this when the user exports
     /// it to every shell.
     auto_compact_window_override: Option<u64>,
     transcripts_by_session_id: HashMap<String, TranscriptTail>,

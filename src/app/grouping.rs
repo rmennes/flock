@@ -24,7 +24,7 @@ pub struct Repository {
 }
 
 /// Resolves each working directory to its repository once, since a refresh runs every second
-/// and the repository of a directory practically never changes while flock runs.
+/// and the repository of a directory practically never changes while lek runs.
 #[derive(Debug, Default)]
 pub(super) struct RepositoryResolver {
     repositories_by_cwd: HashMap<PathBuf, Repository>,

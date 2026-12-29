@@ -54,8 +54,8 @@ impl NotificationPlanner {
     }
 
     /// Sessions already in a notifiable state on the first call are the baseline: the user
-    /// has just opened flock and can see them. A session is settled once it was notified
-    /// about, or came due while flock had focus, so each state entry notifies at most once.
+    /// has just opened lek and can see them. A session is settled once it was notified
+    /// about, or came due while lek had focus, so each state entry notifies at most once.
     pub(crate) fn plan(
         &mut self,
         sessions: &[Session],
@@ -117,7 +117,7 @@ fn notification_for(due: &[(String, NotifyState)]) -> Option<Notification> {
     if due.len() == 1 {
         let state = first_state.description();
         return Some(Notification {
-            title: format!("flock: {first_name}"),
+            title: format!("lek: {first_name}"),
             body: format!("{first_name} {state}"),
             name: first_name.clone(),
             state: state.to_owned(),
@@ -127,7 +127,7 @@ fn notification_for(due: &[(String, NotifyState)]) -> Option<Notification> {
     let names: Vec<&str> = due.iter().map(|(name, _)| name.as_str()).collect();
     let names = names.join(", ");
     Some(Notification {
-        title: format!("flock: {} sessions need you", due.len()),
+        title: format!("lek: {} sessions need you", due.len()),
         body: names.clone(),
         name: names,
         state: "need you".to_owned(),
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_notifies_while_flock_has_focus() {
+    fn nothing_notifies_while_lek_has_focus() {
         let start = Instant::now();
         let mut planner = planner();
         planner.plan(&[], start, true);
@@ -307,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_waiting_when_flock_starts_do_not_notify() {
+    fn sessions_waiting_when_lek_starts_do_not_notify() {
         let start = Instant::now();
         let mut planner = planner();
         let waiting = [session("a", Attention::NeedsPermission)];
@@ -332,7 +332,7 @@ mod tests {
             .plan(&waiting, after(start, 10), false)
             .expect("due");
 
-        assert_eq!(notification.title, "flock: 3 sessions need you");
+        assert_eq!(notification.title, "lek: 3 sessions need you");
         assert_eq!(notification.name, "a, b, c");
         assert_eq!(notification.count, 3);
     }

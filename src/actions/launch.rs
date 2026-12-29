@@ -61,7 +61,7 @@ pub(crate) fn open_in_browser_command(url: &str) -> anyhow::Result<CommandLine> 
 }
 
 /// Starts the command without a shell and without waiting for it, with no access to the
-/// terminal flock draws on.
+/// terminal lek draws on.
 pub(super) fn launch_detached(command: &CommandLine) -> anyhow::Result<()> {
     let mut child = command.spawn_with(|process| {
         process
@@ -173,12 +173,12 @@ mod tests {
     #[test]
     fn launching_a_missing_program_reports_it() {
         let error = launch_detached(&CommandLine::new(
-            "/nonexistent/flock-test-program",
+            "/nonexistent/lek-test-program",
             Vec::<String>::new(),
         ))
         .expect_err("program is missing");
 
-        assert_eq!(error.to_string(), "running /nonexistent/flock-test-program");
+        assert_eq!(error.to_string(), "running /nonexistent/lek-test-program");
     }
 
     #[test]

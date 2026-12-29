@@ -18,7 +18,7 @@ const CLAUDE_MODEL_PREFIX: &str = "claude-";
 pub(super) const MISSING: &str = "-";
 /// Costs are estimates at API list prices, never a bill.
 pub(super) const COST_PREFIX: &str = "≈$";
-/// Marks a value flock assumed because it cannot see the real one.
+/// Marks a value lek assumed because it cannot see the real one.
 pub(super) const ESTIMATE_MARKER: &str = "~";
 
 /// Token counts the way abtop prints them: `950`, `4.2k`, `340k`, `1.2M`.
@@ -409,9 +409,9 @@ mod tests {
 
     #[test]
     fn tail_truncate_keeps_the_end_and_shifts_highlights() {
-        let (shown, highlights) = tail_truncate("~/git/rmennes/flock", &[0, 14, 15], 8);
+        let (shown, highlights) = tail_truncate("~/git/rmennes/lek", &[0, 14, 15], 6);
 
-        assert_eq!(shown, "…s/flock");
+        assert_eq!(shown, "…s/lek");
         assert_eq!(highlights, [3, 4]);
     }
 
@@ -502,9 +502,9 @@ mod tests {
 
     #[test]
     fn tail_truncate_leaves_short_text_alone() {
-        let (shown, highlights) = tail_truncate("~/flock", &[2], 7);
+        let (shown, highlights) = tail_truncate("~/lek", &[2], 7);
 
-        assert_eq!(shown, "~/flock");
+        assert_eq!(shown, "~/lek");
         assert_eq!(highlights, [2]);
     }
 }

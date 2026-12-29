@@ -350,13 +350,13 @@ mod tests {
 
     #[test]
     fn matched_chars_are_styled_as_matches() {
-        let line = highlighted("flock", &[0, 1]);
+        let line = highlighted("lek", &[0, 1]);
 
         assert_eq!(
             line,
             Line::from(vec![
-                Span::styled("fl", theme::match_highlight()),
-                Span::raw("ock")
+                Span::styled("le", theme::match_highlight()),
+                Span::raw("k")
             ])
         );
     }

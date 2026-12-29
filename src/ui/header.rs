@@ -13,7 +13,7 @@ use crate::model::Session;
 use crate::named_choice::NamedChoice;
 
 const SEPARATOR: &str = " · ";
-/// A tiny V formation of birds, flock's mark.
+/// A tiny V formation of birds, lek's mark.
 pub(super) const MARK: &str = "ᵛᵥᵛ";
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
@@ -21,7 +21,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let spans = vec![
         MARK.fg(theme::ACCENT).bold(),
         " ".into(),
-        "flock".bold(),
+        "lek".bold(),
         SEPARATOR.dim(),
         format::count_noun(app.sessions().len(), "session").into(),
         SEPARATOR.dim(),
@@ -86,7 +86,7 @@ fn format_cost(total_usd: f64, bound: CostBound) -> String {
     format!("{COST_PREFIX}{total_usd:.2}{bound_marker}")
 }
 
-/// A `+` marks the sum as a lower bound when a session has used tokens at a price flock does
+/// A `+` marks the sum as a lower bound when a session has used tokens at a price lek does
 /// not know.
 pub(super) fn total_cost(sessions: &[&Session]) -> String {
     let Some(total_usd) = format::total_known_cost(sessions) else {

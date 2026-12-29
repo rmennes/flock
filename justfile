@@ -1,11 +1,11 @@
 default:
     @just --list
 
-# Run flock against the agents on this machine
+# Run lek against the agents on this machine
 run *args:
     cargo run -- {{args}}
 
-# Run flock on fictional sessions
+# Run lek on fictional sessions
 demo:
     cargo run --features demo-support --example demo
 

@@ -40,7 +40,7 @@ pub enum RequestDetail {
     PlanUnavailable {
         reason: String,
     },
-    /// Compact JSON of the input of a tool flock has no special view for.
+    /// Compact JSON of the input of a tool lek has no special view for.
     Raw(String),
 }
 

@@ -250,7 +250,7 @@ fn process_line(session: &Session) -> Line<'static> {
     )
 }
 
-/// `compact  ████░░ 57%  229k/~400k`, with `~` when flock assumed Claude Code's default.
+/// `compact  ████░░ 57%  229k/~400k`, with `~` when lek assumed Claude Code's default.
 fn compaction_line(session: &Session) -> Line<'static> {
     let mut spans = vec![label("compact")];
     let Some(context) = session.context else {

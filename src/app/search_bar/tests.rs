@@ -21,13 +21,13 @@ fn slash_opens_an_empty_search_bar() {
 
 #[test]
 fn typing_in_search_filters_live_and_selects_the_best_match() {
-    let mut app = app_with(vec![session("abtop"), session("flock"), session("folk")]);
+    let mut app = app_with(vec![session("abtop"), session("lek"), session("elk")]);
     app.handle_key(press(KeyCode::Char('/')));
 
-    type_text(&mut app, "flo");
+    type_text(&mut app, "le");
 
-    assert_eq!(visible_session_ids(&app), ["flock"]);
-    assert_eq!(selected_session_id(&app), Some("flock"));
+    assert_eq!(visible_session_ids(&app), ["lek"]);
+    assert_eq!(selected_session_id(&app), Some("lek"));
 }
 
 #[test]
@@ -53,13 +53,9 @@ fn ctrl_c_quits_while_searching() {
 
 #[test]
 fn arrows_and_ctrl_n_p_move_within_the_results() {
-    let mut app = app_with(vec![
-        session("flock-a"),
-        session("abtop"),
-        session("flock-b"),
-    ]);
+    let mut app = app_with(vec![session("lek-a"), session("abtop"), session("lek-b")]);
     app.handle_key(press(KeyCode::Char('/')));
-    type_text(&mut app, "flock");
+    type_text(&mut app, "lek");
 
     app.handle_key(press(KeyCode::Down));
     let after_down = selected_session_id(&app).map(str::to_owned);
@@ -67,38 +63,38 @@ fn arrows_and_ctrl_n_p_move_within_the_results() {
     let after_ctrl_p = selected_session_id(&app).map(str::to_owned);
     app.handle_key(ctrl('n'));
 
-    assert_eq!(after_down.as_deref(), Some("flock-b"));
-    assert_eq!(after_ctrl_p.as_deref(), Some("flock-a"));
-    assert_eq!(selected_session_id(&app), Some("flock-b"));
+    assert_eq!(after_down.as_deref(), Some("lek-b"));
+    assert_eq!(after_ctrl_p.as_deref(), Some("lek-a"));
+    assert_eq!(selected_session_id(&app), Some("lek-b"));
 }
 
 #[test]
 fn esc_clears_the_search_and_keeps_the_selected_session() {
-    let mut app = app_with(vec![session("abtop"), session("flock")]);
+    let mut app = app_with(vec![session("abtop"), session("lek")]);
     app.handle_key(press(KeyCode::Char('/')));
-    type_text(&mut app, "flock");
+    type_text(&mut app, "lek");
 
     app.handle_key(press(KeyCode::Esc));
 
     assert!(app.search_query().is_none());
-    assert_eq!(visible_session_ids(&app), ["abtop", "flock"]);
-    assert_eq!(selected_session_id(&app), Some("flock"));
+    assert_eq!(visible_session_ids(&app), ["abtop", "lek"]);
+    assert_eq!(selected_session_id(&app), Some("lek"));
 }
 
 #[test]
 fn refresh_reruns_the_search_and_keeps_the_selection_by_session() {
     let mut app = app_with_refreshes(vec![
-        vec![session("flock-a"), session("flock-b")],
-        vec![session("flock-new"), session("flock-b"), session("flock-a")],
+        vec![session("lek-a"), session("lek-b")],
+        vec![session("lek-new"), session("lek-b"), session("lek-a")],
     ]);
     app.handle_key(press(KeyCode::Char('/')));
-    type_text(&mut app, "flock");
+    type_text(&mut app, "lek");
     app.handle_key(press(KeyCode::Down));
 
     app.refresh();
 
     assert_eq!(visible_session_ids(&app).len(), 3);
-    assert_eq!(selected_session_id(&app), Some("flock-b"));
+    assert_eq!(selected_session_id(&app), Some("lek-b"));
 }
 
 #[test]
@@ -107,12 +103,12 @@ fn enter_in_search_requests_a_jump_and_closes_the_bar() {
         session("abtop"),
         Session {
             location: Location::Tmux { pane: "%4".into() },
-            cwd: "/work/flock".into(),
-            ..session("flock")
+            cwd: "/work/lek".into(),
+            ..session("lek")
         },
     ]);
     app.handle_key(press(KeyCode::Char('/')));
-    type_text(&mut app, "flock");
+    type_text(&mut app, "lek");
 
     app.handle_key(press(KeyCode::Enter));
 
@@ -121,10 +117,10 @@ fn enter_in_search_requests_a_jump_and_closes_the_bar() {
         app.take_jump_request(),
         Some(JumpRequest {
             location: Location::Tmux { pane: "%4".into() },
-            cwd: "/work/flock".into(),
+            cwd: "/work/lek".into(),
         })
     );
-    assert_eq!(selected_session_id(&app), Some("flock"));
+    assert_eq!(selected_session_id(&app), Some("lek"));
 }
 
 #[test]
@@ -145,16 +141,16 @@ fn search_keeps_the_group_header_and_selects_the_matching_session() {
         ViewMode::Project,
         vec![
             in_project("alpha", session("abtop")),
-            in_project("beta", session("flock")),
+            in_project("beta", session("lek")),
         ],
     );
     app.handle_key(press(KeyCode::Char('-')));
     app.handle_key(press(KeyCode::Char('/')));
 
-    type_text(&mut app, "flock");
+    type_text(&mut app, "lek");
 
-    assert_eq!(row_labels(&app), ["group:beta", "session:flock"]);
-    assert_eq!(selected_label(&app), "session:flock");
+    assert_eq!(row_labels(&app), ["group:beta", "session:lek"]);
+    assert_eq!(selected_label(&app), "session:lek");
 }
 
 #[test]

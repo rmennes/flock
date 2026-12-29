@@ -189,7 +189,7 @@ impl App {
         self
     }
 
-    /// Quits once a jump succeeds, for running flock as a popup.
+    /// Quits once a jump succeeds, for running lek as a popup.
     pub fn exit_on_jump(mut self) -> Self {
         self.should_exit_on_jump = true;
         self
