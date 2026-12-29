@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/rmennes/flock/compare/v0.8.0...v0.9.0) - 2026-12-29
+
+### Added
+
+- jump to Ghostty, VS Code, Cursor, Zellij, kitty and WezTerm ([#92](https://github.com/rmennes/flock/pull/92))
+
+### Other
+
+- raise the minimum Rust version to 1.95 and check it in CI ([#91](https://github.com/rmennes/flock/pull/91))
+- drop prebuilt binaries for Intel Macs ([#89](https://github.com/rmennes/flock/pull/89))
+
 ## [0.8.0](https://github.com/rmennes/flock/compare/v0.7.0...v0.8.0) - 2026-12-25
 
 ### Added
