@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::jump;
 use crate::model::Location;
 
 /// A header in the project or host view; sessions with the same key share it.
@@ -117,12 +118,22 @@ pub(super) fn host_of(location: &Location) -> Group {
             format!("cmux {workspace_id}"),
         ),
         Location::Tmux { .. } => ("tmux".to_owned(), "tmux".to_owned()),
+        Location::Zellij { session, .. } => {
+            (format!("zellij:{session}"), format!("Zellij {session}"))
+        }
         Location::JetBrains { bundle_id } => (format!("app:{bundle_id}"), bundle_id.clone()),
+        Location::VsCode { bundle_id } => (
+            format!("app:{bundle_id}"),
+            jump::editor_name(bundle_id).to_owned(),
+        ),
         Location::App { bundle_id, name } => (
             format!("app:{bundle_id}"),
             name.clone().unwrap_or_else(|| bundle_id.clone()),
         ),
         Location::ITerm { .. } => ("iterm".to_owned(), "iTerm".to_owned()),
+        Location::Ghostty { .. } => ("ghostty".to_owned(), "Ghostty".to_owned()),
+        Location::Kitty { .. } => ("kitty".to_owned(), "kitty".to_owned()),
+        Location::WezTerm { .. } => ("wezterm".to_owned(), "WezTerm".to_owned()),
         Location::Unknown => ("unknown".to_owned(), "Unknown".to_owned()),
     };
     Group {
@@ -259,6 +270,16 @@ mod tests {
             host_of(&Location::Tmux { pane: "%2".into() })
         );
         assert_eq!(host_of(&Location::Unknown).label, "Unknown");
+    }
+
+    #[test]
+    fn host_of_an_editor_is_labelled_by_name_and_keyed_by_bundle_id() {
+        let cursor = host_of(&Location::VsCode {
+            bundle_id: "com.todesktop.230313mzl4w4u92".into(),
+        });
+
+        assert_eq!(cursor.label, "Cursor");
+        assert_eq!(cursor.key, "host:app:com.todesktop.230313mzl4w4u92");
     }
 
     #[test]

@@ -55,7 +55,7 @@ mod tests {
         }
 
         fn controlling_tty(&mut self, _pid: u32) -> anyhow::Result<Option<String>> {
-            Ok(None)
+            Ok(Some("/dev/ttys001".into()))
         }
 
         fn application_name(&mut self, _bundle_id: &str) -> Option<String> {

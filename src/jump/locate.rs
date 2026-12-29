@@ -4,12 +4,20 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
+use super::ghostty;
+use super::kitty;
+use super::vscode;
+use super::wezterm;
+use super::zellij;
 use crate::command_line::CommandLine;
 use crate::model::Location;
 
-const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
+pub(super) const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
+/// `TERM` values a terminal sets itself, so its `TERM_PROGRAM` was inherited.
+pub(super) const TERMS_OF_OTHER_TERMINALS: [&str; 2] = ["xterm-kitty", "alacritty"];
 const JETBRAINS_BUNDLE_PREFIX: &str = "com.jetbrains.";
 const ITERM_TERM_PROGRAM: &str = "iTerm.app";
+const GHOSTTY_TERM_PROGRAM: &str = "ghostty";
 const MAX_ANCESTOR_DEPTH: usize = 64;
 const BUNDLE_NAME_KEYS: [&str; 2] = ["CFBundleDisplayName", "CFBundleName"];
 
@@ -91,25 +99,98 @@ pub(super) fn classify(
     environment: &Environment,
     controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<Location> {
+    // An editor started with `code` from a multiplexer passes its pane variables on, and keys
+    // sent there would reach the wrong pane. tmux, Rex and cmux replace TERM_PROGRAM when
+    // they run inside the editor's terminal. Zellij does not, so it resolves to the editor.
+    if let Some(editor_bundle_id) = vscode::terminal_bundle_id(environment) {
+        // Without a terminal the markers were inherited from an app started in the editor.
+        if controlling_tty()?.is_some() {
+            return Ok(Location::VsCode {
+                bundle_id: editor_bundle_id.to_string(),
+            });
+        }
+        return hosting_app_location(environment, || Ok(None));
+    }
     // A pane started from an IDE terminal or iTerm2 carries that host's markers too,
     // so the multiplexers win.
     if let Some(location) = multiplexer_location(environment) {
-        return Ok(location);
+        // Apps started from a pane inherit its markers, but the agents they host
+        // themselves have no terminal.
+        return match controlling_tty()? {
+            Some(_) => Ok(location),
+            None => hosting_app_location(environment, || Ok(None)),
+        };
     }
+    hosting_app_location(environment, controlling_tty)
+}
+
+fn hosting_app_location(
+    environment: &Environment,
+    controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Location> {
     let bundle_id = environment.get("__CFBundleIdentifier");
     if environment.get("TERMINAL_EMULATOR") == Some(JETBRAINS_TERMINAL)
         && let Some(bundle_id) = bundle_id
+        && !is_inside_another_terminal(environment, bundle_id)
     {
         return Ok(Location::JetBrains {
             bundle_id: bundle_id.to_string(),
         });
     }
-    if environment.get("TERM_PROGRAM") == Some(ITERM_TERM_PROGRAM)
+    if let Some(marker) = terminal_marker(environment, bundle_id)
         && let Some(tty) = controlling_tty()?
+        && let Some(location) = marker.into_location(tty)
     {
-        return Ok(Location::ITerm { tty });
+        return Ok(location);
     }
     Ok(bundle_id.map_or(Location::Unknown, app_location))
+}
+
+/// A terminal or editor started from a JetBrains terminal keeps its TERMINAL_EMULATOR.
+fn is_inside_another_terminal(environment: &Environment, bundle_id: &str) -> bool {
+    kitty::location(environment).is_some()
+        || [ghostty::BUNDLE_ID, wezterm::BUNDLE_ID].contains(&bundle_id)
+        || vscode::is_editor(bundle_id)
+}
+
+/// A terminal the markers name, which only counts once the process has a controlling TTY.
+enum TerminalMarker<'a> {
+    Kitty(Location),
+    ITerm,
+    Ghostty,
+    WezTerm(&'a Environment),
+}
+
+impl TerminalMarker<'_> {
+    /// `None` when the other markers show the terminal's variables were only inherited.
+    fn into_location(self, tty: String) -> Option<Location> {
+        match self {
+            Self::WezTerm(environment) => wezterm::location(environment, tty),
+            Self::Kitty(location) => Some(location),
+            Self::ITerm => Some(Location::ITerm { tty }),
+            Self::Ghostty => Some(Location::Ghostty { tty }),
+        }
+    }
+}
+
+fn terminal_marker<'a>(
+    environment: &'a Environment,
+    bundle_id: Option<&str>,
+) -> Option<TerminalMarker<'a>> {
+    // A kitty started from another terminal inherits its TERM_PROGRAM, so kitty goes first.
+    if let Some(location) = kitty::location(environment) {
+        return Some(TerminalMarker::Kitty(location));
+    }
+    match environment.get("TERM_PROGRAM")? {
+        ITERM_TERM_PROGRAM => Some(TerminalMarker::ITerm),
+        // Apps started from a Ghostty shell inherit TERM_PROGRAM, so the bundle has to
+        // be Ghostty's too.
+        GHOSTTY_TERM_PROGRAM if bundle_id == Some(ghostty::BUNDLE_ID) => {
+            Some(TerminalMarker::Ghostty)
+        }
+        wezterm::TERM_PROGRAM => Some(TerminalMarker::WezTerm(environment)),
+        _ => None,
+    }
 }
 
 fn multiplexer_location(environment: &Environment) -> Option<Location> {
@@ -123,19 +204,27 @@ fn multiplexer_location(environment: &Environment) -> Option<Location> {
             workspace_id: workspace_id.to_string(),
         });
     }
-    let pane = environment
+    if let Some(pane) = environment
         .get("TMUX_PANE")
-        .filter(|_| environment.get("TMUX").is_some())?;
-    Some(Location::Tmux {
-        pane: pane.to_string(),
-    })
+        .filter(|_| environment.get("TMUX").is_some())
+    {
+        return Some(Location::Tmux {
+            pane: pane.to_string(),
+        });
+    }
+    zellij::location(environment)
 }
 
-/// Agents hosted inside a JetBrains IDE, such as its Claude plugin, belong to a
+/// Agents hosted inside an IDE, such as its Claude plugin or extension, belong to a
 /// project window just like the IDE's terminal does.
 fn app_location(bundle_id: &str) -> Location {
     if bundle_id.starts_with(JETBRAINS_BUNDLE_PREFIX) {
         return Location::JetBrains {
+            bundle_id: bundle_id.to_string(),
+        };
+    }
+    if vscode::is_editor(bundle_id) {
+        return Location::VsCode {
             bundle_id: bundle_id.to_string(),
         };
     }
@@ -145,10 +234,11 @@ fn app_location(bundle_id: &str) -> Location {
     }
 }
 
-/// Turns `ps -o tty=` output into a device path; `??` means no controlling terminal.
+/// Turns `ps -o tty=` output into a device path. Without a controlling terminal macOS
+/// prints `??` and Linux `?`.
 pub(super) fn parse_tty(ps_output: &str) -> Option<String> {
     let tty = ps_output.trim();
-    if tty.is_empty() || tty == "??" {
+    if tty.is_empty() || tty == "??" || tty == "?" {
         return None;
     }
     Some(format!("/dev/{tty}"))
@@ -300,7 +390,7 @@ mod tests {
                 "REX_BLOCK=block:01a2",
                 "REX_SESSION=session:01a1",
             ],
-            no_tty,
+            tty("/dev/ttys001"),
         );
 
         assert_eq!(
@@ -319,7 +409,7 @@ mod tests {
                 "TERMINAL_EMULATOR=JetBrains-JediTerm",
                 "__CFBundleIdentifier=com.jetbrains.goland",
             ],
-            no_tty,
+            tty("/dev/ttys001"),
         );
 
         assert!(matches!(location, Location::Rex { .. }));
@@ -333,7 +423,7 @@ mod tests {
                 "TMUX=/tmp/tmux-501/default,1,0",
                 "TMUX_PANE=%3",
             ],
-            no_tty,
+            tty("/dev/ttys001"),
         );
 
         assert_eq!(
@@ -363,6 +453,62 @@ mod tests {
         assert_eq!(
             classify_markers(&["TMUX_PANE=%3"], no_tty),
             Location::Unknown
+        );
+    }
+
+    const ZELLIJ_MARKERS: [&str; 3] = ["ZELLIJ=0", "ZELLIJ_SESSION_NAME=work", "ZELLIJ_PANE_ID=3"];
+
+    #[test]
+    fn classify_prefers_the_zellij_pane_over_the_hosting_terminal() {
+        let markers = [&ZELLIJ_MARKERS[..], &["TERM_PROGRAM=iTerm.app"]].concat();
+
+        let location = classify_markers(&markers, tty("/dev/ttys001"));
+
+        assert!(matches!(location, Location::Zellij { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_the_zellij_pane_over_inherited_kitty_markers() {
+        let markers = [
+            &ZELLIJ_MARKERS[..],
+            &["TERM=xterm-kitty", "KITTY_WINDOW_ID=1"],
+        ]
+        .concat();
+
+        let location = classify_markers(&markers, tty("/dev/ttys001"));
+
+        assert!(matches!(location, Location::Zellij { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_tmux_over_zellij() {
+        let markers = [
+            &ZELLIJ_MARKERS[..],
+            &["TMUX=/tmp/tmux-501/default,1,0", "TMUX_PANE=%3"],
+        ]
+        .concat();
+
+        let location = classify_markers(&markers, tty("/dev/ttys001"));
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
+    }
+
+    #[test]
+    fn classify_ignores_zellij_markers_leaked_into_an_app_hosted_agent() {
+        let markers = [
+            &ZELLIJ_MARKERS[..],
+            &["__CFBundleIdentifier=com.anthropic.claudefordesktop"],
+        ]
+        .concat();
+
+        let location = classify_markers(&markers, no_tty);
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.anthropic.claudefordesktop".into(),
+                name: None
+            }
         );
     }
 
@@ -414,6 +560,61 @@ mod tests {
         );
     }
 
+    const WEZTERM_MARKERS: [&str; 3] = [
+        "TERM_PROGRAM=WezTerm",
+        "WEZTERM_PANE=3",
+        "__CFBundleIdentifier=com.github.wez.wezterm",
+    ];
+
+    #[test]
+    fn classify_reads_the_wezterm_pane() {
+        let location = classify_markers(&WEZTERM_MARKERS, tty("/dev/ttys004"));
+
+        assert!(matches!(
+            location,
+            Location::WezTerm { pane_id: 3, tty, .. } if tty == "/dev/ttys004"
+        ));
+    }
+
+    #[test]
+    fn classify_does_not_give_wezterm_a_session_without_a_terminal() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=WezTerm",
+                "WEZTERM_PANE=3",
+                "__CFBundleIdentifier=com.anthropic.claudefordesktop",
+            ],
+            no_tty,
+        );
+
+        assert!(matches!(location, Location::App { .. }));
+    }
+
+    #[test]
+    fn classify_ignores_a_wezterm_pane_leaked_into_another_terminal() {
+        let location = classify_markers(
+            &["TERM_PROGRAM=vscode", "WEZTERM_PANE=3"],
+            tty("/dev/ttys004"),
+        );
+
+        assert_eq!(location, Location::Unknown);
+    }
+
+    #[test]
+    fn classify_prefers_the_tmux_pane_over_wezterm() {
+        let location = classify_markers(
+            &[
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+                "TERM_PROGRAM=WezTerm",
+                "WEZTERM_PANE=3",
+            ],
+            tty("/dev/ttys004"),
+        );
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
+    }
+
     #[test]
     fn classify_falls_back_to_the_app_when_iterm_has_no_tty() {
         let location = classify_markers(
@@ -433,6 +634,140 @@ mod tests {
         );
     }
 
+    const GHOSTTY_MARKERS: [&str; 2] = [
+        "TERM_PROGRAM=ghostty",
+        "__CFBundleIdentifier=com.mitchellh.ghostty",
+    ];
+
+    #[test]
+    fn classify_reads_the_ghostty_tty() {
+        let location = classify_markers(&GHOSTTY_MARKERS, tty("/dev/ttys007"));
+
+        assert_eq!(
+            location,
+            Location::Ghostty {
+                tty: "/dev/ttys007".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_falls_back_to_the_app_when_ghostty_has_no_tty() {
+        let location = classify_markers(&GHOSTTY_MARKERS, no_tty);
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.mitchellh.ghostty".into(),
+                name: None
+            }
+        );
+    }
+
+    #[test]
+    fn classify_ignores_a_ghostty_marker_leaked_into_another_app() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=ghostty",
+                "__CFBundleIdentifier=com.example.editor",
+            ],
+            tty("/dev/ttys007"),
+        );
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.example.editor".into(),
+                name: None
+            }
+        );
+    }
+
+    #[test]
+    fn classify_does_not_treat_a_forwarded_ghostty_marker_as_ghostty() {
+        let location = classify_markers(&["TERM_PROGRAM=ghostty"], tty("/dev/ttys007"));
+
+        assert_eq!(location, Location::Unknown);
+    }
+
+    #[test]
+    fn classify_prefers_tmux_over_the_hosting_ghostty() {
+        let location = classify_markers(
+            &[
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+                "TERM_PROGRAM=ghostty",
+                "__CFBundleIdentifier=com.mitchellh.ghostty",
+            ],
+            tty("/dev/ttys001"),
+        );
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
+    }
+
+    #[test]
+    fn classify_does_not_give_a_multiplexer_a_session_without_a_terminal() {
+        let location = classify_markers(
+            &[
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+                "__CFBundleIdentifier=com.microsoft.VSCode",
+            ],
+            no_tty,
+        );
+
+        assert_eq!(
+            location,
+            Location::VsCode {
+                bundle_id: "com.microsoft.VSCode".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_reads_kitty_launched_from_an_editor_terminal() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=vscode",
+                "__CFBundleIdentifier=com.microsoft.VSCode",
+                "TERM=xterm-kitty",
+                "KITTY_WINDOW_ID=2",
+            ],
+            tty("/dev/ttys003"),
+        );
+
+        assert!(matches!(location, Location::Kitty { .. }), "{location:?}");
+    }
+
+    #[test]
+    fn classify_reads_kitty_launched_from_a_jetbrains_terminal() {
+        let location = classify_markers(
+            &[
+                "TERMINAL_EMULATOR=JetBrains-JediTerm",
+                "__CFBundleIdentifier=com.jetbrains.goland",
+                "TERM=xterm-kitty",
+                "KITTY_WINDOW_ID=2",
+            ],
+            tty("/dev/ttys003"),
+        );
+
+        assert!(matches!(location, Location::Kitty { .. }), "{location:?}");
+    }
+
+    #[test]
+    fn classify_reads_ghostty_launched_from_a_jetbrains_terminal() {
+        let location = classify_markers(
+            &[
+                "TERMINAL_EMULATOR=JetBrains-JediTerm",
+                "TERM_PROGRAM=ghostty",
+                "__CFBundleIdentifier=com.mitchellh.ghostty",
+            ],
+            tty("/dev/ttys003"),
+        );
+
+        assert!(matches!(location, Location::Ghostty { .. }), "{location:?}");
+    }
+
     #[test]
     fn classify_reports_a_failed_tty_lookup() {
         let result = classify(&environment(&["TERM_PROGRAM=iTerm.app"]), || {
@@ -440,6 +775,44 @@ mod tests {
         });
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn classify_reads_the_kitty_window() {
+        let location = classify_markers(
+            &["TERM=xterm-kitty", "KITTY_WINDOW_ID=7"],
+            tty("/dev/pts/3"),
+        );
+
+        assert!(matches!(location, Location::Kitty { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_kitty_over_the_iterm_that_launched_it() {
+        let location = classify_markers(
+            &[
+                "TERM=xterm-kitty",
+                "KITTY_WINDOW_ID=7",
+                "TERM_PROGRAM=iTerm.app",
+            ],
+            tty("/dev/ttys007"),
+        );
+
+        assert!(matches!(location, Location::Kitty { .. }));
+    }
+
+    #[test]
+    fn classify_does_not_give_an_app_launched_from_kitty_to_kitty() {
+        let location = classify_markers(
+            &[
+                "TERM=xterm-kitty",
+                "KITTY_WINDOW_ID=7",
+                "__CFBundleIdentifier=com.anthropic.claudefordesktop",
+            ],
+            no_tty,
+        );
+
+        assert!(matches!(location, Location::App { .. }));
     }
 
     #[test]
@@ -474,7 +847,13 @@ mod tests {
     #[test]
     fn parse_tty_without_a_controlling_terminal_is_none() {
         assert_eq!(parse_tty("??\n"), None);
+        assert_eq!(parse_tty("?\n"), None);
         assert_eq!(parse_tty(""), None);
+    }
+
+    #[test]
+    fn parse_tty_treats_the_linux_placeholder_as_no_terminal() {
+        assert_eq!(parse_tty("?\n"), None);
     }
 
     #[derive(Default)]
@@ -507,7 +886,7 @@ mod tests {
         }
 
         fn controlling_tty(&mut self, _pid: u32) -> anyhow::Result<Option<String>> {
-            Ok(None)
+            Ok(Some("/dev/ttys001".into()))
         }
 
         fn application_name(&mut self, bundle_id: &str) -> Option<String> {

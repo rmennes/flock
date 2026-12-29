@@ -17,7 +17,7 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 
 - **Waiting is known, not guessed.** flock reads the status Claude Code records for each session, so a permission prompt never looks like a long build. When that status is missing, flock falls back to transcript heuristics and marks the result as a guess.
 - **Search.** Fuzzy search over session names, titles, directories, branches and prompts.
-- **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, JetBrains IDEs and desktop apps.
+- **Jump.** Enter brings the agent's window to the front: Rex, tmux, Zellij, cmux, iTerm2, Ghostty, kitty, WezTerm, JetBrains IDEs, VS Code, Cursor and desktop apps.
 - **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
 - **Views.** A flat list, a subagent tree, or sessions grouped by project or by host. Select a subagent in the tree to read its chat: the prompt it was given, its replies and its tool calls, in the detail panel or, with `tab`, the full detail view.
 - **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill, the small file of your pins and nicknames when you set one, if you turn on `track_unread` the small file of what you have seen, and, only if you turn on `[actions] allow_from_dashboard`, answering a permission prompt.
@@ -30,9 +30,43 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 
 ## Requirements
 
-- macOS or Linux. Jumping to a tmux pane works on both. The Rex and cmux jumps focus the pane through their own CLIs, and on macOS then bring the app forward with `open`, so they work on Linux too. iTerm2, JetBrains and desktop-app jumps are macOS only.
+- macOS or Linux. Which jumps work where is listed under [supported terminals and editors](#supported-terminals-and-editors).
 - Claude Code.
 - Rust 1.95 or newer to build from source.
+
+## Supported terminals and editors
+
+| Where the agent runs | Enter lands on | macOS | Linux | Needs |
+|---|---|---|---|---|
+| Rex | the pane | yes | yes | |
+| cmux | the workspace | yes | yes | |
+| tmux | the pane | yes | yes | |
+| Zellij | the pane | yes | yes | Zellij 0.44.1 or newer |
+| kitty | the window | yes | yes | kitty 0.27 or newer with [remote control](#kitty-remote-control) |
+| WezTerm | the pane | yes | yes | WezTerm 20230408 or newer |
+| iTerm2 | the tab | yes | no | |
+| Ghostty | the tab | yes | no | Ghostty 1.4 or newer with AppleScript left on (the default) |
+| JetBrains IDEs | the project window | yes | no | |
+| VS Code, Cursor | the project window | yes | no | |
+| Other desktop apps | the app | yes | no | |
+
+- **WezTerm:** on Linux, and between several WezTerm windows or workspaces, you switch to the window yourself.
+- **Zellij:** from outside Zellij on macOS, the jump also brings forward the app the session was started from. Inside a VS Code or Cursor terminal, the jump goes to the editor window.
+- **VS Code and Cursor:** the project folder is the nearest `.vscode` or `.git` above the agent's directory. It is a guess: if it is not the folder you have open, it opens in a new window and your other windows are left alone.
+
+### kitty remote control
+
+The narrowest setup allows nothing but focusing windows without asking you. Add it to `kitty.conf` and restart kitty:
+
+```conf
+allow_remote_control password
+remote_control_password "" focus-window
+listen_on unix:/tmp/kitty
+```
+
+This is not a hard limit on other actions: as always in password mode, a program that sends a password kitty does not know, even one on a remote machine writing to a kitty terminal, makes kitty ask you whether to allow it.
+
+If you already use `allow_remote_control yes`, `socket` or `socket-only` with `listen_on`, that works as it is. With `allow_remote_control password` you need the `remote_control_password ""` line, even if you have named passwords. flock never sends a remote-control password, and it recognises kitty by the default `term xterm-kitty`.
 
 ## Install
 
@@ -61,7 +95,7 @@ just install    # or: cargo install --path .
 ```sh
 flock                   # open the dashboard
 flock --view project    # start in a view: flat, tree, project or host
-flock --exit-on-jump    # quit after jumping, for running flock as a popup
+flock --exit-on-jump    # quit after jumping, for running flock as a popup; stays open to show why a tab was missed
 flock --json            # print the current sessions as JSON and exit
 ```
 

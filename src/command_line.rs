@@ -10,6 +10,8 @@ use anyhow::{Context, bail};
 pub struct CommandLine {
     pub program: String,
     pub args: Vec<String>,
+    /// Variables set on top of the inherited environment.
+    pub env: Vec<(String, String)>,
 }
 
 impl CommandLine {
@@ -21,7 +23,13 @@ impl CommandLine {
         Self {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
+            env: Vec::new(),
         }
+    }
+
+    pub fn with_env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((name.into(), value.into()));
+        self
     }
 
     /// Runs the command to completion, failing when it exits non-zero.
@@ -59,6 +67,7 @@ impl CommandLine {
     fn std_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args);
+        command.envs(self.env.iter().map(|(name, value)| (name, value)));
         command
     }
 
@@ -156,6 +165,16 @@ mod tests {
             .expect("command succeeds");
 
         assert_eq!(output, "FOUND\n");
+    }
+
+    #[test]
+    fn added_variables_reach_the_command() {
+        let output = CommandLine::new("sh", ["-c", "echo \"$FLOCK_TEST_SOCKET\""])
+            .with_env("FLOCK_TEST_SOCKET", "/run/a=b")
+            .run_for_stdout()
+            .expect("command succeeds");
+
+        assert_eq!(output, "/run/a=b\n");
     }
 
     #[test]

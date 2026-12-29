@@ -2,13 +2,18 @@
 
 mod cmux;
 mod command;
+mod ghostty;
 mod iterm;
 mod jetbrains;
+mod kitty;
 mod locate;
 mod plan_dialog;
 mod prompt_key;
 mod rex;
 mod tmux;
+mod vscode;
+mod wezterm;
+mod zellij;
 
 use std::path::Path;
 
@@ -19,17 +24,20 @@ pub(crate) use locate::Environment;
 pub(crate) use locate::{LiveProcessTable, ProcessTable, locate_in};
 pub(crate) use plan_dialog::PlanChoice;
 pub(crate) use prompt_key::{PromptKey, approve_plan, cancel_plan, send_prompt_key};
+pub(crate) use vscode::editor_name;
 
 use crate::model::Location;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JumpOutcome {
     /// The agent's own pane, tab or project window is in front.
     Focused,
-    /// The agent's pane has focus, but its tab may be hidden until the user acts on the hint.
+    /// A window came forward, and the hint says what the user may still have to check or do.
     FocusedWithHint(&'static str),
     /// Only the hosting app came forward; its windows are as the user left them.
     AppActivated,
+    /// The exact window could not be reached, so only the hosting app came forward.
+    AppActivatedBecause(String),
 }
 
 /// Brings `location` to the front. `cwd` is the agent's working directory, which
@@ -39,8 +47,30 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
         Location::Rex { block_id } => return rex::focus(block_id),
         Location::Cmux { workspace_id } => cmux::focus(workspace_id)?,
         Location::Tmux { pane } => tmux::focus(pane)?,
+        Location::Zellij {
+            session,
+            pane_id,
+            host_bundle_id,
+        } => {
+            return zellij::focus(zellij::Target {
+                session,
+                pane_id,
+                host_bundle_id: host_bundle_id.as_deref(),
+            });
+        }
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),
+        Location::VsCode { bundle_id } => return vscode::focus(bundle_id, cwd),
         Location::ITerm { tty } => iterm::focus(tty)?,
+        Location::Ghostty { tty } => return ghostty::focus(tty),
+        Location::Kitty {
+            window_id,
+            listen_on,
+        } => return kitty::focus(window_id, listen_on.as_deref()),
+        Location::WezTerm {
+            pane_id,
+            socket,
+            tty,
+        } => return wezterm::focus(*pane_id, tty, socket.as_deref()),
         Location::App { bundle_id, .. } => {
             command::activate_app(bundle_id).run_and_wait()?;
             return Ok(JumpOutcome::AppActivated);
