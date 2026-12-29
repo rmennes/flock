@@ -326,6 +326,11 @@ pub enum Location {
     Ghostty {
         tty: String,
     },
+    Kitty {
+        window_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        listen_on: Option<String>,
+    },
     App {
         bundle_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +349,7 @@ impl Location {
             | Location::JetBrains { .. }
             | Location::ITerm { .. }
             | Location::Ghostty { .. }
+            | Location::Kitty { .. }
             | Location::App { .. }
             | Location::Unknown => false,
         }

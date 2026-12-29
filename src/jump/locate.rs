@@ -5,6 +5,7 @@ use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::ghostty;
+use super::kitty;
 use super::zellij;
 use crate::command_line::CommandLine;
 use crate::model::Location;
@@ -122,22 +123,45 @@ fn hosting_app_location(
             bundle_id: bundle_id.to_string(),
         });
     }
-    match environment.get("TERM_PROGRAM") {
-        Some(ITERM_TERM_PROGRAM) => {
-            if let Some(tty) = controlling_tty()? {
-                return Ok(Location::ITerm { tty });
-            }
-        }
-        // Apps started from a Ghostty shell inherit TERM_PROGRAM, so the bundle has to
-        // be Ghostty's too.
-        Some(GHOSTTY_TERM_PROGRAM) if bundle_id == Some(ghostty::BUNDLE_ID) => {
-            if let Some(tty) = controlling_tty()? {
-                return Ok(Location::Ghostty { tty });
-            }
-        }
-        _ => {}
+    if let Some(marker) = terminal_marker(environment, bundle_id)
+        && let Some(tty) = controlling_tty()?
+    {
+        return Ok(marker.into_location(tty));
     }
     Ok(bundle_id.map_or(Location::Unknown, app_location))
+}
+
+/// A terminal the markers name, which only counts once the process has a controlling TTY.
+enum TerminalMarker {
+    Kitty(Location),
+    ITerm,
+    Ghostty,
+}
+
+impl TerminalMarker {
+    fn into_location(self, tty: String) -> Location {
+        match self {
+            Self::Kitty(location) => location,
+            Self::ITerm => Location::ITerm { tty },
+            Self::Ghostty => Location::Ghostty { tty },
+        }
+    }
+}
+
+fn terminal_marker(environment: &Environment, bundle_id: Option<&str>) -> Option<TerminalMarker> {
+    // A kitty started from another terminal inherits its TERM_PROGRAM, so kitty goes first.
+    if let Some(location) = kitty::location(environment) {
+        return Some(TerminalMarker::Kitty(location));
+    }
+    match environment.get("TERM_PROGRAM")? {
+        ITERM_TERM_PROGRAM => Some(TerminalMarker::ITerm),
+        // Apps started from a Ghostty shell inherit TERM_PROGRAM, so the bundle has to
+        // be Ghostty's too.
+        GHOSTTY_TERM_PROGRAM if bundle_id == Some(ghostty::BUNDLE_ID) => {
+            Some(TerminalMarker::Ghostty)
+        }
+        _ => None,
+    }
 }
 
 fn multiplexer_location(environment: &Environment) -> Option<Location> {
@@ -596,6 +620,44 @@ mod tests {
         });
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn classify_reads_the_kitty_window() {
+        let location = classify_markers(
+            &["TERM=xterm-kitty", "KITTY_WINDOW_ID=7"],
+            tty("/dev/pts/3"),
+        );
+
+        assert!(matches!(location, Location::Kitty { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_kitty_over_the_iterm_that_launched_it() {
+        let location = classify_markers(
+            &[
+                "TERM=xterm-kitty",
+                "KITTY_WINDOW_ID=7",
+                "TERM_PROGRAM=iTerm.app",
+            ],
+            tty("/dev/ttys007"),
+        );
+
+        assert!(matches!(location, Location::Kitty { .. }));
+    }
+
+    #[test]
+    fn classify_does_not_give_an_app_launched_from_kitty_to_kitty() {
+        let location = classify_markers(
+            &[
+                "TERM=xterm-kitty",
+                "KITTY_WINDOW_ID=7",
+                "__CFBundleIdentifier=com.anthropic.claudefordesktop",
+            ],
+            no_tty,
+        );
+
+        assert!(matches!(location, Location::App { .. }));
     }
 
     #[test]
