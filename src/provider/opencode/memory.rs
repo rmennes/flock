@@ -12,6 +12,8 @@ pub(super) struct Sighting {
     pub(super) able_to_show: Vec<SessionProcess>,
     /// The windows that name the session or are in its directory.
     pub(super) neighbours: Vec<SessionProcess>,
+    /// The end of the latest turn of any session in its directory.
+    pub(super) latest_turn_nearby: Option<EpochMillis>,
 }
 
 pub(super) struct Pairing {
@@ -64,14 +66,17 @@ impl PairingMemory {
     }
 
     /// Whether to keep the row of a session that lost its claim when a window closed: claims
-    /// move between windows then, so a window still open may well be showing it.
+    /// move between windows then, so a window still open may well be showing it. A turn
+    /// finished nearby since is a window moving on, as it would be without the close.
     pub(super) fn is_held(
         &self,
         session: &ServerSession,
         open_windows: &[&SessionProcess],
+        latest_turn_nearby: Option<EpochMillis>,
     ) -> bool {
         self.of(session).is_some_and(|pairing| {
-            pairing.has_lost_a_neighbour(open_windows)
+            pairing.noted.latest_turn_nearby == latest_turn_nearby
+                && pairing.has_lost_a_neighbour(open_windows)
                 && open_windows
                     .iter()
                     .any(|window| pairing.was_able_to_show(window))

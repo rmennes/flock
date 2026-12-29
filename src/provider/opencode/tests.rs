@@ -685,3 +685,16 @@ fn closing_a_window_removes_no_row_further_down_the_chain_of_claims() {
     assert_eq!(ids(&watched.refresh()), ["a", "b", "c"]);
     assert_eq!(ids(&watched.refresh()), ["a", "b", "c"]);
 }
+
+#[test]
+fn a_held_row_ends_when_the_window_finishes_a_turn_in_another_session() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
+    watched.open(started_after_the_turn(window(8, &[])));
+    watched.refresh();
+    watched.close(8);
+    watched.refresh();
+
+    watched.set_sessions(vec![finished("a", 5), finished("b", 6)]);
+
+    assert_eq!(ids(&watched.refresh()), ["b"]);
+}

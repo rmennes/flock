@@ -15,11 +15,11 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::model::{Agent, Attention, AttentionSource, Session};
+use crate::model::{Agent, Attention, AttentionSource, EpochMillis, Session};
 use crate::provider::Provider;
 use crate::provider::windows::{LiveWindowLister, WindowLister};
 
-use memory::PairingMemory;
+use memory::{PairingMemory, Sighting};
 use pairing::{DirectoryIndex, Placement, Windows};
 use server::{HttpServer, OpenCodeServer, ServerSession, Snapshot};
 
@@ -90,15 +90,21 @@ impl OpenCodeProvider {
         let mut sessions = Vec::new();
         for session in &snapshot.sessions {
             let state = State::of(session, snapshot);
+            let directory = directories.resolve(&session.directory);
+            let latest_turn_nearby = latest_turn_in(&directory, &snapshot.sessions, directories);
             let has_window = claimed_ids.contains(session.id.as_str())
-                || self.memory.is_held(session, &open_windows);
+                || self
+                    .memory
+                    .is_held(session, &open_windows, latest_turn_nearby);
             if !state.is_unfinished() && !(was_prompted(session) && has_window) {
                 continue;
             }
             listed_ids.insert(session.id.as_str());
-            let directory = directories.resolve(&session.directory);
             let turn_end = session.idle_at.filter(|_| !state.is_unfinished());
-            let sighting = windows.sighting_of(&session.id, &directory, turn_end);
+            let sighting = Sighting {
+                latest_turn_nearby,
+                ..windows.sighting_of(&session.id, &directory, turn_end)
+            };
             self.memory.note(session, sighting, &open_windows);
             let doubt = self.memory.doubt_about(session, &open_windows);
             let placement = windows.placement_of(&session.id, &directory, doubt);
@@ -150,6 +156,18 @@ impl State {
     fn is_unfinished(&self) -> bool {
         self.attention == Attention::Working || self.attention.is_inbox()
     }
+}
+
+fn latest_turn_in(
+    directory: &Path,
+    sessions: &[ServerSession],
+    directories: &mut DirectoryIndex,
+) -> Option<EpochMillis> {
+    sessions
+        .iter()
+        .filter(|session| directories.resolve(&session.directory) == directory)
+        .filter_map(|session| session.idle_at)
+        .max()
 }
 
 fn was_prompted(session: &ServerSession) -> bool {

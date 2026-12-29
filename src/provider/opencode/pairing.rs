@@ -200,6 +200,7 @@ impl Windows {
         Sighting {
             able_to_show: able_to_show.map(|window| window.process.clone()).collect(),
             neighbours: neighbours.map(|window| window.process.clone()).collect(),
+            latest_turn_nearby: None,
         }
     }
 
