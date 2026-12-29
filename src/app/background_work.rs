@@ -102,6 +102,7 @@ impl App {
 
     pub fn finish_jump(&mut self, result: anyhow::Result<JumpOutcome>) {
         let target = self.in_flight.jump_target.take().unwrap_or_default();
+        let has_unread_reason = matches!(result, Ok(JumpOutcome::AppActivatedBecause(_)));
         let (kind, message) = match result {
             Ok(JumpOutcome::Focused) => {
                 (ActionStatusKind::Succeeded, format!("jumped to {target}"))
@@ -123,7 +124,7 @@ impl App {
                 format!("jump to {target} failed: {error:#}"),
             ),
         };
-        if kind != ActionStatusKind::Failed && self.should_exit_on_jump {
+        if kind != ActionStatusKind::Failed && !has_unread_reason && self.should_exit_on_jump {
             self.should_quit = true;
         }
         self.show_action_status(kind, message);

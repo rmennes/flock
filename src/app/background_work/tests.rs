@@ -116,6 +116,18 @@ fn exit_on_jump_quits_after_a_successful_jump() {
 }
 
 #[test]
+fn exit_on_jump_stays_open_so_the_reason_can_be_read() {
+    let mut app = app_with_sessions(1).exit_on_jump();
+
+    finished_jump_status(
+        &mut app,
+        Ok(JumpOutcome::AppActivatedBecause("scripting is off".into())),
+    );
+
+    assert!(!app.should_quit());
+}
+
+#[test]
 fn exit_on_jump_stays_open_after_a_failed_jump() {
     let mut app = app_with_sessions(1).exit_on_jump();
 

@@ -61,7 +61,7 @@ just install    # or: cargo install --path .
 ```sh
 flock                   # open the dashboard
 flock --view project    # start in a view: flat, tree, project or host
-flock --exit-on-jump    # quit after jumping, for running flock as a popup
+flock --exit-on-jump    # quit after jumping, for running flock as a popup; stays open to show why a tab was missed
 flock --json            # print the current sessions as JSON and exit
 ```
 
