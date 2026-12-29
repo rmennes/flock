@@ -88,27 +88,21 @@ impl<M: Machine> WindowLister for LiveWindowLister<M> {
     }
 }
 
-/// The running system. It is kept between refreshes so that command lines are read once.
+/// The running system.
 #[derive(Default)]
-pub(crate) struct LiveMachine {
-    system: Option<System>,
-}
+pub(crate) struct LiveMachine;
 
-impl LiveMachine {
-    fn system(&mut self) -> anyhow::Result<&mut System> {
-        let system = match self.system.take() {
-            Some(system) => system,
-            None => System::new().map_err(|error| anyhow!("opening the process table: {error}"))?,
-        };
-        Ok(self.system.insert(system))
-    }
+/// A table that has seen no process yet. One that is kept goes on calling a process by the
+/// program it ran when first seen, so a later `exec` of an agent would go unnoticed.
+fn fresh_process_table() -> anyhow::Result<System> {
+    System::new().map_err(|error| anyhow!("opening the process table: {error}"))
 }
 
 impl Machine for LiveMachine {
     type Table = LiveProcessTable;
 
     fn running(&mut self, program: &str) -> anyhow::Result<Vec<RunningProcess>> {
-        let system = self.system()?;
+        let mut system = fresh_process_table()?;
         let names_and_owners = ProcessRefreshKind::nothing()
             .without_tasks()
             .with_user(UpdateKind::OnlyIfNotSet);
@@ -154,8 +148,9 @@ impl Machine for LiveMachine {
     }
 
     fn is_running(&mut self, pid: u32) -> bool {
-        let Some(system) = self.system.as_mut() else {
-            return false;
+        // Without a table there is no telling it ended, so the failure to locate it stands.
+        let Ok(mut system) = fresh_process_table() else {
+            return true;
         };
         let sysinfo_pid = Pid::from_u32(pid);
         system.refresh_processes_specifics(
@@ -173,7 +168,10 @@ impl Machine for LiveMachine {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::jump::Environment;
@@ -260,6 +258,37 @@ mod tests {
         let machine = FakeMachine::default();
         machine.state().running = pids.to_vec();
         machine
+    }
+
+    /// Real processes, because the fault is in how the live process table is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_execs_the_program_after_it_was_first_seen_is_found() {
+        let mut child = Command::new("sh")
+            .args(["-c", "read go; exec sleep 30"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("a shell starts");
+        let pid = child.id();
+        let mut machine = LiveMachine;
+        let mut finds_the_child = || {
+            let running = machine.running("sleep").expect("processes are listed");
+            running.iter().any(|found| found.pid == pid)
+        };
+        assert!(!finds_the_child());
+
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        stdin.write_all(b"go\n").expect("the shell reads on");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut is_found = false;
+        while !is_found && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            is_found = finds_the_child();
+        }
+        child.kill().expect("the child is stopped");
+        child.wait().expect("the child is reaped");
+
+        assert!(is_found);
     }
 
     #[test]
