@@ -110,6 +110,10 @@ impl App {
                 ActionStatusKind::Succeeded,
                 format!("jumped to {target}'s app; its window was not selected"),
             ),
+            Ok(JumpOutcome::AppActivatedBecause(reason)) => (
+                ActionStatusKind::SucceededWithHint,
+                format!("jumped to {target}'s app only: {reason}"),
+            ),
             Ok(JumpOutcome::FocusedWithHint(hint)) => (
                 ActionStatusKind::SucceededWithHint,
                 format!("jumped to {target}; {hint}"),

@@ -73,6 +73,19 @@ fn a_jump_with_a_hint_shows_the_hint() {
 }
 
 #[test]
+fn an_app_only_jump_with_a_reason_shows_the_reason() {
+    let mut app = app_with_sessions(1);
+
+    let status = finished_jump_status(
+        &mut app,
+        Ok(JumpOutcome::AppActivatedBecause("scripting is off".into())),
+    );
+
+    assert_eq!(status.kind, ActionStatusKind::SucceededWithHint);
+    assert_eq!(status.message, "jumped to s1's app only: scripting is off");
+}
+
+#[test]
 fn a_failed_jump_reports_the_error_without_touching_refresh_errors() {
     let mut app = app_with_sessions(1);
 

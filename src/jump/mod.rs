@@ -22,7 +22,7 @@ pub(crate) use prompt_key::{PromptKey, approve_plan, cancel_plan, send_prompt_ke
 
 use crate::model::Location;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JumpOutcome {
     /// The agent's own pane, tab or project window is in front.
     Focused,
@@ -30,6 +30,8 @@ pub enum JumpOutcome {
     FocusedWithHint(&'static str),
     /// Only the hosting app came forward; its windows are as the user left them.
     AppActivated,
+    /// The exact window could not be reached, so only the hosting app came forward.
+    AppActivatedBecause(String),
 }
 
 /// Brings `location` to the front. `cwd` is the agent's working directory, which
