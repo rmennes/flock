@@ -6,8 +6,11 @@ use serde::{Serialize, Serializer};
 
 use crate::pending_request::PendingRequests;
 
+mod agent;
 mod chat;
 mod location;
+
+pub(crate) use agent::Agent;
 
 pub(crate) use location::Location;
 
@@ -18,6 +21,7 @@ const SHELL_TOOL_PREFIX: &str = "Bash ";
 /// One live agent session, merged from every signal a provider has about it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Session {
+    pub agent: Agent,
     pub pid: u32,
     /// When the process `pid` started, as `ps -o lstart=` prints it in UTC; tells it apart
     /// from a later process that reuses the PID.

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::jump::{LiveProcessTable, ProcessTable};
-use crate::model::{ContextUsage, EpochMillis, Location, Session};
+use crate::model::{Agent, ContextUsage, EpochMillis, Location, Session};
 use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
 
@@ -302,6 +302,7 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         transcript.activity(),
     );
     Session {
+        agent: Agent::Claude,
         pid: file.pid,
         session_id: file.session_id.clone(),
         name: session_name(file),
