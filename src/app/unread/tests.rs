@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -38,11 +39,12 @@ fn attention_of(app: &App, session_id: &str) -> Attention {
         .unwrap_or_else(|| panic!("no session {session_id}"))
 }
 
+/// The file of a user who has tracked the scripted provider's sessions before.
 fn seed_existing_file(directory: &tempfile::TempDir) {
-    SeenStore::load(seen_path(directory))
-        .expect("store loads")
-        .save(&[])
-        .expect("save succeeds");
+    let mut store = SeenStore::load(seen_path(directory)).expect("store loads");
+    let listed_before = HashSet::from(["before".to_owned()]);
+    store.seed([("scripted", &listed_before)], &[]);
+    store.save(&[]).expect("save succeeds");
 }
 
 #[test]

@@ -2,6 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::{Position, Size};
+use std::collections::HashSet;
 
 use super::super::*;
 use crate::app::{TableRow, ViewMode};
@@ -107,10 +108,10 @@ pub(super) fn assert_shows(screen: &str, expected: &[&str]) {
 pub(super) fn unread_tracking_app(sessions: Vec<Session>) -> (App, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temp dir");
     let path = directory.path().join("seen.json");
-    SeenStore::load(path.clone())
-        .expect("load empty store")
-        .save(&[])
-        .expect("save empty store");
+    let mut store = SeenStore::load(path.clone()).expect("load empty store");
+    let listed_before = HashSet::from(["before".to_owned()]);
+    store.seed([("fixed", &listed_before)], &[]);
+    store.save(&[]).expect("save the store of an earlier run");
     let mut app = App::new(vec![Box::new(FixedProvider(sessions))]).track_unread(Some(path));
     app.refresh();
     (app, directory)
