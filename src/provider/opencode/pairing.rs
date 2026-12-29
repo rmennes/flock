@@ -9,6 +9,7 @@ use crate::model::{EpochMillis, Location, SessionProcess};
 use crate::provider::liveness;
 use crate::provider::windows::AgentWindow;
 
+use super::memory::{PairingMemory, WindowStart};
 use super::server::ServerSession;
 use super::window_command::WindowCommand;
 
@@ -33,24 +34,33 @@ pub(super) struct Placement {
     pub(super) location: Location,
     /// `None` unless exactly one window can be the session's.
     pub(super) process: Option<SessionProcess>,
+    /// Every window that could be the session's.
+    pub(super) candidates: Vec<SessionProcess>,
 }
 
 impl Placement {
     fn among(windows: &[&Window]) -> Self {
+        let candidates = windows
+            .iter()
+            .map(|window| window.process.clone())
+            .collect();
         match windows {
             [] => Self {
                 location: Location::Unknown,
                 process: None,
+                candidates,
             },
             [window] => Self {
                 location: window.location.clone(),
                 process: Some(window.process.clone()),
+                candidates,
             },
             _ => Self {
                 location: Location::Ambiguous {
                     window_count: windows.len(),
                 },
                 process: None,
+                candidates,
             },
         }
     }
@@ -68,6 +78,15 @@ struct Window {
 /// The windows showing sessions of the background server.
 pub(super) struct Windows(Vec<Window>);
 
+impl Window {
+    fn start(&self) -> WindowStart {
+        WindowStart {
+            at: self.started_at,
+            is_continuing: self.is_continuing,
+        }
+    }
+}
+
 impl Windows {
     pub(super) fn of(processes: Vec<AgentWindow>, directories: &mut DirectoryIndex) -> Self {
         let windows = processes.into_iter().filter_map(|window| {
@@ -82,6 +101,10 @@ impl Windows {
             })
         });
         Self(windows.collect())
+    }
+
+    pub(super) fn processes(&self) -> Vec<&SessionProcess> {
+        self.0.iter().map(|window| &window.process).collect()
     }
 
     pub(super) fn named_ids_missing_from(&self, sessions: &[ServerSession]) -> Vec<String> {
@@ -102,6 +125,7 @@ impl Windows {
         &self,
         sessions: &'a [ServerSession],
         directories: &mut DirectoryIndex,
+        memory: &PairingMemory,
     ) -> HashSet<&'a str> {
         let mut claimed_ids: HashSet<&str> = sessions
             .iter()
@@ -133,6 +157,7 @@ impl Windows {
                 .filter(|session| !claimed_ids.contains(session.id.as_str()))
                 .filter(|session| session.idle_at.is_some_and(|idle_at| idle_at >= started_at))
                 .filter(|session| directories.resolve(&session.directory) == window.directory)
+                .filter(|session| memory.allows(&session.id, window.start()))
                 .max_by_key(|session| session.idle_at);
             match finished_last {
                 Some(session) => {
@@ -148,7 +173,9 @@ impl Windows {
                 .filter(|session| !claimed_ids.contains(session.id.as_str()))
                 .filter(|session| session.created_at < started_at)
                 .filter(|session| directories.resolve(&session.directory) == window.directory)
-                .max_by_key(|session| session.updated_at);
+                .max_by_key(|session| session.updated_at)
+                // Not the next best one: the window shows the last session or none.
+                .filter(|session| memory.allows(&session.id, window.start()));
             if let Some(session) = continued {
                 claimed_ids.insert(session.id.as_str());
             }
@@ -156,7 +183,12 @@ impl Windows {
         claimed_ids
     }
 
-    pub(super) fn placement_of(&self, session_id: &str, directory: &Path) -> Placement {
+    pub(super) fn placement_of(
+        &self,
+        session_id: &str,
+        directory: &Path,
+        memory: &PairingMemory,
+    ) -> Placement {
         let naming: Vec<&Window> = self
             .0
             .iter()
@@ -169,6 +201,7 @@ impl Windows {
             .0
             .iter()
             .filter(|window| window.directory == directory)
+            .filter(|window| memory.allows(session_id, window.start()))
             .collect();
         Placement::among(&in_directory)
     }

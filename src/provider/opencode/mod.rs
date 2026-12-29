@@ -2,6 +2,7 @@
 //! are open on this machine.
 
 mod git_branch;
+mod memory;
 mod pairing;
 mod server;
 mod window_command;
@@ -13,10 +14,11 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::model::{Agent, Attention, AttentionSource, Session};
+use crate::model::{Agent, Attention, AttentionSource, EpochMillis, Session};
 use crate::provider::Provider;
 use crate::provider::windows::{LiveWindowLister, WindowLister};
 
+use memory::PairingMemory;
 use pairing::{DirectoryIndex, Placement, Windows};
 use server::{HttpServer, OpenCodeServer, ServerSession, Snapshot};
 
@@ -30,6 +32,7 @@ pub(super) fn default_provider() -> OpenCodeProvider {
 pub(super) struct OpenCodeProvider {
     server: Box<dyn OpenCodeServer>,
     window_lister: Box<dyn WindowLister>,
+    memory: PairingMemory,
 }
 
 impl OpenCodeProvider {
@@ -37,6 +40,7 @@ impl OpenCodeProvider {
         Self {
             server,
             window_lister,
+            memory: PairingMemory::default(),
         }
     }
 }
@@ -68,21 +72,24 @@ impl Provider for OpenCodeProvider {
                 .context("reading the sessions OpenCode windows name")?;
             snapshot.sessions.extend(named);
         }
-        let claimed_ids = windows.claimed_session_ids(&snapshot.sessions, &mut directories);
-        Ok(snapshot
-            .sessions
-            .iter()
-            .filter_map(|session| {
-                let state = State::of(session, &snapshot);
-                let is_listed = state.is_unfinished()
-                    || (was_prompted(session) && claimed_ids.contains(session.id.as_str()));
-                is_listed.then(|| {
-                    let placement =
-                        windows.placement_of(&session.id, &directories.resolve(&session.directory));
-                    build_session(session, state, placement, snapshot.version.as_deref())
-                })
-            })
-            .collect())
+        self.memory
+            .observe(&windows.processes(), &snapshot.sessions, EpochMillis::now());
+        let claimed_ids =
+            windows.claimed_session_ids(&snapshot.sessions, &mut directories, &self.memory);
+        let mut sessions = Vec::new();
+        for session in &snapshot.sessions {
+            let directory = directories.resolve(&session.directory);
+            let placement = windows.placement_of(&session.id, &directory, &self.memory);
+            self.memory.remember(session, placement.candidates.clone());
+            let state = State::of(session, &snapshot);
+            if state.is_unfinished()
+                || (was_prompted(session) && claimed_ids.contains(session.id.as_str()))
+            {
+                let version = snapshot.version.as_deref();
+                sessions.push(build_session(session, state, placement, version));
+            }
+        }
+        Ok(sessions)
     }
 }
 

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::server::PendingPermission;
 use super::*;
@@ -370,4 +370,200 @@ fn a_session_named_on_a_command_line_has_a_row_however_old_it_is() {
     let sessions = provider.collect().expect("collects");
 
     assert_eq!(ids(&sessions), ["old"]);
+}
+
+/// A provider whose server and windows change between refreshes.
+struct Watched {
+    provider: OpenCodeProvider,
+    snapshot: Arc<Mutex<Snapshot>>,
+    windows: Arc<Mutex<Vec<AgentWindow>>>,
+}
+
+struct ChangingServer(Arc<Mutex<Snapshot>>);
+
+impl OpenCodeServer for ChangingServer {
+    fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>> {
+        Ok(Some(self.0.lock().expect("snapshot").clone()))
+    }
+
+    fn sessions_named(&mut self, _session_ids: &[String]) -> anyhow::Result<Vec<ServerSession>> {
+        Ok(Vec::new())
+    }
+}
+
+struct ChangingWindows(Arc<Mutex<Vec<AgentWindow>>>);
+
+impl WindowLister for ChangingWindows {
+    fn windows_of(&mut self, _program: &str) -> anyhow::Result<Vec<AgentWindow>> {
+        Ok(self.0.lock().expect("windows").clone())
+    }
+}
+
+impl Watched {
+    fn over(sessions: Vec<ServerSession>, windows: Vec<AgentWindow>) -> Self {
+        let snapshot = Arc::new(Mutex::new(snapshot_of(sessions)));
+        let windows = Arc::new(Mutex::new(windows));
+        let provider = OpenCodeProvider::new(
+            Box::new(ChangingServer(Arc::clone(&snapshot))),
+            Box::new(ChangingWindows(Arc::clone(&windows))),
+        );
+        Self {
+            provider,
+            snapshot,
+            windows,
+        }
+    }
+
+    fn refresh(&mut self) -> Vec<Session> {
+        self.provider.collect().expect("collects")
+    }
+
+    fn close(&mut self, pid: u32) {
+        let mut windows = self.windows.lock().expect("windows");
+        windows.retain(|window| window.process.pid != pid);
+    }
+
+    fn open(&mut self, window: AgentWindow) {
+        self.windows.lock().expect("windows").push(window);
+    }
+
+    fn set_sessions(&mut self, sessions: Vec<ServerSession>) {
+        self.snapshot.lock().expect("snapshot").sessions = sessions;
+    }
+}
+
+/// Far later than any moment a window can be seen to close.
+const AFTER_ANY_CLOSING: u64 = 4_000_000_000_000;
+
+fn started_after_any_closing(window: AgentWindow) -> AgentWindow {
+    AgentWindow {
+        process: SessionProcess {
+            start_time: "Wed Jan  1 00:00:00 2098".into(),
+            ..window.process
+        },
+        ..window
+    }
+}
+
+#[test]
+fn a_window_does_not_take_over_the_session_of_one_that_closed() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), window(8, &[])]);
+    assert_eq!(ids(&watched.refresh()), ["a"]);
+
+    watched.close(7);
+
+    assert!(watched.refresh().is_empty());
+    assert!(watched.refresh().is_empty());
+}
+
+#[test]
+fn a_window_opened_after_a_close_does_not_bring_back_the_bystander() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), window(8, &[])]);
+    watched.refresh();
+    watched.close(7);
+    watched.open(started_after_any_closing(window(9, &[])));
+    watched.refresh();
+
+    assert!(watched.refresh().is_empty());
+}
+
+#[test]
+fn a_bare_window_opened_after_a_close_is_not_given_the_working_session() {
+    let mut watched = Watched::over(vec![session("a")], vec![window(7, &[])]);
+    watched
+        .snapshot
+        .lock()
+        .expect("snapshot")
+        .active_session_ids
+        .insert("a".into());
+    watched.refresh();
+    watched.close(7);
+    watched.refresh();
+    watched.open(started_after_any_closing(window(9, &[])));
+
+    assert_eq!(watched.refresh()[0].location, Location::Unknown);
+}
+
+#[test]
+fn a_session_finishing_a_turn_after_its_window_closed_is_paired_again() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), window(8, &[])]);
+    watched.refresh();
+    watched.close(7);
+    watched.refresh();
+
+    watched.set_sessions(vec![finished("a", AFTER_ANY_CLOSING)]);
+
+    assert_eq!(pid_of(&watched.refresh()[0]), Some(8));
+}
+
+#[test]
+fn a_working_session_whose_window_closed_is_not_placed_in_another() {
+    let mut watched = Watched::over(vec![session("a")], vec![window(7, &[])]);
+    watched
+        .snapshot
+        .lock()
+        .expect("snapshot")
+        .active_session_ids
+        .insert("a".into());
+    watched.refresh();
+    watched.open(window(8, &[]));
+    watched.close(7);
+
+    let sessions = watched.refresh();
+
+    assert_eq!(sessions[0].location, Location::Unknown);
+    assert_eq!(sessions[0].process, None);
+}
+
+#[test]
+fn closing_a_window_opened_after_a_turn_keeps_the_session_where_it_was() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
+    watched.refresh();
+    watched.open(window(8, &[]));
+    watched.refresh();
+
+    watched.close(8);
+
+    assert_eq!(pid_of(&watched.refresh()[0]), Some(7));
+}
+
+#[test]
+fn a_window_opened_to_continue_a_closed_session_is_paired_with_it() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
+    watched.refresh();
+    watched.close(7);
+    watched.refresh();
+
+    watched.open(started_after_any_closing(window(9, &["--continue"])));
+
+    assert_eq!(pid_of(&watched.refresh()[0]), Some(9));
+}
+
+#[test]
+fn a_window_naming_a_closed_session_is_paired_with_it() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
+    watched.refresh();
+    watched.close(7);
+    watched.refresh();
+
+    watched.open(window(9, &["-s", "a"]));
+
+    assert_eq!(pid_of(&watched.refresh()[0]), Some(9));
+}
+
+#[test]
+fn a_continuing_window_that_outlived_the_sessions_window_takes_no_older_one() {
+    let older = ServerSession {
+        updated_at: EpochMillis(WINDOW_STARTED_AT - 80),
+        ..session("older")
+    };
+    let mut watched = Watched::over(
+        vec![older, finished("a", 5)],
+        vec![window(7, &[]), window(8, &["-c"])],
+    );
+    watched.refresh();
+
+    watched.close(7);
+
+    assert!(watched.refresh().is_empty());
 }
