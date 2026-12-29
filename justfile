@@ -42,3 +42,8 @@ install:
 screenshots:
     cargo build --features demo-support --example demo
     vhs assets/screenshots.tape
+
+# Re-record the README animation from the demo; needs vhs
+animation:
+    cargo build --features demo-support --example demo
+    vhs assets/demo.tape
