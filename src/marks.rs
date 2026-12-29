@@ -120,6 +120,11 @@ impl MarksStore {
             |key: &String| !key.starts_with(SESSION_KEY_PREFIX) || live_keys.contains(key);
         self.pins.retain(is_live_or_group);
         self.nicknames.retain(|key, _| is_live_or_group(key));
+        self.save_without_pruning()
+    }
+
+    /// For when not every live session is known.
+    pub fn save_without_pruning(&mut self) -> anyhow::Result<()> {
         let Some(path) = self.path.as_ref() else {
             return Ok(());
         };

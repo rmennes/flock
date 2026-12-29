@@ -38,7 +38,8 @@ impl Versioned for SeenFile<'static> {
 pub(crate) struct SeenStore {
     path: PathBuf,
     seen: BTreeMap<String, u64>,
-    needs_seeding: bool,
+    /// The providers whose idle sessions this run has marked seen; `None` when none need it.
+    seeded_providers: Option<HashSet<&'static str>>,
 }
 
 impl SeenStore {
@@ -49,20 +50,47 @@ impl SeenStore {
             return Ok(Self {
                 path,
                 seen: BTreeMap::new(),
-                needs_seeding: true,
+                seeded_providers: Some(HashSet::new()),
             });
         };
         Ok(Self {
             path,
             seen: file.seen.into_owned(),
-            needs_seeding: false,
+            seeded_providers: None,
         })
     }
 
-    /// True when the file did not exist and [`mark_idle_sessions_seen`](Self::mark_idle_sessions_seen)
-    /// has not run yet.
-    pub(crate) fn needs_seeding(&self) -> bool {
-        self.needs_seeding
+    /// Has [`seed`](Self::seed) treat what is idle as seen, as it does unasked when the file
+    /// did not exist.
+    pub(crate) fn start_seeding(&mut self) {
+        self.seeded_providers.get_or_insert_default();
+    }
+
+    /// Marks the idle sessions of each provider seen the first time it is listed, so a
+    /// provider that only answers later does not flood the user with sessions that finished
+    /// long ago. Returns whether any provider was listed for the first time.
+    pub(crate) fn seed<'a>(
+        &mut self,
+        listed: impl IntoIterator<Item = (&'static str, &'a HashSet<String>)>,
+        sessions: &[Session],
+    ) -> bool {
+        let Some(seeded_providers) = self.seeded_providers.as_mut() else {
+            return false;
+        };
+        let newly_listed: Vec<&HashSet<String>> = listed
+            .into_iter()
+            .filter(|(provider, _)| seeded_providers.insert(provider))
+            .map(|(_, session_ids)| session_ids)
+            .collect();
+        for session in sessions.iter().filter(|session| {
+            session.attention == Attention::Idle
+                && newly_listed
+                    .iter()
+                    .any(|session_ids| session_ids.contains(&session.session_id))
+        }) {
+            self.mark_seen(session);
+        }
+        !newly_listed.is_empty()
     }
 
     /// Only a session whose agent reported it idle at a known time, after at least one reply,
@@ -92,18 +120,6 @@ impl SeenStore {
         *seen_at = (*seen_at).max(status_time);
     }
 
-    /// Marks every idle session seen, so turning the feature on does not flood the user
-    /// with sessions that finished long ago.
-    pub(crate) fn mark_idle_sessions_seen(&mut self, sessions: &[Session]) {
-        self.needs_seeding = false;
-        for session in sessions
-            .iter()
-            .filter(|session| session.attention == Attention::Idle)
-        {
-            self.mark_seen(session);
-        }
-    }
-
     /// Drops the marks of sessions that are gone, then writes the file atomically.
     pub(crate) fn save(&mut self, live_sessions: &[Session]) -> anyhow::Result<()> {
         let live_ids: HashSet<&str> = live_sessions
@@ -112,6 +128,11 @@ impl SeenStore {
             .collect();
         self.seen
             .retain(|session_id, _| live_ids.contains(session_id.as_str()));
+        self.save_without_pruning()
+    }
+
+    /// For when not every live session is known.
+    pub(crate) fn save_without_pruning(&mut self) -> anyhow::Result<()> {
         let file = SeenFile {
             version: FORMAT_VERSION,
             seen: Cow::Borrowed(&self.seen),
@@ -290,15 +311,20 @@ mod tests {
         assert_eq!(names, ["seen.json"]);
     }
 
+    fn listing_of(session_ids: &[&str]) -> HashSet<String> {
+        session_ids.iter().map(|&id| id.to_owned()).collect()
+    }
+
     #[test]
-    fn a_missing_file_needs_seeding_until_idle_sessions_are_marked() {
+    fn a_missing_file_seeds_each_provider_once() {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut store = store_in(&directory);
-        assert!(store.needs_seeding());
+        let ids = listing_of(&["a"]);
 
-        store.mark_idle_sessions_seen(&[]);
+        assert!(store.seed([("first", &ids)], &[]));
+        assert!(!store.seed([("first", &ids)], &[session("a", Some(100))]));
 
-        assert!(!store.needs_seeding());
+        assert!(store.is_unread(&session("a", Some(100))));
     }
 
     #[test]
@@ -306,7 +332,9 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         store_in(&directory).save(&[]).expect("save succeeds");
 
-        assert!(!store_in(&directory).needs_seeding());
+        let mut store = store_in(&directory);
+
+        assert!(!store.seed([("first", &listing_of(&["a"]))], &[]));
     }
 
     #[test]
@@ -378,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_sessions_are_marked_seen_and_others_are_not() {
+    fn seeding_marks_idle_sessions_seen_and_others_not() {
         let directory = tempfile::tempdir().expect("temp dir");
         let working = Session {
             attention: Attention::Working,
@@ -386,7 +414,10 @@ mod tests {
         };
         let mut store = store_in(&directory);
 
-        store.mark_idle_sessions_seen(&[session("idle", Some(100)), working]);
+        store.seed(
+            [("first", &listing_of(&["idle", "busy"]))],
+            &[session("idle", Some(100)), working],
+        );
 
         assert!(!store.is_unread(&session("idle", Some(100))));
         assert!(store.is_unread(&session("busy", Some(100))));

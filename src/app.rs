@@ -13,6 +13,7 @@ mod history;
 mod in_flight;
 mod keymap;
 mod kill;
+mod listing;
 mod live_config;
 mod marking;
 mod mode;
@@ -102,6 +103,7 @@ pub struct App {
     in_flight: InFlightWork,
     history: HistoryState,
     diagnostics: Diagnostics,
+    listing: listing::Listing,
     /// `Some` while unread tracking is on and its file loaded.
     seen_store: Option<SeenStore>,
     /// `None` when the marks file could not be used; see `Diagnostics::marks_error`.
@@ -148,6 +150,7 @@ impl App {
             viewport: Viewport::default(),
             help_scroll: help_scroll::HelpScroll::default(),
             diagnostics: Diagnostics::default(),
+            listing: listing::Listing::default(),
             seen_store: None,
             marks_store: Some(MarksStore::default()),
             cost_ledger: None,

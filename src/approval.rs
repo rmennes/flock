@@ -4,7 +4,7 @@
 use std::fmt;
 
 use crate::jump::{PlanChoice, PromptKey, approve_plan, cancel_plan, send_prompt_key};
-use crate::model::{Attention, Location, Session};
+use crate::model::{Agent, Attention, Location, Session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -17,7 +17,13 @@ pub enum Decision {
 }
 
 impl Decision {
-    pub fn send(self, location: &Location) -> anyhow::Result<()> {
+    pub fn send(self, agent: Agent, location: &Location) -> anyhow::Result<()> {
+        match agent {
+            Agent::Claude => self.send_to_claude_dialog(location),
+        }
+    }
+
+    fn send_to_claude_dialog(self, location: &Location) -> anyhow::Result<()> {
         match self {
             Self::Allow => send_prompt_key(location, PromptKey::AllowOnce),
             Self::Deny => send_prompt_key(location, PromptKey::Deny),
@@ -111,6 +117,10 @@ pub(crate) fn check_displayed(
     visibility: RequestVisibility,
     decision: Decision,
 ) -> Result<DisplayedRequest, Refusal> {
+    // The keys sent are specific to Claude's dialogs, so each agent is admitted explicitly.
+    match session.agent {
+        Agent::Claude => {}
+    }
     if !matches!(
         session.attention,
         Attention::NeedsPermission | Attention::NeedsPlan

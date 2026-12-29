@@ -6,8 +6,13 @@ use serde::{Serialize, Serializer};
 
 use crate::pending_request::PendingRequests;
 
+mod agent;
 mod chat;
 mod location;
+mod process;
+
+pub(crate) use agent::Agent;
+pub(crate) use process::SessionProcess;
 
 pub(crate) use location::Location;
 
@@ -18,11 +23,10 @@ const SHELL_TOOL_PREFIX: &str = "Bash ";
 /// One live agent session, merged from every signal a provider has about it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Session {
-    pub pid: u32,
-    /// When the process `pid` started, as `ps -o lstart=` prints it in UTC; tells it apart
-    /// from a later process that reuses the PID.
-    #[serde(skip_serializing)]
-    pub process_start_time: Option<String>,
+    pub agent: Agent,
+    /// `None` for a session that has no process of its own; its `pid` is then left out.
+    #[serde(flatten)]
+    pub process: Option<SessionProcess>,
     pub session_id: String,
     pub name: String,
     /// The agent's own one-line summary of the session; a title the user set wins over a
@@ -374,19 +378,22 @@ mod tests {
     fn sort_by_attention_keeps_provider_order_within_a_state() {
         let mut sessions = vec![
             Session {
-                pid: 1,
+                session_id: "first".into(),
                 ..session_with(Attention::Working)
             },
             Session {
-                pid: 2,
+                session_id: "second".into(),
                 ..session_with(Attention::Working)
             },
         ];
 
         sort_by_attention(&mut sessions);
 
-        let pids: Vec<u32> = sessions.iter().map(|session| session.pid).collect();
-        assert_eq!(pids, vec![1, 2]);
+        let ids: Vec<&str> = sessions
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["first", "second"]);
     }
 
     #[test]
@@ -447,6 +454,29 @@ mod tests {
         let json = serde_json::to_string(&Attention::Errored).expect("attention serializes");
 
         assert_eq!(json, "\"errored\"");
+    }
+
+    #[test]
+    fn json_carries_the_pid_but_not_the_process_start_time() {
+        let session = Session {
+            process: Some(SessionProcess {
+                pid: 41001,
+                start_time: "Mon Dec  7 14:26:39 2026".into(),
+            }),
+            ..Session::default()
+        };
+
+        let json = serde_json::to_value(&session).expect("session serializes");
+
+        assert_eq!(json["pid"], 41001);
+        assert!(json.get("process").is_none() && json.get("start_time").is_none());
+    }
+
+    #[test]
+    fn json_omits_the_pid_of_a_session_without_a_process() {
+        let json = serde_json::to_value(Session::default()).expect("session serializes");
+
+        assert!(json.get("pid").is_none(), "{json}");
     }
 
     #[test]

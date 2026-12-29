@@ -9,8 +9,6 @@ pub(crate) mod full_chat;
 mod jsonl_follower;
 mod last_answer;
 pub(crate) mod layout;
-pub(crate) mod liveness;
-mod locations;
 mod pending_tool_calls;
 mod plan_file;
 mod pricing;
@@ -35,14 +33,14 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::jump::{LiveProcessTable, ProcessTable};
-use crate::model::{ContextUsage, EpochMillis, Location, Session};
+use crate::model::{Agent, ContextUsage, EpochMillis, Location, Session, SessionProcess};
 use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
+use crate::provider::liveness::ProcessStartTimes;
+use crate::provider::locations::LocationCache;
 
 use attention::{assess_attention, plan_attention};
 use discovery::{DiscoveredSession, LiveSession, locate_transcript, read_session_files};
-use liveness::{ProcessIdentity, ProcessStartTimes};
-use locations::LocationCache;
 use session_file::SessionFile;
 use settings::{SessionSettings, SettingsCache};
 use subagents::SessionSubagents;
@@ -206,7 +204,7 @@ impl ClaudeProvider {
         Session {
             transcript_path: self.located_transcript_path(session_id),
             attention: plan_attention(session.attention, &pending_requests),
-            process_start_time: Some(live.process.start_time.clone()),
+            process: Some(live.process.clone()),
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, &settings, self.auto_compact_window_override),
@@ -228,7 +226,7 @@ impl ClaudeProvider {
             .retain(|session_id, _| is_live(session_id));
         self.subagents_by_session_id
             .retain(|session_id, _| is_live(session_id));
-        let live_processes: Vec<&ProcessIdentity> = live_sessions
+        let live_processes: Vec<&SessionProcess> = live_sessions
             .iter()
             .map(|session| &session.process)
             .collect();
@@ -302,7 +300,7 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
         transcript.activity(),
     );
     Session {
-        pid: file.pid,
+        agent: Agent::Claude,
         session_id: file.session_id.clone(),
         name: session_name(file),
         cwd: file.cwd.clone(),

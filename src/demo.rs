@@ -2,7 +2,7 @@
 
 use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatLog,
-    ChatRole, ContextUsage, EpochMillis, Location, Session, Subagent, TokenUsage,
+    ChatRole, ContextUsage, EpochMillis, Location, Session, SessionProcess, Subagent, TokenUsage,
 };
 use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
@@ -38,13 +38,20 @@ pub(crate) fn realistic_sessions() -> Vec<Session> {
     ]
 }
 
+fn demo_process(pid: u32) -> Option<SessionProcess> {
+    Some(SessionProcess {
+        pid,
+        start_time: "Thu Jan  1 00:00:00 1970".into(),
+    })
+}
+
 fn minutes_ago(now: u64, minutes: u64) -> Option<EpochMillis> {
     Some(EpochMillis(now - minutes * MINUTE_MILLIS))
 }
 
 fn webapp_session(now: u64) -> Session {
     Session {
-        pid: 41001,
+        process: demo_process(41001),
         session_id: "0c1d-webapp".into(),
         name: "webapp-d0".into(),
         title: Some("Fix login form validation".into()),
@@ -100,7 +107,7 @@ fn webapp_session(now: u64) -> Session {
 
 fn connector_session(now: u64) -> Session {
     Session {
-        pid: 41077,
+        process: demo_process(41077),
         session_id: "7f2e-connector".into(),
         name: "connector-w3".into(),
         title: Some("Snowflake connector retries".into()),
@@ -141,7 +148,7 @@ fn connector_session(now: u64) -> Session {
 
 fn lek_session(now: u64) -> Session {
     Session {
-        pid: 41230,
+        process: demo_process(41230),
         session_id: "a91b-lek".into(),
         name: "lek-ui".into(),
         title: Some("Dashboard layout".into()),
@@ -172,7 +179,7 @@ fn lek_session(now: u64) -> Session {
 
 fn pipeline_session(now: u64) -> Session {
     Session {
-        pid: 41302,
+        process: demo_process(41302),
         session_id: "c3d4-pipeline".into(),
         name: "data-pipeline".into(),
         title: Some("Backfill partitions".into()),
@@ -217,7 +224,7 @@ fn pipeline_session(now: u64) -> Session {
 
 fn infra_session(now: u64) -> Session {
     Session {
-        pid: 41410,
+        process: demo_process(41410),
         session_id: "e5f6-infra".into(),
         name: "infra-tf".into(),
         model: Some(SONNET.into()),
@@ -245,7 +252,7 @@ fn infra_session(now: u64) -> Session {
 
 fn fresh_session() -> Session {
     Session {
-        pid: 41500,
+        process: demo_process(41500),
         session_id: "f7a8-fresh".into(),
         name: "scratch".into(),
         cwd: "/tmp/scratch".into(),

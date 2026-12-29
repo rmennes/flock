@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use anyhow::anyhow;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
+use crate::model::SessionProcess;
+
 const WEEKDAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -13,20 +15,12 @@ const SECONDS_PER_DAY: i64 = 86_400;
 #[derive(Debug, Default)]
 pub(crate) struct ProcessStartTimes(HashMap<u32, i64>);
 
-/// A running process told apart from later processes that reuse its PID.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct ProcessIdentity {
-    pub pid: u32,
-    /// The start time as `ps -o lstart=` prints it in UTC, the way session files record it.
-    pub start_time: String,
-}
-
 impl ProcessStartTimes {
     /// Looks up only `pids`, which is far cheaper than listing every process on the machine.
     pub(crate) fn of_processes(pids: &[u32]) -> anyhow::Result<Self> {
         let sysinfo_pids: Vec<Pid> = pids.iter().copied().map(Pid::from_u32).collect();
         let mut system = System::new().map_err(|error| {
-            anyhow!("opening the process table to check which Claude processes are alive: {error}")
+            anyhow!("opening the process table to check which agent processes are alive: {error}")
         })?;
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&sysinfo_pids),
@@ -49,13 +43,13 @@ impl ProcessStartTimes {
         &self,
         pid: u32,
         recorded_start: Option<&str>,
-    ) -> Option<ProcessIdentity> {
+    ) -> Option<SessionProcess> {
         let observed_epoch = *self.0.get(&pid)?;
         if recorded_start.is_some_and(|recorded| parse_start_time(recorded) != Some(observed_epoch))
         {
             return None;
         }
-        Some(ProcessIdentity {
+        Some(SessionProcess {
             pid,
             start_time: format_start_time(observed_epoch),
         })

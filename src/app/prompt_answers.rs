@@ -4,15 +4,16 @@ use std::time::Instant;
 
 use super::mode::Overlay;
 use super::plan_approval::PlanApprovalPrompt;
-use super::{ActionStatusKind, App, Panel, TableRow};
+use super::{ActionStatusKind, App, FooterMessage, Panel, TableRow};
 use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
-use crate::model::{Location, Session};
+use crate::model::{Agent, Location, Session};
 
 /// An answer the event loop should send off the UI thread, then report with
 /// [`App::finish_decision`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionRequest {
     pub session_name: String,
+    pub agent: Agent,
     pub location: Location,
     pub decision: Decision,
 }
@@ -108,14 +109,19 @@ impl App {
     fn is_request_on_screen(&self, now: Instant) -> bool {
         self.detail_view().is_some()
             || self.panel_visibility.is_visible(Panel::Detail)
-            || self.footer_message(now).is_none()
+            || matches!(
+                self.footer_message(now),
+                None | Some(FooterMessage::PartialFailure(_))
+            )
     }
 
     /// Reads the sessions again, so a prompt replaced a moment before the key press is
     /// caught, and returns the session as it is now.
     fn reread_session_for(&mut self, displayed: &DisplayedRequest) -> Result<Session, String> {
         self.refresh();
-        if let Some(error) = &self.diagnostics.refresh_error {
+        if let Some(error) = &self.diagnostics.refresh_error
+            && self.listing.is_stale(&displayed.session_id)
+        {
             return Err(format!("can't re-read the session: {error}"));
         }
         let session = self
@@ -136,6 +142,7 @@ impl App {
         self.in_flight.is_sending_decision = true;
         self.requested_decision = Some(DecisionRequest {
             session_name: session.name,
+            agent: session.agent,
             location: session.location,
             decision,
         });
@@ -153,7 +160,7 @@ mod tests {
     use crate::jump::PlanChoice;
     use crate::model::Attention;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
-    use crate::provider::Provider;
+    use crate::provider::{FixedProvider, Provider};
 
     fn press(letter: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE)
@@ -207,6 +214,7 @@ mod tests {
         assert_eq!(
             app.take_decision_request(),
             Some(DecisionRequest {
+                agent: Agent::Claude,
                 session_name: "web".into(),
                 location: Location::Tmux { pane: "%1".into() },
                 decision: Decision::Allow,
@@ -233,6 +241,7 @@ mod tests {
 
     fn plan_request(decision: Decision) -> DecisionRequest {
         DecisionRequest {
+            agent: Agent::Claude,
             session_name: "web".into(),
             location: Location::Tmux { pane: "%1".into() },
             decision,
@@ -760,6 +769,52 @@ mod tests {
             app.action_status(Instant::now()).map(|status| status.kind),
             Some(ActionStatusKind::Failed)
         );
+        assert_eq!(
+            status_message(&app),
+            "can't re-read the session: collecting fails-after-first-read sessions: boom"
+        );
+    }
+
+    #[test]
+    fn another_providers_failure_does_not_block_answering() {
+        let failing = FailsAfterFirstRead { first_read: None };
+        let healthy = FixedProvider(vec![waiting_session(pending("t1", false))]);
+        let mut app =
+            App::new(vec![Box::new(failing), Box::new(healthy)]).allow_answering_prompts();
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn another_providers_failure_does_not_block_answering_with_the_panel_hidden() {
+        let failing = FailsAfterFirstRead { first_read: None };
+        let healthy = FixedProvider(vec![waiting_session(pending("t1", false))]);
+        let mut app = App::new(vec![Box::new(failing), Box::new(healthy)])
+            .allow_answering_prompts()
+            .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_session_kept_from_a_failing_provider_is_not_answered() {
+        let failing = FailsAfterFirstRead {
+            first_read: Some(vec![waiting_session(pending("t1", false))]),
+        };
+        let healthy = FixedProvider(Vec::new());
+        let mut app =
+            App::new(vec![Box::new(failing), Box::new(healthy)]).allow_answering_prompts();
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
         assert_eq!(
             status_message(&app),
             "can't re-read the session: collecting fails-after-first-read sessions: boom"

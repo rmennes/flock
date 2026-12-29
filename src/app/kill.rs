@@ -2,15 +2,15 @@
 
 use super::mode::Overlay;
 use super::{App, TableRow};
-use crate::model::Session;
+use crate::model::{Agent, Session, SessionProcess};
 
 /// A session's process to stop; once confirmed, the event loop signals it and reports with
 /// [`App::finish_kill`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KillRequest {
     pub session_name: String,
-    pub pid: u32,
-    pub process_start_time: String,
+    pub agent: Agent,
+    pub process: SessionProcess,
     /// Set when the kill was asked from a subagent row; the whole session still dies.
     pub subagent_type: Option<String>,
 }
@@ -24,18 +24,15 @@ impl App {
         let Some(session) = self.session_to_kill() else {
             return self.fail("select a single session to kill");
         };
-        let Some(process_start_time) = session.process_start_time.clone() else {
-            let message = format!(
-                "cannot kill {}: its process start time is unknown",
-                session.name
-            );
+        let Some(process) = session.process.clone() else {
+            let message = format!("cannot kill {}: it has no process", session.name);
             self.fail(message);
             return;
         };
         let request = KillRequest {
             session_name: session.name.clone(),
-            pid: session.pid,
-            process_start_time,
+            agent: session.agent,
+            process,
             subagent_type: self
                 .selected_subagent()
                 .map(|subagent| subagent.agent_type.clone()),

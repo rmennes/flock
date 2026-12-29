@@ -3,12 +3,19 @@
 use anyhow::bail;
 
 use crate::command_line::CommandLine;
+use crate::model::{Agent, SessionProcess};
 
-use crate::provider::claude::liveness::ProcessStartTimes;
+use crate::provider::liveness::ProcessStartTimes;
+
+pub(crate) fn kill_session(agent: Agent, process: &SessionProcess) -> anyhow::Result<()> {
+    match agent {
+        Agent::Claude => terminate(process.pid, &process.start_time),
+    }
+}
 
 /// Sends SIGTERM, on which Claude Code shuts down cleanly, to `pid`, but only while it is
 /// still the process that started at `process_start_time`.
-pub(crate) fn terminate(pid: u32, process_start_time: &str) -> anyhow::Result<()> {
+fn terminate(pid: u32, process_start_time: &str) -> anyhow::Result<()> {
     let start_times = ProcessStartTimes::of_processes(&[pid])?;
     ensure_same_process(&start_times, pid, process_start_time)?;
     send_sigterm(pid)

@@ -30,6 +30,7 @@ mod xdg;
 pub mod api {
     pub use crate::app::{App, ViewMode};
     pub use crate::marks::MarksStore;
+    pub use crate::model::Session;
     pub use crate::notify::Notifier;
     pub use crate::provider::Provider;
 

@@ -244,10 +244,11 @@ fn process_line(session: &Session) -> Line<'static> {
         launcher.push(' ');
         launcher.push_str(version);
     }
-    labelled(
-        "model",
-        format!("{model} · {} · pid {}", launcher.trim_start(), session.pid),
-    )
+    let mut details = format!("{model} · {}", launcher.trim_start());
+    if let Some(process) = &session.process {
+        details.push_str(&format!(" · pid {}", process.pid));
+    }
+    labelled("model", details)
 }
 
 /// `compact  ████░░ 57%  229k/~400k`, with `~` when lek assumed Claude Code's default.

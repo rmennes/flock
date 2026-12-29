@@ -196,8 +196,12 @@ impl App {
         let Some(store) = self.marks_store.as_mut() else {
             return;
         };
-        self.diagnostics.marks_error = store
-            .save(&self.sessions)
+        let saved = if self.listing.is_complete() {
+            store.save(&self.sessions)
+        } else {
+            store.save_without_pruning()
+        };
+        self.diagnostics.marks_error = saved
             .err()
             .map(|error| format!("pins and nicknames not saved: {error:#}"));
     }

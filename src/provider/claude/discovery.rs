@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::fs_util::{read_dir_if_present, read_to_string_if_present};
+use crate::model::SessionProcess;
 
 use super::layout;
-use super::liveness::ProcessIdentity;
 use super::session_file::SessionFile;
 
 pub(super) struct DiscoveredSession {
@@ -15,7 +15,7 @@ pub(super) struct DiscoveredSession {
 
 pub(super) struct LiveSession {
     pub(super) discovered: DiscoveredSession,
-    pub(super) process: ProcessIdentity,
+    pub(super) process: SessionProcess,
 }
 
 pub(super) fn read_session_files(config_root: &Path) -> anyhow::Result<Vec<DiscoveredSession>> {

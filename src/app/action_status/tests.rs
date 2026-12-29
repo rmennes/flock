@@ -7,7 +7,7 @@ use crate::app::tests::{
 };
 use crate::app::{ActionStatusKind, App, ErrorSeverity, FooterMessage};
 use crate::jump::JumpOutcome;
-use crate::model::Session;
+use crate::model::{Session, SessionProcess};
 
 #[test]
 fn a_key_press_clears_a_succeeded_status() {
@@ -68,8 +68,10 @@ fn a_key_release_leaves_the_status_alone() {
 
 fn app_showing_every_footer_message() -> App {
     let mut app = app_with(vec![Session {
-        pid: 4242,
-        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+        process: Some(SessionProcess {
+            pid: 4242,
+            start_time: "Mon Dec  7 14:26:39 2026".into(),
+        }),
         ..session("a")
     }]);
     app.report_watch_error(&anyhow::anyhow!("watch broke"));

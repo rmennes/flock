@@ -23,6 +23,9 @@ pub enum FooterMessage<'a> {
         text: &'a str,
         severity: ErrorSeverity,
     },
+    /// Some providers failed, but not the one of the selected session. A pending request
+    /// that only the footer shows takes the line instead.
+    PartialFailure(&'a str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +41,13 @@ pub enum ActionStatusKind {
     /// The jump worked, but not completely; the message says what the user can change.
     SucceededWithHint,
     Failed,
+}
+
+fn standing_error(text: &str) -> FooterMessage<'_> {
+    FooterMessage::Error {
+        text,
+        severity: ErrorSeverity::Error,
+    }
 }
 
 impl App {
@@ -70,8 +80,14 @@ impl App {
             return Some(FooterMessage::ActionStatus(status));
         }
         let notification_error = self.notifier.as_ref().and_then(Notifier::delivery_error);
+        let provider_error = self.diagnostics.refresh_error.as_deref();
+        let (total_failure, partial_failure) = if self.listing.is_partial_failure() {
+            (None, provider_error)
+        } else {
+            (provider_error, None)
+        };
         let standing_errors = [
-            self.diagnostics.refresh_error.as_deref(),
+            total_failure,
             self.diagnostics.seen_error.as_deref(),
             self.diagnostics.marks_error.as_deref(),
             self.diagnostics.cost_error.as_deref(),
@@ -81,19 +97,31 @@ impl App {
             .into_iter()
             .flatten()
             .next()
-            .map(|text| FooterMessage::Error {
-                text,
-                severity: ErrorSeverity::Error,
-            });
-        error.or_else(|| {
-            self.diagnostics
-                .watch_error
-                .as_deref()
-                .map(|text| FooterMessage::Error {
-                    text,
-                    severity: ErrorSeverity::Warning,
-                })
-        })
+            .map(standing_error);
+        error
+            .or_else(|| partial_failure.map(|text| self.partial_failure_message(text)))
+            .or_else(|| {
+                self.diagnostics
+                    .watch_error
+                    .as_deref()
+                    .map(|text| FooterMessage::Error {
+                        text,
+                        severity: ErrorSeverity::Warning,
+                    })
+            })
+    }
+
+    /// Another provider's failure gives way to the selected session's request; the failure
+    /// of the selected session's own provider does not.
+    fn partial_failure_message<'a>(&self, text: &'a str) -> FooterMessage<'a> {
+        let is_selected_stale = self
+            .selected_session()
+            .is_some_and(|session| self.listing.is_stale(&session.session_id));
+        if is_selected_stale {
+            standing_error(text)
+        } else {
+            FooterMessage::PartialFailure(text)
+        }
     }
 
     pub(super) fn fail(&mut self, message: impl Into<String>) {

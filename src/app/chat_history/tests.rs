@@ -6,7 +6,7 @@ use crate::app::tests::{
     app_with, app_with_refreshes, press, select_label, session, subagent, with_subagents,
 };
 use crate::app::{App, ChatHistory, ChatHistoryRequest};
-use crate::model::{ChatEntry, ChatLog, ChatRole, Session};
+use crate::model::{Agent, ChatEntry, ChatLog, ChatRole, Session};
 
 const TRANSCRIPT: &str = "/transcripts/busy.jsonl";
 
@@ -43,6 +43,7 @@ fn history(app: &App) -> ChatHistory {
 
 fn request_for_busy() -> ChatHistoryRequest {
     ChatHistoryRequest {
+        agent: Agent::Claude,
         session_id: "busy".into(),
         transcript_path: PathBuf::from(TRANSCRIPT),
     }

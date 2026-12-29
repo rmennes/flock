@@ -34,7 +34,7 @@ traffic shape is visible before anything is rejected.
 
 pub(super) fn plan_session(now: u64) -> Session {
     Session {
-        pid: 41450,
+        process: super::demo_process(41450),
         session_id: "c9d0-gateway".into(),
         name: "gateway-p1".into(),
         title: Some("Add rate limiting to the API".into()),

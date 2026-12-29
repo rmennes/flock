@@ -8,7 +8,7 @@ use crate::app::mode::Overlay;
 use crate::app::scripted_provider::ScriptedProvider;
 use crate::app::{ActionStatus, App, KillRequest, Panel, PanelVisibility, TableRow, ViewMode};
 use crate::jump::JumpOutcome;
-use crate::model::{Attention, EpochMillis, Session, Subagent};
+use crate::model::{Agent, Attention, EpochMillis, Session, SessionProcess, Subagent};
 use crate::provider::FixedProvider;
 use crate::search::QueryInput;
 
@@ -49,10 +49,7 @@ pub(super) fn app_with(sessions: Vec<Session>) -> App {
 pub(super) fn app_with_sessions(count: u32) -> App {
     app_with(
         (1..=count)
-            .map(|pid| Session {
-                pid,
-                ..session(&format!("s{pid}"))
-            })
+            .map(|number| session(&format!("s{number}")))
             .collect(),
     )
 }
@@ -294,8 +291,11 @@ fn digits_do_nothing_while_a_kill_awaits_confirmation() {
     let mut app = app_with_sessions(1);
     app.overlay = Some(Overlay::KillConfirmation(KillRequest {
         session_name: "s1".into(),
-        pid: 1,
-        process_start_time: "t".into(),
+        agent: Agent::Claude,
+        process: SessionProcess {
+            pid: 1,
+            start_time: "t".into(),
+        },
         subagent_type: None,
     }));
 

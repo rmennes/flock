@@ -3,18 +3,18 @@ use std::collections::HashMap;
 use crate::jump::{self, ProcessTable};
 use crate::model::Location;
 
-use super::liveness::ProcessIdentity;
+use crate::model::SessionProcess;
 
 /// Where each live agent process's window is. A process never moves to another window,
 /// so each one is located once instead of walking its ancestors on every refresh.
 #[derive(Debug, Default)]
-pub(super) struct LocationCache(HashMap<ProcessIdentity, Location>);
+pub(super) struct LocationCache(HashMap<SessionProcess, Location>);
 
 impl LocationCache {
     /// Failed lookups are not cached, so the next refresh retries them.
     pub(super) fn locate(
         &mut self,
-        process: &ProcessIdentity,
+        process: &SessionProcess,
         processes: &mut impl ProcessTable,
     ) -> anyhow::Result<Location> {
         if let Some(location) = self.0.get(process) {
@@ -25,7 +25,7 @@ impl LocationCache {
         Ok(location)
     }
 
-    pub(super) fn retain_only(&mut self, live_processes: &[&ProcessIdentity]) {
+    pub(super) fn retain_only(&mut self, live_processes: &[&SessionProcess]) {
         self.0
             .retain(|process, _| live_processes.contains(&process));
     }
@@ -63,8 +63,8 @@ mod tests {
         }
     }
 
-    fn process(pid: u32, start_time: &str) -> ProcessIdentity {
-        ProcessIdentity {
+    fn process(pid: u32, start_time: &str) -> SessionProcess {
+        SessionProcess {
             pid,
             start_time: start_time.into(),
         }

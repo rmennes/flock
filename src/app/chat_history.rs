@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::App;
 use super::mode::Mode;
-use crate::model::ChatLog;
+use crate::model::{Agent, ChatLog};
 use crate::provider;
 
 /// How many of the latest messages the detail view shows after the prompt until the user
@@ -35,12 +35,13 @@ impl ChatHistory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatHistoryRequest {
     pub session_id: String,
+    pub agent: Agent,
     pub transcript_path: PathBuf,
 }
 
 impl ChatHistoryRequest {
     pub fn read(&self) -> anyhow::Result<ChatLog> {
-        provider::read_full_chat(&self.transcript_path)
+        provider::read_full_chat(self.agent, &self.transcript_path)
     }
 }
 
@@ -66,6 +67,7 @@ impl App {
             return;
         }
         let session_id = view.session_id().to_owned();
+        let agent = session.agent;
         if let Mode::Detail(view) = &mut self.mode
             && *view.chat_history() == ChatHistory::TailOnly
         {
@@ -74,6 +76,7 @@ impl App {
         self.in_flight.chat_history_session_id = Some(session_id.clone());
         self.requested_chat_history = Some(ChatHistoryRequest {
             session_id,
+            agent,
             transcript_path,
         });
     }
