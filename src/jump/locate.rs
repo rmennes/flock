@@ -4,12 +4,14 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
+use super::ghostty;
 use crate::command_line::CommandLine;
 use crate::model::Location;
 
 const JETBRAINS_TERMINAL: &str = "JetBrains-JediTerm";
 const JETBRAINS_BUNDLE_PREFIX: &str = "com.jetbrains.";
 const ITERM_TERM_PROGRAM: &str = "iTerm.app";
+const GHOSTTY_TERM_PROGRAM: &str = "ghostty";
 const MAX_ANCESTOR_DEPTH: usize = 64;
 const BUNDLE_NAME_KEYS: [&str; 2] = ["CFBundleDisplayName", "CFBundleName"];
 
@@ -104,10 +106,20 @@ pub(super) fn classify(
             bundle_id: bundle_id.to_string(),
         });
     }
-    if environment.get("TERM_PROGRAM") == Some(ITERM_TERM_PROGRAM)
-        && let Some(tty) = controlling_tty()?
-    {
-        return Ok(Location::ITerm { tty });
+    match environment.get("TERM_PROGRAM") {
+        Some(ITERM_TERM_PROGRAM) => {
+            if let Some(tty) = controlling_tty()? {
+                return Ok(Location::ITerm { tty });
+            }
+        }
+        // Apps started from a Ghostty shell inherit TERM_PROGRAM, so the bundle has to
+        // be Ghostty's too.
+        Some(GHOSTTY_TERM_PROGRAM) if bundle_id == Some(ghostty::BUNDLE_ID) => {
+            if let Some(tty) = controlling_tty()? {
+                return Ok(Location::Ghostty { tty });
+            }
+        }
+        _ => {}
     }
     Ok(bundle_id.map_or(Location::Unknown, app_location))
 }
@@ -431,6 +443,77 @@ mod tests {
                 name: None
             }
         );
+    }
+
+    const GHOSTTY_MARKERS: [&str; 2] = [
+        "TERM_PROGRAM=ghostty",
+        "__CFBundleIdentifier=com.mitchellh.ghostty",
+    ];
+
+    #[test]
+    fn classify_reads_the_ghostty_tty() {
+        let location = classify_markers(&GHOSTTY_MARKERS, tty("/dev/ttys007"));
+
+        assert_eq!(
+            location,
+            Location::Ghostty {
+                tty: "/dev/ttys007".into()
+            }
+        );
+    }
+
+    #[test]
+    fn classify_falls_back_to_the_app_when_ghostty_has_no_tty() {
+        let location = classify_markers(&GHOSTTY_MARKERS, no_tty);
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.mitchellh.ghostty".into(),
+                name: None
+            }
+        );
+    }
+
+    #[test]
+    fn classify_ignores_a_ghostty_marker_leaked_into_another_app() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=ghostty",
+                "__CFBundleIdentifier=com.example.editor",
+            ],
+            tty("/dev/ttys007"),
+        );
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.example.editor".into(),
+                name: None
+            }
+        );
+    }
+
+    #[test]
+    fn classify_does_not_treat_a_forwarded_ghostty_marker_as_ghostty() {
+        let location = classify_markers(&["TERM_PROGRAM=ghostty"], tty("/dev/ttys007"));
+
+        assert_eq!(location, Location::Unknown);
+    }
+
+    #[test]
+    fn classify_prefers_tmux_over_the_hosting_ghostty() {
+        let location = classify_markers(
+            &[
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+                "TERM_PROGRAM=ghostty",
+                "__CFBundleIdentifier=com.mitchellh.ghostty",
+            ],
+            tty("/dev/ttys001"),
+        );
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
     }
 
     #[test]

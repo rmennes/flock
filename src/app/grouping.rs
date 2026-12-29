@@ -123,6 +123,7 @@ pub(super) fn host_of(location: &Location) -> Group {
             name.clone().unwrap_or_else(|| bundle_id.clone()),
         ),
         Location::ITerm { .. } => ("iterm".to_owned(), "iTerm".to_owned()),
+        Location::Ghostty { .. } => ("ghostty".to_owned(), "Ghostty".to_owned()),
         Location::Unknown => ("unknown".to_owned(), "Unknown".to_owned()),
     };
     Group {

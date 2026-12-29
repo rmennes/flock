@@ -17,7 +17,7 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 
 - **Waiting is known, not guessed.** flock reads the status Claude Code records for each session, so a permission prompt never looks like a long build. When that status is missing, flock falls back to transcript heuristics and marks the result as a guess.
 - **Search.** Fuzzy search over session names, titles, directories, branches and prompts.
-- **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, JetBrains IDEs and desktop apps.
+- **Jump.** Enter brings the agent's window to the front: Rex, tmux, cmux, iTerm2, Ghostty, JetBrains IDEs and desktop apps.
 - **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
 - **Views.** A flat list, a subagent tree, or sessions grouped by project or by host. Select a subagent in the tree to read its chat: the prompt it was given, its replies and its tool calls, in the detail panel or, with `tab`, the full detail view.
 - **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill, the small file of your pins and nicknames when you set one, if you turn on `track_unread` the small file of what you have seen, and, only if you turn on `[actions] allow_from_dashboard`, answering a permission prompt.
@@ -30,7 +30,7 @@ The reasoning behind these choices is in the [design doc](docs/design.md).
 
 ## Requirements
 
-- macOS or Linux. Jumping to a tmux pane works on both. The Rex and cmux jumps focus the pane through their own CLIs, and on macOS then bring the app forward with `open`, so they work on Linux too. iTerm2, JetBrains and desktop-app jumps are macOS only.
+- macOS or Linux. Jumping to a tmux pane works on both. The Rex and cmux jumps focus the pane through their own CLIs, and on macOS then bring the app forward with `open`, so they work on Linux too. iTerm2, Ghostty, JetBrains and desktop-app jumps are macOS only. Reaching the exact Ghostty tab needs Ghostty 1.4 or newer with AppleScript left on (the default).
 - Claude Code.
 - Rust 1.95 or newer to build from source.
 

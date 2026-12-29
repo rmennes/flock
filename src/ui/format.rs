@@ -247,6 +247,7 @@ pub(super) fn location_tag(location: &Location, width: usize) -> String {
         Location::Tmux { .. } => "tmux".to_owned(),
         Location::JetBrains { .. } => "jb".to_owned(),
         Location::ITerm { .. } => "iTrm".to_owned(),
+        Location::Ghostty { .. } => "ghst".to_owned(),
         Location::App {
             name: Some(name), ..
         } => truncate_to_width(name, width),
@@ -281,6 +282,7 @@ pub(super) fn location_description(location: &Location) -> String {
         Location::Tmux { pane } => format!("tmux pane {pane}"),
         Location::JetBrains { bundle_id } => format!("JetBrains IDE {bundle_id}"),
         Location::ITerm { tty } => format!("iTerm2 {tty}"),
+        Location::Ghostty { tty } => format!("Ghostty {tty}"),
         Location::App {
             bundle_id,
             name: Some(name),

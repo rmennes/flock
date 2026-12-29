@@ -42,6 +42,7 @@ pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Re
         Location::Tmux { pane } => tmux::send_key(pane, key),
         Location::JetBrains { .. }
         | Location::ITerm { .. }
+        | Location::Ghostty { .. }
         | Location::App { .. }
         | Location::Unknown => bail!("sending keys is not supported for this terminal"),
     }
@@ -54,6 +55,7 @@ fn capture_screen(location: &Location) -> anyhow::Result<String> {
         Location::Tmux { pane } => tmux::capture_screen(pane),
         Location::JetBrains { .. }
         | Location::ITerm { .. }
+        | Location::Ghostty { .. }
         | Location::App { .. }
         | Location::Unknown => bail!("reading the screen is not supported for this terminal"),
     }
@@ -131,6 +133,7 @@ mod tests {
         for location in [
             Location::Unknown,
             Location::ITerm { tty: "t".into() },
+            Location::Ghostty { tty: "t".into() },
             Location::JetBrains {
                 bundle_id: "b".into(),
             },

@@ -40,7 +40,7 @@ return "NOTFOUND""#
     )
 }
 
-fn applescript_string(text: &str) -> String {
+pub(super) fn applescript_string(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
     format!("\"{escaped}\"")
 }

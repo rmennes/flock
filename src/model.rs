@@ -316,6 +316,9 @@ pub enum Location {
     ITerm {
         tty: String,
     },
+    Ghostty {
+        tty: String,
+    },
     App {
         bundle_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +335,7 @@ impl Location {
             Location::Rex { .. } | Location::Cmux { .. } | Location::Tmux { .. } => true,
             Location::JetBrains { .. }
             | Location::ITerm { .. }
+            | Location::Ghostty { .. }
             | Location::App { .. }
             | Location::Unknown => false,
         }

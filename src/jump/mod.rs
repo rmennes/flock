@@ -2,6 +2,7 @@
 
 mod cmux;
 mod command;
+mod ghostty;
 mod iterm;
 mod jetbrains;
 mod locate;
@@ -43,6 +44,7 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
         Location::Tmux { pane } => tmux::focus(pane)?,
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),
         Location::ITerm { tty } => iterm::focus(tty)?,
+        Location::Ghostty { tty } => return ghostty::focus(tty),
         Location::App { bundle_id, .. } => {
             command::activate_app(bundle_id).run_and_wait()?;
             return Ok(JumpOutcome::AppActivated);
