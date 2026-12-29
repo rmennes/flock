@@ -1,7 +1,7 @@
 //! Which window each OpenCode session is in. The server does not link the two, so they are
 //! paired by the session named on a window's command line, or else by directory.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -82,6 +82,16 @@ impl Windows {
             })
         });
         Self(windows.collect())
+    }
+
+    pub(super) fn named_ids_missing_from(&self, sessions: &[ServerSession]) -> Vec<String> {
+        let named_ids: BTreeSet<&String> = self
+            .0
+            .iter()
+            .filter_map(|window| window.named_session_id.as_ref())
+            .filter(|&named_id| sessions.iter().all(|session| &session.id != named_id))
+            .collect();
+        named_ids.into_iter().cloned().collect()
     }
 
     /// The sessions some window is taken to be showing: the one it names, or else the one in

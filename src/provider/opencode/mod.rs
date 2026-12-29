@@ -47,7 +47,7 @@ impl Provider for OpenCodeProvider {
     }
 
     fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
-        let Some(snapshot) = self
+        let Some(mut snapshot) = self
             .server
             .snapshot()
             .context("reading the OpenCode server")?
@@ -60,6 +60,14 @@ impl Provider for OpenCodeProvider {
             .context("listing OpenCode windows")?;
         let mut directories = DirectoryIndex::default();
         let windows = Windows::of(processes, &mut directories);
+        let unlisted_ids = windows.named_ids_missing_from(&snapshot.sessions);
+        if !unlisted_ids.is_empty() {
+            let named = self
+                .server
+                .sessions_named(&unlisted_ids)
+                .context("reading the sessions OpenCode windows name")?;
+            snapshot.sessions.extend(named);
+        }
         let claimed_ids = windows.claimed_session_ids(&snapshot.sessions, &mut directories);
         Ok(snapshot
             .sessions

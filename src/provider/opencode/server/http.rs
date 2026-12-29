@@ -13,7 +13,7 @@ use anyhow::bail;
 use super::api::{Api, new_agent};
 use super::discovery::{loopback_address, read_registration, registration_path};
 use super::wire::{ActiveSessions, Envelope, Form, PermissionRequest, Session};
-use super::{OpenCodeServer, PendingPermission, Snapshot};
+use super::{OpenCodeServer, PendingPermission, ServerSession, Snapshot};
 use crate::provider::liveness::ProcessStartTimes;
 
 const RECENT_SESSION_LIMIT: &str = "100";
@@ -56,8 +56,9 @@ fn is_process_running(pid: u32) -> anyhow::Result<bool> {
         .is_some())
 }
 
-impl OpenCodeServer for HttpServer {
-    fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>> {
+impl HttpServer {
+    /// The API of the registered server and its version; `None` when none is running.
+    fn connect(&self) -> anyhow::Result<Option<(Api<'_>, Option<String>)>> {
         let Some(path) = &self.registration_path else {
             bail!("cannot look for an OpenCode server: set HOME or XDG_STATE_HOME");
         };
@@ -69,6 +70,15 @@ impl OpenCodeServer for HttpServer {
         }
         let address = loopback_address(&registration.url)?;
         let api = Api::new(&self.agent, address, registration.password.as_deref());
+        Ok(Some((api, registration.version)))
+    }
+}
+
+impl OpenCodeServer for HttpServer {
+    fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>> {
+        let Some((api, version)) = self.connect()? else {
+            return Ok(None);
+        };
         let active: Envelope<ActiveSessions> = match api.get("/api/session/active", &[]) {
             Ok(active) => active,
             // A stale registration whose PID now belongs to some other process.
@@ -76,8 +86,23 @@ impl OpenCodeServer for HttpServer {
             Err(error) => return Err(error),
         };
         let mut snapshot = read_sessions(&api, active.data)?;
-        snapshot.version = registration.version;
+        snapshot.version = version;
         Ok(Some(snapshot))
+    }
+
+    fn sessions_named(&mut self, session_ids: &[String]) -> anyhow::Result<Vec<ServerSession>> {
+        let Some((api, _)) = self.connect()? else {
+            return Ok(Vec::new());
+        };
+        let mut sessions = Vec::new();
+        for session_id in session_ids {
+            if let Some(session) = fetch_session(&api, session_id)?
+                && session.parent_id.is_none()
+            {
+                sessions.push(session.into());
+            }
+        }
+        Ok(sessions)
     }
 }
 

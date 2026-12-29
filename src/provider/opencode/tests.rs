@@ -14,9 +14,27 @@ const PROJECT: &str = "/work/webapp";
 
 struct FakeServer(Option<Snapshot>);
 
+/// A server whose snapshot leaves out a session it can still be asked for.
+struct PagedServer(ServerSession);
+
+impl OpenCodeServer for PagedServer {
+    fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>> {
+        Ok(Some(Snapshot::default()))
+    }
+
+    fn sessions_named(&mut self, session_ids: &[String]) -> anyhow::Result<Vec<ServerSession>> {
+        assert_eq!(session_ids, std::slice::from_ref(&self.0.id));
+        Ok(vec![self.0.clone()])
+    }
+}
+
 impl OpenCodeServer for FakeServer {
     fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>> {
         Ok(self.0.clone())
+    }
+
+    fn sessions_named(&mut self, _session_ids: &[String]) -> anyhow::Result<Vec<ServerSession>> {
+        Ok(Vec::new())
     }
 }
 
@@ -338,4 +356,18 @@ fn a_session_is_named_after_its_directory_and_titled_by_the_server() {
     assert_eq!(sessions[0].model.as_deref(), Some("fake-model"));
     assert_eq!(sessions[0].version.as_deref(), Some("2.5.1"));
     assert_eq!(sessions[0].cwd, PathBuf::from(PROJECT));
+}
+
+#[test]
+fn a_session_named_on_a_command_line_has_a_row_however_old_it_is() {
+    let lister = FakeWindows {
+        windows: vec![window(7, &["-s", "old"])],
+        listings: Arc::default(),
+    };
+    let server = PagedServer(session("old"));
+    let mut provider = OpenCodeProvider::new(Box::new(server), Box::new(lister));
+
+    let sessions = provider.collect().expect("collects");
+
+    assert_eq!(ids(&sessions), ["old"]);
 }

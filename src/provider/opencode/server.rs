@@ -47,4 +47,8 @@ pub(super) struct Snapshot {
 pub(super) trait OpenCodeServer: Send {
     /// `None` when no server is running, which is not an error; lek never starts one.
     fn snapshot(&mut self) -> anyhow::Result<Option<Snapshot>>;
+
+    /// Those of `session_ids` that name a session the user started, however long ago it was
+    /// last used.
+    fn sessions_named(&mut self, session_ids: &[String]) -> anyhow::Result<Vec<ServerSession>>;
 }

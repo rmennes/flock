@@ -274,6 +274,23 @@ fn a_subagent_of_a_session_beyond_the_recent_page_counts_for_that_session() {
 }
 
 #[test]
+fn a_session_asked_for_by_id_is_read_unless_it_is_gone_or_a_subagent() {
+    let server = FakeServer::serving(vec![
+        ok("/api/session/ses_parent", fixture("subagent-parent.json")),
+        ok("/api/session/ses_child", fixture("subagent-child.json")),
+    ]);
+    let registration = registered(&server.url);
+    let ids = ["ses_parent", "ses_child", "ses_gone"].map(str::to_owned);
+
+    let sessions = HttpServer::with_registration(registration.path.clone(), |_| Ok(true))
+        .sessions_named(&ids)
+        .expect("sessions");
+
+    let found: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(found, ["ses_parent"]);
+}
+
+#[test]
 fn an_active_session_deleted_meanwhile_is_left_out() {
     let server = FakeServer::serving(vec![
         ok("/api/session/active", fixture("subagent-active.json")),
