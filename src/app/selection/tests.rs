@@ -69,7 +69,7 @@ fn selection_stops_at_last_session() {
     app.handle_key(press(KeyCode::Char('j')));
     app.handle_key(press(KeyCode::Char('j')));
 
-    assert_eq!(app.selected_session().map(|session| session.pid), Some(2));
+    assert_eq!(selected_session_id(&app), Some("s2"));
 }
 
 #[test]

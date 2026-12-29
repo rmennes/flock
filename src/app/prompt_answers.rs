@@ -6,13 +6,14 @@ use super::mode::Overlay;
 use super::plan_approval::PlanApprovalPrompt;
 use super::{ActionStatusKind, App, Panel, TableRow};
 use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
-use crate::model::{Location, Session};
+use crate::model::{Agent, Location, Session};
 
 /// An answer the event loop should send off the UI thread, then report with
 /// [`App::finish_decision`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionRequest {
     pub session_name: String,
+    pub agent: Agent,
     pub location: Location,
     pub decision: Decision,
 }
@@ -136,6 +137,7 @@ impl App {
         self.in_flight.is_sending_decision = true;
         self.requested_decision = Some(DecisionRequest {
             session_name: session.name,
+            agent: session.agent,
             location: session.location,
             decision,
         });
@@ -207,6 +209,7 @@ mod tests {
         assert_eq!(
             app.take_decision_request(),
             Some(DecisionRequest {
+                agent: Agent::Claude,
                 session_name: "web".into(),
                 location: Location::Tmux { pane: "%1".into() },
                 decision: Decision::Allow,
@@ -233,6 +236,7 @@ mod tests {
 
     fn plan_request(decision: Decision) -> DecisionRequest {
         DecisionRequest {
+            agent: Agent::Claude,
             session_name: "web".into(),
             location: Location::Tmux { pane: "%1".into() },
             decision,

@@ -5,7 +5,6 @@ use ratatui::style::Modifier;
 use super::super::*;
 use super::support::*;
 use crate::app::{App, Column, EnabledColumns};
-use crate::model::Session;
 use crate::provider::FixedProvider;
 
 #[test]
@@ -140,10 +139,7 @@ fn columns_hidden_by_config_are_not_counted_as_dropped() {
 
 #[test]
 fn the_dashboard_pages_by_the_table_rows_visible_after_a_draw() {
-    let sessions = (1..=30).map(|pid| Session {
-        pid,
-        ..named(&format!("s{pid}"))
-    });
+    let sessions = (1..=30).map(|number| named(&format!("s{number}")));
     let mut app = app_with(sessions.collect());
     render_to_text(&mut app, Size::new(80, 14));
 

@@ -7,15 +7,17 @@ use crate::app::tests::{
     selected_session_id, session, status_message, subagent,
 };
 use crate::app::{ActionStatusKind, App, KillRequest, ViewMode};
-use crate::model::Session;
+use crate::model::{Agent, Session, SessionProcess};
 use crate::search::QueryInput;
 
 const START_TIME: &str = "Mon Dec  7 14:26:39 2026";
 
 fn killable(session_id: &str, pid: u32) -> Session {
     Session {
-        pid,
-        process_start_time: Some(START_TIME.into()),
+        process: Some(SessionProcess {
+            pid,
+            start_time: START_TIME.into(),
+        }),
         ..session(session_id)
     }
 }
@@ -23,8 +25,11 @@ fn killable(session_id: &str, pid: u32) -> Session {
 fn kill_request(session_name: &str, pid: u32) -> KillRequest {
     KillRequest {
         session_name: session_name.into(),
-        pid,
-        process_start_time: START_TIME.into(),
+        agent: Agent::Claude,
+        process: SessionProcess {
+            pid,
+            start_time: START_TIME.into(),
+        },
         subagent_type: None,
     }
 }
@@ -142,7 +147,7 @@ fn x_on_an_earlier_subagents_row_asks_for_a_single_session() {
 }
 
 #[test]
-fn a_session_without_a_known_start_time_is_not_offered_for_killing() {
+fn a_session_without_a_process_is_not_offered_for_killing() {
     let mut app = app_with(vec![session("a")]);
 
     app.handle_key(press(KeyCode::Char('x')));
@@ -150,7 +155,7 @@ fn a_session_without_a_known_start_time_is_not_offered_for_killing() {
     assert_eq!(app.kill_confirmation(), None);
     assert_eq!(
         status_message(&app).as_deref(),
-        Some("cannot kill a: its process start time is unknown")
+        Some("cannot kill a: it has no process")
     );
 }
 

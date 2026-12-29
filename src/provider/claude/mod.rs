@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::jump::{LiveProcessTable, ProcessTable};
-use crate::model::{Agent, ContextUsage, EpochMillis, Location, Session};
+use crate::model::{Agent, ContextUsage, EpochMillis, Location, Session, SessionProcess};
 use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
 use crate::provider::liveness::{ProcessIdentity, ProcessStartTimes};
@@ -204,7 +204,10 @@ impl ClaudeProvider {
         Session {
             transcript_path: self.located_transcript_path(session_id),
             attention: plan_attention(session.attention, &pending_requests),
-            process_start_time: Some(live.process.start_time.clone()),
+            process: Some(SessionProcess {
+                pid: live.process.pid,
+                start_time: live.process.start_time.clone(),
+            }),
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, &settings, self.auto_compact_window_override),
@@ -301,7 +304,6 @@ fn build_session(file: &SessionFile, transcript: &TranscriptSummary) -> Session 
     );
     Session {
         agent: Agent::Claude,
-        pid: file.pid,
         session_id: file.session_id.clone(),
         name: session_name(file),
         cwd: file.cwd.clone(),

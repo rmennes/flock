@@ -83,7 +83,7 @@ fn trailing_note(context: KeyContext) -> Option<&'static str> {
 }
 
 fn kill_prompt(request: &KillRequest) -> String {
-    let session = format!("{} (pid {})", request.session_name, request.pid);
+    let session = format!("{} (pid {})", request.session_name, request.process.pid);
     match &request.subagent_type {
         Some(subagent) => format!("kill {session}, which runs subagent {subagent}? y/n"),
         None => format!("kill {session}? y/n"),

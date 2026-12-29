@@ -3,7 +3,7 @@ use crossterm::event::KeyCode;
 use super::support::*;
 use crate::app::{App, Panel, PanelVisibility, TableRow, ViewMode};
 use crate::jump::JumpOutcome;
-use crate::model::{Attention, Location, Session};
+use crate::model::{Attention, Location, Session, SessionProcess};
 
 #[test]
 fn footer_hints_follow_the_mode() {
@@ -80,8 +80,10 @@ fn a_seen_file_problem_replaces_the_key_hints() {
 #[test]
 fn kill_confirmation_replaces_the_key_hints() {
     let mut app = app_with(vec![Session {
-        pid: 4242,
-        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+        process: Some(SessionProcess {
+            pid: 4242,
+            start_time: "Mon Dec  7 14:26:39 2026".into(),
+        }),
         ..named("one")
     }]);
     press(&mut app, KeyCode::Char('x'));
@@ -106,8 +108,10 @@ fn a_watch_warning_replaces_the_key_hints() {
 #[test]
 fn a_kill_confirmation_hides_a_watch_warning() {
     let mut app = app_with(vec![Session {
-        pid: 4242,
-        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+        process: Some(SessionProcess {
+            pid: 4242,
+            start_time: "Mon Dec  7 14:26:39 2026".into(),
+        }),
         ..named("one")
     }]);
     app.report_watch_error(&anyhow::anyhow!("too many open files"));

@@ -5,13 +5,16 @@ use super::super::*;
 use super::support::*;
 use crate::app::{App, ViewMode};
 use crate::demo::chat;
-use crate::model::{Attention, AttentionSource, ChatRole, Location, Session};
+use crate::model::{Attention, AttentionSource, ChatRole, Location, Session, SessionProcess};
 
 #[test]
 fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
     let sessions = vec![
         Session {
-            pid: 41001,
+            process: Some(SessionProcess {
+                pid: 41001,
+                start_time: "Mon Dec  7 14:26:39 2026".into(),
+            }),
             session_id: "s-1".into(),
             name: "webapp-d0".into(),
             cwd: "/srv/webapp".into(),

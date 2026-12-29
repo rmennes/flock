@@ -13,7 +13,7 @@ use crate::app::tests::{app_with, session, subagent};
 use crate::app::{App, ChatHistory, KillRequest, Panel, ViewMode, Viewport};
 use crate::approval::DisplayedRequest;
 use crate::demo;
-use crate::model::{Attention, ChatEntry, ChatLog, ChatRole, Session};
+use crate::model::{Agent, Attention, ChatEntry, ChatLog, ChatRole, Session, SessionProcess};
 
 const ALL_CONTEXTS: [KeyContext; 14] = [
     KeyContext::Browse,
@@ -45,9 +45,8 @@ fn event_for(key: Key) -> KeyEvent {
     KeyEvent::new(key.code, modifiers)
 }
 
-fn live_session(pid: u32, id: &str) -> Session {
+fn live_session(id: &str) -> Session {
     Session {
-        pid,
         pr_url: Some("https://example.com/pull/1".into()),
         ..session(id)
     }
@@ -57,13 +56,13 @@ fn browse_app() -> App {
     let sessions = vec![
         Session {
             subagents: vec![subagent("a1", true)],
-            ..live_session(1, "s1")
+            ..live_session("s1")
         },
         Session {
             attention: Attention::NeedsAnswer,
-            ..live_session(2, "s2")
+            ..live_session("s2")
         },
-        live_session(3, "s3"),
+        live_session("s3"),
     ];
     let mut app = app_with(sessions)
         .with_view(ViewMode::Tree)
@@ -83,6 +82,18 @@ fn history_app(is_filtered: bool) -> App {
         press(&mut app, KeyCode::Enter);
     }
     app
+}
+
+fn kill_request() -> KillRequest {
+    KillRequest {
+        session_name: "s2".into(),
+        agent: Agent::Claude,
+        process: SessionProcess {
+            pid: 2,
+            start_time: "t".into(),
+        },
+        subagent_type: None,
+    }
 }
 
 /// An app in `context` with every row and key the bindings act on within reach.
@@ -123,12 +134,7 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
         }
         KeyContext::CopyMenu => press(&mut app, KeyCode::Char('y')),
         KeyContext::KillConfirmation => {
-            app.open_overlay(Overlay::KillConfirmation(KillRequest {
-                session_name: "s2".into(),
-                pid: 2,
-                process_start_time: "t".into(),
-                subagent_type: None,
-            }));
+            app.open_overlay(Overlay::KillConfirmation(kill_request()));
         }
         KeyContext::SettingsRows
         | KeyContext::SettingsText

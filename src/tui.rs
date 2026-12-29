@@ -166,7 +166,7 @@ fn deliver_in_background(pending: PendingNotification, sender: Sender<LoopEvent>
 
 fn send_decision_in_background(request: DecisionRequest, sender: Sender<LoopEvent>) {
     thread::spawn(move || {
-        let result = request.decision.send(&request.location);
+        let result = request.decision.send(request.agent, &request.location);
         send_to_loop(&sender, LoopEvent::DecisionSent(request, result));
     });
 }
@@ -182,7 +182,7 @@ fn read_chat_history_in_background(request: ChatHistoryRequest, sender: Sender<L
 /// Terminating runs `ps` and `kill`, so the UI keeps drawing meanwhile.
 fn kill_in_background(request: KillRequest, sender: Sender<LoopEvent>) {
     thread::spawn(move || {
-        let result = kill::terminate(request.pid, &request.process_start_time);
+        let result = kill::kill_session(request.agent, &request.process);
         send_to_loop(&sender, LoopEvent::KillFinished(request, result));
     });
 }
@@ -273,7 +273,7 @@ mod tests {
     use crate::actions::ActionTask;
     use crate::app::{ChatHistory, ErrorSeverity, FooterMessage};
     use crate::approval::Decision;
-    use crate::model::{Location, Session};
+    use crate::model::{Agent, Location, Session, SessionProcess};
     use crate::provider::FixedProvider;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -379,6 +379,7 @@ mod tests {
     fn a_failed_decision_event_reports_the_failure_in_the_status() {
         let mut app = App::new(Vec::new());
         let request = DecisionRequest {
+            agent: Agent::Claude,
             session_name: "a".into(),
             location: Location::Unknown,
             decision: Decision::Deny,
@@ -467,8 +468,11 @@ mod tests {
         let mut app = App::new(Vec::new());
         let request = KillRequest {
             session_name: "a".into(),
-            pid: 11,
-            process_start_time: "start".into(),
+            agent: Agent::Claude,
+            process: SessionProcess {
+                pid: 11,
+                start_time: "start".into(),
+            },
             subagent_type: None,
         };
 

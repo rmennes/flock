@@ -4,13 +4,15 @@ use super::{Mode, Overlay};
 use crate::app::tests::{app_with, press, session, type_text};
 use crate::app::{App, KillRequest};
 use crate::demo;
-use crate::model::Session;
+use crate::model::{Agent, Session, SessionProcess};
 use crate::search::QueryInput;
 
 fn killable_session() -> Session {
     Session {
-        pid: 11,
-        process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+        process: Some(SessionProcess {
+            pid: 11,
+            start_time: "Mon Dec  7 14:26:39 2026".into(),
+        }),
         ..session("a")
     }
 }
@@ -22,8 +24,11 @@ fn app_with_a_killable_session() -> App {
 fn kill_request() -> KillRequest {
     KillRequest {
         session_name: "a".into(),
-        pid: 11,
-        process_start_time: "t".into(),
+        agent: Agent::Claude,
+        process: SessionProcess {
+            pid: 11,
+            start_time: "t".into(),
+        },
         subagent_type: None,
     }
 }

@@ -5,7 +5,7 @@ use super::support::*;
 use crate::actions::OpenCommandTemplate;
 use crate::app::{TableRow, ViewMode};
 use crate::demo::realistic_sessions as demo_sessions;
-use crate::model::{Session, Subagent};
+use crate::model::{Session, SessionProcess, Subagent};
 
 #[test]
 fn footer_summarises_the_request_when_the_detail_panel_is_hidden() {
@@ -86,8 +86,10 @@ fn kill_prompt_on_a_subagent_row_names_the_subagent() {
     let mut app = app_in_view(
         ViewMode::Tree,
         vec![Session {
-            pid: 4242,
-            process_start_time: Some("Mon Dec  7 14:26:39 2026".into()),
+            process: Some(SessionProcess {
+                pid: 4242,
+                start_time: "Mon Dec  7 14:26:39 2026".into(),
+            }),
             subagents: vec![Subagent {
                 agent_id: "a1".into(),
                 agent_type: "Explore".into(),

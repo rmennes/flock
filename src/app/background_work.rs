@@ -38,7 +38,7 @@ impl App {
                 ActionStatusKind::Succeeded,
                 format!(
                     "sent SIGTERM to {} (pid {})",
-                    request.session_name, request.pid
+                    request.session_name, request.process.pid
                 ),
             ),
             Err(error) => (
