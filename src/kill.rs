@@ -4,7 +4,7 @@ use anyhow::bail;
 
 use crate::command_line::CommandLine;
 
-use crate::provider::claude::liveness::ProcessStartTimes;
+use crate::provider::liveness::ProcessStartTimes;
 
 /// Sends SIGTERM, on which Claude Code shuts down cleanly, to `pid`, but only while it is
 /// still the process that started at `process_start_time`.

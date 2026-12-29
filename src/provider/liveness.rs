@@ -26,7 +26,7 @@ impl ProcessStartTimes {
     pub(crate) fn of_processes(pids: &[u32]) -> anyhow::Result<Self> {
         let sysinfo_pids: Vec<Pid> = pids.iter().copied().map(Pid::from_u32).collect();
         let mut system = System::new().map_err(|error| {
-            anyhow!("opening the process table to check which Claude processes are alive: {error}")
+            anyhow!("opening the process table to check which agent processes are alive: {error}")
         })?;
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&sysinfo_pids),

@@ -1,4 +1,6 @@
 pub(crate) mod claude;
+pub(crate) mod liveness;
+mod locations;
 
 use std::path::{Path, PathBuf};
 
