@@ -10,7 +10,8 @@ use crate::model::Attention;
 use crate::named_choice::NamedChoice;
 
 pub(crate) use delivery::Delivery;
-pub use notifier::{Notifier, PendingNotification};
+pub use notifier::Notifier;
+pub(crate) use notifier::PendingNotification;
 pub(crate) use planner::{Notification, NotificationPlanner};
 
 /// The states a session can be notified about.
