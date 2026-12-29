@@ -41,13 +41,15 @@ lek asks OpenCode's background server which sessions exist and what each one is 
 | --- | --- |
 | Working or waiting for you | Always, even with no window |
 | Idle, with a window | Yes |
-| Idle with no window, or never prompted | No |
+| Idle or errored with no window, or never prompted | No |
 
-The states are `working`, `permission`, `question`, `idle` and `error`, plus `unread` with `track_unread`. A waiting session says what kind of request it is, not what the request contains. Once the list holds both agents, an `AG` column marks each row `cc` (Claude Code) or `oc` (OpenCode), and the detail panel names the agent.
+The states are `working`, `permission`, `question`, `idle` and `error`, plus `unread` with `track_unread`. A waiting session says what kind of request it is, not what the request contains. A subagent's request shows on the session that started it; subagents get no rows of their own. Once the list holds both agents, an `AG` column marks each row `cc` (Claude Code) or `oc` (OpenCode), and the detail panel names the agent.
 
 ### Which window a session is in
 
-OpenCode's server does not say which window shows a session, so lek pairs them by directory. It knows the window when the window was started to resume that session, or when it is the only OpenCode window in the session's directory. With several, the host column says `unclear`, and `enter` says how many windows there are instead of picking one.
+OpenCode's server does not say which window shows a session, so lek pairs them. It knows the window when the window was started with `--session`, or when it is the only OpenCode window in the session's directory. With several, the host column says `unclear`, and `enter` says how many windows there are instead of picking one. Windows started with `--server` or `--standalone` talk to another server and are ignored.
+
+An idle session has a row only when lek can tell that a window shows it: the window names it with `--session`, or a turn finished in that directory since the window started, or the window was started with `--continue`. A session you open from inside a window, for example from the session list, has no row until it finishes a turn there. A window started with `--session` keeps being paired with that session: a new one you start in it with `/new` shows while it works or waits, but not once it is idle.
 
 One case is wrong: if you close a window while its session keeps working, and one other OpenCode window is open in the same directory, lek takes that other window for the session's and jumps to it.
 
