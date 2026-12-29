@@ -169,8 +169,8 @@ mod tests {
 
     #[test]
     fn added_variables_reach_the_command() {
-        let output = CommandLine::new("sh", ["-c", "echo \"$FLOCK_TEST_SOCKET\""])
-            .with_env("FLOCK_TEST_SOCKET", "/run/a=b")
+        let output = CommandLine::new("sh", ["-c", "echo \"$LEK_TEST_SOCKET\""])
+            .with_env("LEK_TEST_SOCKET", "/run/a=b")
             .run_for_stdout()
             .expect("command succeeds");
 
@@ -191,11 +191,11 @@ mod tests {
 
     #[test]
     fn run_and_wait_reports_a_missing_program() {
-        let error = CommandLine::new("/nonexistent/flock-test-program", Vec::<String>::new())
+        let error = CommandLine::new("/nonexistent/lek-test-program", Vec::<String>::new())
             .run_and_wait()
             .expect_err("program is missing");
 
-        assert_eq!(error.to_string(), "running /nonexistent/flock-test-program");
+        assert_eq!(error.to_string(), "running /nonexistent/lek-test-program");
     }
 
     #[test]

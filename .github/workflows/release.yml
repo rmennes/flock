@@ -40,9 +40,9 @@ jobs:
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package
         run: |
-          archive="flock-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          archive="lek-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "${archive}"
-          cp "target/${{ matrix.target }}/release/flock" LICENSE README.md "${archive}/"
+          cp "target/${{ matrix.target }}/release/lek" LICENSE README.md "${archive}/"
           tar -czf "${archive}.tar.gz" "${archive}"
           if command -v sha256sum >/dev/null; then
             sha256sum "${archive}.tar.gz" > "${archive}.tar.gz.sha256"
@@ -51,8 +51,8 @@ jobs:
           fi
       - uses: actions/upload-artifact@v7
         with:
-          name: flock-${{ matrix.target }}
-          path: flock-*.tar.gz*
+          name: lek-${{ matrix.target }}
+          path: lek-*.tar.gz*
           if-no-files-found: error
 
   release:
@@ -94,9 +94,10 @@ jobs:
           path: tap
       - name: Commit updated formula
         run: |
-          .github/scripts/render-homebrew-formula.sh "${GITHUB_REF_NAME}" dist > tap/Formula/flock.rb
+          .github/scripts/render-homebrew-formula.sh "${GITHUB_REF_NAME}" dist > tap/Formula/lek.rb
           cd tap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --all --message "flock ${GITHUB_REF_NAME#v}"
+          git add Formula/lek.rb
+          git commit --all --message "lek ${GITHUB_REF_NAME#v}"
           git push

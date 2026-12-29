@@ -59,35 +59,35 @@ fn empty_dashboard_shows_header_placeholder_and_key_hints() {
 
     let screen = render_to_text(&mut app, SMALL);
 
-    assert_shows(&screen, &["flock", "no agents in the air", "/ search"]);
+    assert_shows(&screen, &["lek", "no agents in the air", "/ search"]);
 }
 
 #[test]
 fn search_bar_shows_the_query_match_count_and_cursor() {
-    let mut app = app_with(vec![named("flock"), named("abtop")]);
-    search_for(&mut app, "flo");
+    let mut app = app_with(vec![named("lek"), named("abtop")]);
+    search_for(&mut app, "le");
 
     let mut terminal = render_to_terminal(&mut app, SMALL);
     let screen = screen_text(&terminal);
 
-    let bar = position_in_row(&screen, "/flo", "/flo");
+    let bar = position_in_row(&screen, "/le", "/le");
     assert!(screen.contains("1/2"), "{screen}");
     assert!(!screen.contains("abtop"), "{screen}");
     assert_eq!(
         terminal.get_cursor_position().expect("cursor"),
-        Position::new(4, bar.y)
+        Position::new(3, bar.y)
     );
 }
 
 #[test]
 fn matched_name_chars_are_highlighted() {
-    let mut app = app_with(vec![named("my-flock")]);
-    search_for(&mut app, "flock");
+    let mut app = app_with(vec![named("my-lek")]);
+    search_for(&mut app, "lek");
 
     let terminal = render_to_terminal(&mut app, SMALL);
     let screen = screen_text(&terminal);
 
-    let name = position_in_row(&screen, "working?", "my-flock");
+    let name = position_in_row(&screen, "working?", "my-lek");
     let buffer = terminal.backend().buffer();
     assert!(
         !buffer[(name.x, name.y)]
@@ -130,7 +130,7 @@ fn matched_title_chars_are_highlighted_in_the_name_column() {
 fn directory_shows_the_searched_form_while_filtering() {
     let home = dirs::home_dir().unwrap_or_default();
     let mut app = app_with(vec![Session {
-        cwd: home.join("git/rmennes/flock"),
+        cwd: home.join("git/rmennes/lek"),
         ..named("one")
     }]);
     let unfiltered = render_to_text(&mut app, SMALL);
@@ -138,8 +138,8 @@ fn directory_shows_the_searched_form_while_filtering() {
 
     let filtered = render_to_text(&mut app, SMALL);
 
-    assert!(unfiltered.contains("~/g/r/flock"), "{unfiltered}");
-    assert!(filtered.contains("…nnes/flock"), "{filtered}");
+    assert!(unfiltered.contains("~/g/r/lek"), "{unfiltered}");
+    assert!(filtered.contains("…mennes/lek"), "{filtered}");
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn small_dashboard_keeps_the_table_and_detail_pane_and_drops_the_overview() {
     assert_shows(
         &screen,
         &[
-            "ᵛᵥᵛ flock · 6 sessions · 2 need you · ≈$15.95+ · view: flat · sort: attention ▲",
+            "ᵛᵥᵛ lek · 6 sessions · 2 need you · ≈$15.95+ · view: flat · sort: attention ▲",
             "STATE▲",
             "CMP%",
             "Fix login form validation",

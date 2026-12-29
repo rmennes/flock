@@ -88,9 +88,9 @@ mod tests {
 
     #[test]
     fn a_plain_path_is_not_quoted_in_the_cd_command() {
-        let text = CopyTarget::ChangeDirectoryCommand.text_for(&session_at("/work/flock"));
+        let text = CopyTarget::ChangeDirectoryCommand.text_for(&session_at("/work/lek"));
 
-        assert_eq!(text.as_deref(), Some("cd /work/flock"));
+        assert_eq!(text.as_deref(), Some("cd /work/lek"));
     }
 
     #[test]

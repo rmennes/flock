@@ -29,9 +29,9 @@ fn header_starts_with_the_mark_in_the_accent_colour() {
     let terminal = render_to_terminal(&mut app, SMALL);
     let screen = screen_text(&terminal);
 
-    assert!(screen.starts_with("ᵛᵥᵛ flock · 1 session"), "{screen}");
-    let flock = position_in_row(&screen, "ᵛᵥᵛ", "flock");
-    assert_eq!(flock.x, 4, "each bird is one column wide");
+    assert!(screen.starts_with("ᵛᵥᵛ lek · 1 session"), "{screen}");
+    let lek = position_in_row(&screen, "ᵛᵥᵛ", "lek");
+    assert_eq!(lek.x, 4, "each bird is one column wide");
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[(0, 0)].fg, Color::Cyan);
     assert_eq!(buffer[(2, 0)].fg, Color::Cyan);
@@ -97,7 +97,7 @@ fn header_drops_the_observed_cost_when_it_does_not_fit() {
     let header = app_with_observed_cost(3, 12.5, Size::new(50, 10));
 
     assert!(!header.contains("30d"), "{header}");
-    assert!(header.contains("flock"), "{header}");
+    assert!(header.contains("lek"), "{header}");
 }
 
 #[test]

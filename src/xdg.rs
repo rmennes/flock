@@ -1,9 +1,9 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// `flock`'s directory under an XDG base directory. The environment value counts only when
+/// `lek`'s directory under an XDG base directory. The environment value counts only when
 /// absolute, as the XDG base directory spec requires; otherwise `default_under_home` applies.
-pub(crate) fn flock_directory(
+pub(crate) fn lek_directory(
     xdg_home: Option<OsString>,
     home: Option<PathBuf>,
     default_under_home: &[&str],
@@ -18,5 +18,5 @@ pub(crate) fn flock_directory(
                     .fold(home, |dir, part| dir.join(part))
             })
         })?;
-    Some(base.join("flock"))
+    Some(base.join("lek"))
 }

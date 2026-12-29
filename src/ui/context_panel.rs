@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn a_nicknamed_session_is_listed_by_its_nickname() {
         let session = Session {
-            name: "flock".into(),
+            name: "lek".into(),
             nickname: Some("mine".into()),
             ..Session::default()
         };
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn the_bar_keeps_its_full_width_however_wide_the_panel_is() {
-        let session = session_using_half_the_window("flock");
+        let session = session_using_half_the_window("lek");
 
         let snug = context_line(&session, WIDTH_FITTING_FULL_BAR).to_string();
         let wide = context_line(&session, WIDTH_FITTING_FULL_BAR + 30).to_string();
@@ -192,11 +192,11 @@ mod tests {
 
     #[test]
     fn a_panel_too_narrow_for_any_bar_still_lists_the_name() {
-        let session = session_using_half_the_window("flock");
+        let session = session_using_half_the_window("lek");
 
         let line = context_line(&session, 10).to_string();
 
-        assert!(line.starts_with("flock"), "{line}");
+        assert!(line.starts_with("lek"), "{line}");
         assert_eq!(bar_cells(&line), 0);
     }
 }

@@ -1,4 +1,4 @@
-# Add a `--hello` flag to flock
+# Add a `--hello` flag to lek
 
 ## Context
 

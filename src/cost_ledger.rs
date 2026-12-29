@@ -1,5 +1,5 @@
-//! The cost flock has observed, kept per UTC day in `observed_cost.json` next to the seen
-//! file under `$XDG_STATE_HOME/flock/` or `~/.local/state/flock/`. Session costs are
+//! The cost lek has observed, kept per UTC day in `observed_cost.json` next to the seen
+//! file under `$XDG_STATE_HOME/lek/` or `~/.local/state/lek/`. Session costs are
 //! cumulative, so the file also keeps how much of each session's cost is already counted.
 
 use std::borrow::Cow;
@@ -189,7 +189,7 @@ impl CostLedger {
     }
 
     /// Adds to `today` what each session has cost since it was last seen. A session seen
-    /// for the first time only sets its starting point, so cost from before flock watched
+    /// for the first time only sets its starting point, so cost from before lek watched
     /// it is not counted.
     pub(crate) fn record(&mut self, sessions: &[Session], today: Day) {
         for session in sessions {
@@ -317,7 +317,7 @@ mod tests {
     }
 
     fn ledger_path(directory: &tempfile::TempDir) -> PathBuf {
-        directory.path().join("flock").join(FILE_NAME)
+        directory.path().join("lek").join(FILE_NAME)
     }
 
     fn fresh_ledger(directory: &tempfile::TempDir, today: Day) -> CostLedger {
@@ -571,7 +571,7 @@ mod tests {
     fn saving_into_an_unwritable_directory_is_an_error() {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut ledger = fresh_ledger(&directory, day(1));
-        make_read_only(&directory.path().join("flock"));
+        make_read_only(&directory.path().join("lek"));
 
         let error = ledger.save(day(1)).expect_err("save fails");
 
@@ -612,7 +612,7 @@ mod tests {
 
         let reloaded = fresh_ledger(&directory, day(1));
         assert_eq!(total(&reloaded, day(1)), 2.0);
-        let file_names: Vec<_> = fs::read_dir(directory.path().join("flock"))
+        let file_names: Vec<_> = fs::read_dir(directory.path().join("lek"))
             .expect("state dir")
             .map(|entry| entry.expect("entry").file_name())
             .collect();
@@ -716,7 +716,7 @@ mod tests {
     fn a_failed_save_leaves_the_changes_unsaved() {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut ledger = fresh_ledger(&directory, day(1));
-        make_read_only(&directory.path().join("flock"));
+        make_read_only(&directory.path().join("lek"));
         ledger.record(&[priced("a", 5.0)], day(1));
 
         ledger.save(day(1)).expect_err("directory is read-only");

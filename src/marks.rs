@@ -149,7 +149,7 @@ mod tests {
     }
 
     fn marks_path(directory: &tempfile::TempDir) -> PathBuf {
-        directory.path().join("flock").join("marks.json")
+        directory.path().join("lek").join("marks.json")
     }
 
     fn store_in(directory: &tempfile::TempDir) -> MarksStore {
@@ -301,7 +301,7 @@ mod tests {
     fn a_failed_write_is_an_error_and_keeps_the_marks_in_memory() {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut store = store_in(&directory);
-        fs::write(directory.path().join("flock"), "a file in the way").expect("write blocker");
+        fs::write(directory.path().join("lek"), "a file in the way").expect("write blocker");
         store.set_nickname("a", "login fix");
 
         let error = store

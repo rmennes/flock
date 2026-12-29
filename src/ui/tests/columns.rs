@@ -105,7 +105,7 @@ fn empty_dashboard_centres_the_v_formation_over_its_text() {
 
 #[test]
 fn the_nickname_input_replaces_the_search_bar_with_its_own_hints() {
-    let mut app = app_with(vec![named("flock")]);
+    let mut app = app_with(vec![named("lek")]);
     press(&mut app, KeyCode::Char('r'));
 
     let screen = render_to_text(&mut app, SMALL);

@@ -15,9 +15,9 @@ const MACOS_APP_KITTEN: &str = "kitty.app/Contents/MacOS/kitten";
 const LINUX_INSTALLER_KITTEN: &str = ".local/kitty.app/bin/kitten";
 
 const REMOTE_CONTROL_OFF_REASON: &str =
-    "to reach the tab, set up kitty remote control (see flock's README) and restart kitty";
+    "to reach the tab, set up kitty remote control (see lek's README) and restart kitty";
 const PERMISSION_REASON: &str =
-    "kitty refused: allow focus-window in kitty.conf (see flock's README)";
+    "kitty refused: allow focus-window in kitty.conf (see lek's README)";
 const NOT_RAISED_HINT: &str = "switch to kitty: its window is focused but could not be raised";
 const KITTEN_MISSING_REASON: &str = "kitten not found: add kitty's kitten to your PATH";
 
@@ -209,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn location_drops_a_descriptor_address_that_flock_cannot_use() {
+    fn location_drops_a_descriptor_address_that_lek_cannot_use() {
         let found = kitty_location(&[
             "TERM=xterm-kitty",
             "KITTY_WINDOW_ID=7",

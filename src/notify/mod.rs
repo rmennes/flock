@@ -1,4 +1,4 @@
-//! Desktop notifications for sessions that need the user while flock is not in focus.
+//! Desktop notifications for sessions that need the user while lek is not in focus.
 
 mod delivery;
 mod notifier;

@@ -3,9 +3,9 @@ use std::io::{self, Write};
 use anyhow::Context;
 use clap::Parser;
 
-use flock::api::config::{self, Config};
-use flock::api::{App, MarksStore, Provider, ViewMode};
-use flock::api::{marks, provider, tui};
+use lek::api::config::{self, Config};
+use lek::api::{App, MarksStore, Provider, ViewMode};
+use lek::api::{marks, provider, tui};
 
 /// See which AI coding agents are running, what they are doing, and which are waiting for you.
 #[derive(Parser)]
@@ -15,7 +15,7 @@ struct Cli {
     #[arg(long)]
     json: bool,
 
-    /// Quit after a successful jump, for running flock as a popup.
+    /// Quit after a successful jump, for running lek as a popup.
     #[arg(long)]
     exit_on_jump: bool,
 
@@ -62,14 +62,14 @@ mod tests {
 
     #[test]
     fn the_view_flag_takes_a_view_name() {
-        let cli = Cli::try_parse_from(["flock", "--view", "host"]).expect("valid flag");
+        let cli = Cli::try_parse_from(["lek", "--view", "host"]).expect("valid flag");
 
         assert_eq!(cli.view, Some(ViewMode::Host));
     }
 
     #[test]
     fn an_unknown_view_flag_is_rejected_with_the_choices() {
-        let error = Cli::try_parse_from(["flock", "--view", "forest"])
+        let error = Cli::try_parse_from(["lek", "--view", "forest"])
             .err()
             .expect("invalid flag");
 
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn the_view_flag_overrides_the_config_file() {
-        let cli = Cli::try_parse_from(["flock", "--view", "flat"]).expect("valid flag");
+        let cli = Cli::try_parse_from(["lek", "--view", "flat"]).expect("valid flag");
 
         let config = starting_config(&cli, configured_for(ViewMode::Project));
 
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn without_the_flag_the_config_view_applies() {
-        let cli = Cli::try_parse_from(["flock"]).expect("no flags");
+        let cli = Cli::try_parse_from(["lek"]).expect("no flags");
 
         let config = starting_config(&cli, configured_for(ViewMode::Project));
 

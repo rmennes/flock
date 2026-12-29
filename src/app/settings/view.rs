@@ -5,8 +5,7 @@ use crate::app::{App, Column, Panel};
 use crate::named_choice::NamedChoice;
 use crate::notify::NotifyState;
 
-const CONFIRMATION_QUESTION: &str =
-    "Let flock approve and deny agents' permission prompts for you?";
+const CONFIRMATION_QUESTION: &str = "Let lek approve and deny agents' permission prompts for you?";
 
 /// What the settings popup shows, so the renderer reads no state of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]

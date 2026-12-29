@@ -28,7 +28,7 @@ pub struct Session {
     /// The agent's own one-line summary of the session; a title the user set wins over a
     /// generated one.
     pub title: Option<String>,
-    /// The name the user gave the session in flock; wins over `title` and `name` on screen.
+    /// The name the user gave the session in lek; wins over `title` and `name` on screen.
     pub nickname: Option<String>,
     /// The model of the latest main-thread reply.
     pub model: Option<String>,
@@ -183,7 +183,7 @@ pub enum AutoCompactWindowSource {
     Configured,
     /// The agent compacts near the end of the model's full window.
     FullWindow,
-    /// The agent's built-in default, which its server may override out of flock's sight.
+    /// The agent's built-in default, which its server may override out of lek's sight.
     EstimatedDefault,
 }
 
@@ -293,7 +293,7 @@ fn ends_with_question(text: &str) -> bool {
 pub enum AttentionSource {
     /// The agent wrote its own status.
     Reported,
-    /// flock guessed the state from transcript and process heuristics.
+    /// lek guessed the state from transcript and process heuristics.
     #[default]
     Inferred,
 }

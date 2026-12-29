@@ -109,14 +109,14 @@ fn sort_order_survives_refreshes_and_keeps_the_selection() {
 fn a_search_query_ranks_by_relevance_and_the_sort_returns_when_it_is_cleared() {
     let mut app = app_with(vec![
         Session {
-            last_prompt: Some("port flock".into()),
+            last_prompt: Some("port lek".into()),
             ..costing("pricey", Some(9.0))
         },
-        costing("flock", Some(1.0)),
+        costing("lek", Some(1.0)),
     ]);
     sort_by_cost(&mut app);
     app.handle_key(press(KeyCode::Char('/')));
-    type_text(&mut app, "flock");
+    type_text(&mut app, "lek");
     let while_searching = visible_session_ids(&app)
         .into_iter()
         .map(str::to_owned)
@@ -124,8 +124,8 @@ fn a_search_query_ranks_by_relevance_and_the_sort_returns_when_it_is_cleared() {
 
     app.handle_key(press(KeyCode::Esc));
 
-    assert_eq!(while_searching, ["flock", "pricey"]);
-    assert_eq!(visible_session_ids(&app), ["pricey", "flock"]);
+    assert_eq!(while_searching, ["lek", "pricey"]);
+    assert_eq!(visible_session_ids(&app), ["pricey", "lek"]);
 }
 
 #[test]

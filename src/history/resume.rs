@@ -1,6 +1,6 @@
 use std::path::Path;
 
-/// The shell command that reopens a session. Flock only offers it for copying; it never
+/// The shell command that reopens a session. Lek only offers it for copying; it never
 /// runs it.
 pub(super) fn resume_command(directory: &Path, session_id: &str) -> String {
     format!(

@@ -79,7 +79,7 @@ fn subagent_rows_show_tokens_cost_and_age_in_their_columns() {
 
 #[test]
 fn a_pinned_session_shows_the_pin_marker_and_its_nickname() {
-    let mut app = app_with(vec![named("flock"), named("abtop")]);
+    let mut app = app_with(vec![named("lek"), named("abtop")]);
     press(&mut app, KeyCode::Char('p'));
     press(&mut app, KeyCode::Char('r'));
     for typed in "mine".chars() {

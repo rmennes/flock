@@ -30,12 +30,12 @@ pub(crate) fn history_rows() -> Vec<HistoryRow> {
         ),
         history_row(
             now,
-            "b7c3d915-flock",
+            "b7c3d915-lek",
             5,
             RowState::Loaded(EndedSession {
                 first_prompt: Some("Why does the table flicker when I resize the window?".into()),
                 last_answer: Some("The redraw clears the area before the layout settles.".into()),
-                directory: Some("/work/rmennes/flock".into()),
+                directory: Some("/work/rmennes/lek".into()),
                 branch: Some("main".into()),
                 ..ended_session(now, 5, 12, Ending::Interrupted)
             }),

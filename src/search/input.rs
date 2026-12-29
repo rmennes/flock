@@ -147,14 +147,13 @@ mod tests {
 
     #[test]
     fn typing_inserts_at_cursor() {
-        let mut input = input_with("flck");
-        input.handle_key(press(KeyCode::Left));
+        let mut input = input_with("lk");
         input.handle_key(press(KeyCode::Left));
 
-        input.handle_key(press(KeyCode::Char('o')));
+        input.handle_key(press(KeyCode::Char('e')));
 
-        assert_eq!(input.text(), "flock");
-        assert_eq!(input.cursor(), 3);
+        assert_eq!(input.text(), "lek");
+        assert_eq!(input.cursor(), 2);
     }
 
     #[test]
@@ -181,17 +180,17 @@ mod tests {
 
     #[test]
     fn ctrl_w_deletes_previous_word_and_trailing_space() {
-        let mut input = input_with("flock main  ");
+        let mut input = input_with("lek main  ");
 
         input.handle_key(ctrl('w'));
 
-        assert_eq!(input.text(), "flock ");
-        assert_eq!(input.cursor(), 6);
+        assert_eq!(input.text(), "lek ");
+        assert_eq!(input.cursor(), 4);
     }
 
     #[test]
     fn ctrl_w_keeps_text_after_cursor() {
-        let mut input = input_with("flock main");
+        let mut input = input_with("lek main");
         (0..4).for_each(|_| input.handle_key(press(KeyCode::Left)));
 
         input.handle_key(ctrl('w'));
@@ -202,7 +201,7 @@ mod tests {
 
     #[test]
     fn ctrl_u_clears_the_query() {
-        let mut input = input_with("flock main");
+        let mut input = input_with("lek main");
 
         input.handle_key(ctrl('u'));
 
@@ -246,11 +245,11 @@ mod tests {
     #[test]
     fn home_and_ctrl_a_move_to_the_start() {
         for key in [press(KeyCode::Home), ctrl('a')] {
-            let mut input = input_with("flock");
+            let mut input = input_with("lek");
 
             input.handle_key(key);
 
-            assert_eq!(input.text(), "flock");
+            assert_eq!(input.text(), "lek");
             assert_eq!(input.cursor(), 0);
         }
     }

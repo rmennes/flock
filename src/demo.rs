@@ -1,4 +1,4 @@
-//! Fictional sessions, for tests and for running flock without live agents.
+//! Fictional sessions, for tests and for running lek without live agents.
 
 use crate::model::{
     Attention, AttentionSource, AutoCompactWindow, AutoCompactWindowSource, ChatEntry, ChatLog,
@@ -22,7 +22,7 @@ const HAIKU: &str = "claude-haiku-4-5";
 
 /// Seven live sessions covering every attention state, with usage, cost, context, chat and
 /// subagents filled in the way the Claude provider reports them. The webapp session has 27
-/// subagents with 2 running, the flock session a nested tree, and the pipeline session only
+/// subagents with 2 running, the lek session a nested tree, and the pipeline session only
 /// finished ones. The last session has none of the new fields, like a session whose
 /// transcript has no replies yet.
 pub(crate) fn realistic_sessions() -> Vec<Session> {
@@ -30,7 +30,7 @@ pub(crate) fn realistic_sessions() -> Vec<Session> {
     vec![
         webapp_session(now),
         connector_session(now),
-        flock_session(now),
+        lek_session(now),
         pipeline_session(now),
         infra_session(now),
         plan::plan_session(now),
@@ -139,11 +139,11 @@ fn connector_session(now: u64) -> Session {
     }
 }
 
-fn flock_session(now: u64) -> Session {
+fn lek_session(now: u64) -> Session {
     Session {
         pid: 41230,
-        session_id: "a91b-flock".into(),
-        name: "flock-ui".into(),
+        session_id: "a91b-lek".into(),
+        name: "lek-ui".into(),
         title: Some("Dashboard layout".into()),
         model: Some("claude-opus-5-5".into()),
         tokens: TokenUsage {
@@ -155,8 +155,8 @@ fn flock_session(now: u64) -> Session {
         estimated_cost_usd: None,
         context: Some(extended_context_of(160_000)),
         recent_turn_tokens: vec![2_000, 5_000],
-        cwd: "/work/rmennes/flock".into(),
-        git_branch: Some("flock-v1".into()),
+        cwd: "/work/rmennes/lek".into(),
+        git_branch: Some("lek-v1".into()),
         entrypoint: "cli".into(),
         version: Some("2.1.340".into()),
         status_updated_at: minutes_ago(now, 1),
@@ -164,7 +164,7 @@ fn flock_session(now: u64) -> Session {
         attention_source: AttentionSource::Reported,
         current_task: Some("Edit src/ui/mod.rs".into()),
         last_prompt: Some("Build the abtop-style dashboard".into()),
-        subagents: flock_subagents(now),
+        subagents: lek_subagents(now),
         location: Location::Tmux { pane: "%4".into() },
         ..Session::default()
     }
@@ -322,11 +322,11 @@ fn webapp_subagents(now: u64) -> Vec<Subagent> {
 }
 
 /// A planner that spawned two explorers, one still running, next to a running reviewer.
-fn flock_subagents(now: u64) -> Vec<Subagent> {
+fn lek_subagents(now: u64) -> Vec<Subagent> {
     let minutes_ago = |minutes: u64| Some(EpochMillis(now - minutes * MINUTE_MILLIS));
     vec![
         Subagent {
-            agent_id: "flock-plan".into(),
+            agent_id: "lek-plan".into(),
             agent_type: "Plan".into(),
             description: Some("Design the subagent tree view".into()),
             model: Some(OPUS.into()),
@@ -337,12 +337,12 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             ..Subagent::default()
         },
         Subagent {
-            agent_id: "flock-read-abtop".into(),
+            agent_id: "lek-read-abtop".into(),
             agent_type: "Explore".into(),
             description: Some("Read abtop's tree rendering".into()),
             model: Some(HAIKU.into()),
             is_running: true,
-            parent_agent_id: Some("flock-plan".into()),
+            parent_agent_id: Some("lek-plan".into()),
             tokens: tokens_of(18_000),
             estimated_cost_usd: Some(0.02),
             started_at: minutes_ago(15),
@@ -350,11 +350,11 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             ..Subagent::default()
         },
         Subagent {
-            agent_id: "flock-widths".into(),
+            agent_id: "lek-widths".into(),
             agent_type: "Explore".into(),
             description: Some("Map ratatui table column widths".into()),
             model: Some(HAIKU.into()),
-            parent_agent_id: Some("flock-plan".into()),
+            parent_agent_id: Some("lek-plan".into()),
             tokens: tokens_of(9_500),
             estimated_cost_usd: Some(0.01),
             started_at: minutes_ago(14),
@@ -362,7 +362,7 @@ fn flock_subagents(now: u64) -> Vec<Subagent> {
             ..Subagent::default()
         },
         Subagent {
-            agent_id: "flock-review".into(),
+            agent_id: "lek-review".into(),
             agent_type: "code-reviewer".into(),
             description: Some("Review session_table.rs".into()),
             model: Some(SONNET.into()),

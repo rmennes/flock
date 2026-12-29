@@ -137,9 +137,9 @@ mod tests {
     #[test]
     fn a_missing_tool_reports_the_program() {
         let error =
-            copy_with(&tool("/nonexistent/flock-test-clip"), "text").expect_err("tool is missing");
+            copy_with(&tool("/nonexistent/lek-test-clip"), "text").expect_err("tool is missing");
 
-        assert_eq!(error.to_string(), "running /nonexistent/flock-test-clip");
+        assert_eq!(error.to_string(), "running /nonexistent/lek-test-clip");
     }
 
     #[test]
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_program_in_no_path_directory_is_not_on_the_path() {
-        assert!(!is_on_path("flock-no-such-clipboard-tool"));
+        assert!(!is_on_path("lek-no-such-clipboard-tool"));
     }
 
     #[cfg(target_os = "macos")]

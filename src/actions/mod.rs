@@ -1,4 +1,4 @@
-//! Actions on the selected session that leave flock running: opening its directory or pull
+//! Actions on the selected session that leave lek running: opening its directory or pull
 //! request, and copying its details to the clipboard.
 
 mod clipboard;

@@ -2,7 +2,7 @@ use super::PromptKey;
 use super::command;
 use crate::command_line::CommandLine;
 
-/// Selects the pane's window and the pane itself. When flock runs inside tmux, its own
+/// Selects the pane's window and the pane itself. When lek runs inside tmux, its own
 /// client also switches to the pane's session; otherwise whichever client shows that
 /// session follows along.
 pub(super) fn focus(pane: &str) -> anyhow::Result<()> {

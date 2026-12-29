@@ -126,7 +126,7 @@ fn parse_placement(inspect_json: &str) -> anyhow::Result<BlockPlacement> {
     })
 }
 
-/// Rex puts its CLI on `PATH` only inside its own panes, so flock running in another
+/// Rex puts its CLI on `PATH` only inside its own panes, so lek running in another
 /// terminal finds it in the app's install location.
 fn rex_program() -> String {
     let candidates = [

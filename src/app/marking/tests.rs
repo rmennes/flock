@@ -85,7 +85,7 @@ fn group_labels(app: &App) -> Vec<&str> {
 }
 
 fn marks_path(directory: &tempfile::TempDir) -> PathBuf {
-    directory.path().join("flock").join("marks.json")
+    directory.path().join("lek").join("marks.json")
 }
 
 fn rename_selected(app: &mut App, nickname: &str) {

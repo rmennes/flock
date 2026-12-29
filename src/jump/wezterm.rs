@@ -105,7 +105,7 @@ struct ListedClient {
 }
 
 /// The macOS app bundle is not on `PATH`. The agent's environment is never consulted:
-/// it must not choose which program flock runs.
+/// it must not choose which program lek runs.
 fn find_program(app_program: &Path) -> String {
     if app_program.is_file() {
         app_program.display().to_string()

@@ -25,7 +25,7 @@ const PROMPT_MAX_CHARS: usize = 200;
 const RECENT_TURNS_KEPT: usize = 40;
 const COMPACT_BOUNDARY_SUBTYPE: &str = "compact_boundary";
 
-/// What flock needs from a session transcript, kept current as lines are appended.
+/// What lek needs from a session transcript, kept current as lines are appended.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct TranscriptSummary {
     pub git_branch: Option<String>,

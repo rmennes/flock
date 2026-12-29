@@ -4,16 +4,16 @@ set -euo pipefail
 tag=$1
 dist_dir=$2
 version=${tag#v}
-base_url="https://github.com/rmennes/flock/releases/download/${tag}/flock-${tag}"
+base_url="https://github.com/rmennes/lek/releases/download/${tag}/lek-${tag}"
 
 checksum_for() {
-  cut -d' ' -f1 "${dist_dir}/flock-${tag}-$1.tar.gz.sha256"
+  cut -d' ' -f1 "${dist_dir}/lek-${tag}-$1.tar.gz.sha256"
 }
 
 cat <<FORMULA
-class Flock < Formula
+class Lek < Formula
   desc "Terminal dashboard for AI coding agents"
-  homepage "https://github.com/rmennes/flock"
+  homepage "https://github.com/rmennes/lek"
   version "${version}"
   license "MIT"
 
@@ -34,11 +34,11 @@ class Flock < Formula
   end
 
   def install
-    bin.install "flock"
+    bin.install "lek"
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/flock --version")
+    assert_match version.to_s, shell_output("#{bin}/lek --version")
   end
 end
 FORMULA
