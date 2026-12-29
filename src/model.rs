@@ -319,6 +319,10 @@ pub enum Location {
     JetBrains {
         bundle_id: String,
     },
+    #[serde(rename = "vscode")]
+    VsCode {
+        bundle_id: String,
+    },
     #[serde(rename = "iterm")]
     ITerm {
         tty: String,
@@ -347,6 +351,7 @@ impl Location {
             Location::Rex { .. } | Location::Cmux { .. } | Location::Tmux { .. } => true,
             Location::Zellij { .. }
             | Location::JetBrains { .. }
+            | Location::VsCode { .. }
             | Location::ITerm { .. }
             | Location::Ghostty { .. }
             | Location::Kitty { .. }

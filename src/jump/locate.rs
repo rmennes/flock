@@ -6,6 +6,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::ghostty;
 use super::kitty;
+use super::vscode;
 use super::zellij;
 use crate::command_line::CommandLine;
 use crate::model::Location;
@@ -92,6 +93,25 @@ fn with_application_name(processes: &mut impl ProcessTable, location: Location) 
 
 /// Picks the most specific location the environment's markers support.
 pub(super) fn classify(
+    environment: &Environment,
+    controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Location> {
+    // An editor started with `code` from a multiplexer passes its pane variables on, and keys
+    // sent there would reach the wrong pane. A multiplexer running inside the editor's
+    // terminal replaces TERM_PROGRAM, so it is not caught here.
+    if let Some(editor_bundle_id) = vscode::terminal_bundle_id(environment) {
+        // Without a terminal the markers were inherited from an app started in the editor.
+        if controlling_tty()?.is_some() {
+            return Ok(Location::VsCode {
+                bundle_id: editor_bundle_id.to_string(),
+            });
+        }
+        return classify_outside_editor_terminal(environment, || Ok(None));
+    }
+    classify_outside_editor_terminal(environment, controlling_tty)
+}
+
+fn classify_outside_editor_terminal(
     environment: &Environment,
     controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<Location> {
@@ -183,11 +203,16 @@ fn multiplexer_location(environment: &Environment) -> Option<Location> {
     })
 }
 
-/// Agents hosted inside a JetBrains IDE, such as its Claude plugin, belong to a
+/// Agents hosted inside an IDE, such as its Claude plugin or extension, belong to a
 /// project window just like the IDE's terminal does.
 fn app_location(bundle_id: &str) -> Location {
     if bundle_id.starts_with(JETBRAINS_BUNDLE_PREFIX) {
         return Location::JetBrains {
+            bundle_id: bundle_id.to_string(),
+        };
+    }
+    if vscode::is_editor(bundle_id) {
+        return Location::VsCode {
             bundle_id: bundle_id.to_string(),
         };
     }

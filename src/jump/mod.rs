@@ -11,6 +11,7 @@ mod plan_dialog;
 mod prompt_key;
 mod rex;
 mod tmux;
+mod vscode;
 mod zellij;
 
 use std::path::Path;
@@ -22,6 +23,7 @@ pub(crate) use locate::Environment;
 pub(crate) use locate::{LiveProcessTable, ProcessTable, locate_in};
 pub(crate) use plan_dialog::PlanChoice;
 pub(crate) use prompt_key::{PromptKey, approve_plan, cancel_plan, send_prompt_key};
+pub(crate) use vscode::editor_name;
 
 use crate::model::Location;
 
@@ -29,7 +31,7 @@ use crate::model::Location;
 pub enum JumpOutcome {
     /// The agent's own pane, tab or project window is in front.
     Focused,
-    /// The agent's pane has focus, but its tab may be hidden until the user acts on the hint.
+    /// A window came forward, and the hint says what the user may still have to check or do.
     FocusedWithHint(&'static str),
     /// Only the hosting app came forward; its windows are as the user left them.
     AppActivated,
@@ -56,6 +58,7 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
             });
         }
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),
+        Location::VsCode { bundle_id } => return vscode::focus(bundle_id, cwd),
         Location::ITerm { tty } => iterm::focus(tty)?,
         Location::Ghostty { tty } => return ghostty::focus(tty),
         Location::Kitty {

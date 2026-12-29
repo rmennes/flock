@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::SortDirection;
+use crate::jump;
 use crate::model::{EpochMillis, Location, Session};
 use crate::provider::claude::base_model_id;
 use crate::search;
@@ -247,6 +248,7 @@ pub(super) fn location_tag(location: &Location, width: usize) -> String {
         Location::Tmux { .. } => "tmux".to_owned(),
         Location::Zellij { .. } => "zj".to_owned(),
         Location::JetBrains { .. } => "jb".to_owned(),
+        Location::VsCode { bundle_id } => truncate_to_width(jump::editor_name(bundle_id), width),
         Location::ITerm { .. } => "iTrm".to_owned(),
         Location::Ghostty { .. } => "ghst".to_owned(),
         Location::Kitty { .. } => "kitty".to_owned(),
@@ -286,6 +288,9 @@ pub(super) fn location_description(location: &Location) -> String {
             session, pane_id, ..
         } => format!("Zellij session {session}, pane {pane_id}"),
         Location::JetBrains { bundle_id } => format!("JetBrains IDE {bundle_id}"),
+        Location::VsCode { bundle_id } => {
+            format!("{} ({bundle_id})", jump::editor_name(bundle_id))
+        }
         Location::ITerm { tty } => format!("iTerm2 {tty}"),
         Location::Ghostty { tty } => format!("Ghostty {tty}"),
         Location::Kitty { window_id, .. } => format!("kitty window {window_id}"),
@@ -304,6 +309,36 @@ pub(super) fn location_description(location: &Location) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_locations_show_the_editor_name_instead_of_its_bundle_id() {
+        let cases = [
+            ("com.microsoft.VSCode", "VS Code"),
+            ("com.microsoft.VSCodeInsiders", "VS Code Insiders"),
+            ("com.todesktop.230313mzl4w4u92", "Cursor"),
+        ];
+
+        for (bundle_id, editor_name) in cases {
+            let location = Location::VsCode {
+                bundle_id: bundle_id.to_owned(),
+            };
+
+            assert_eq!(location_tag(&location, 20), editor_name);
+            assert_eq!(
+                location_description(&location),
+                format!("{editor_name} ({bundle_id})")
+            );
+        }
+    }
+
+    #[test]
+    fn an_editor_name_is_cut_to_the_host_column() {
+        let location = Location::VsCode {
+            bundle_id: "com.microsoft.VSCodeInsiders".into(),
+        };
+
+        assert_eq!(location_tag(&location, 8), "VS Code…");
+    }
 
     #[test]
     fn age_uses_the_largest_whole_unit() {

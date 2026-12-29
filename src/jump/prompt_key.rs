@@ -42,6 +42,7 @@ pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Re
         Location::Tmux { pane } => tmux::send_key(pane, key),
         Location::Zellij { .. }
         | Location::JetBrains { .. }
+        | Location::VsCode { .. }
         | Location::ITerm { .. }
         | Location::Ghostty { .. }
         | Location::Kitty { .. }
@@ -57,6 +58,7 @@ fn capture_screen(location: &Location) -> anyhow::Result<String> {
         Location::Tmux { pane } => tmux::capture_screen(pane),
         Location::Zellij { .. }
         | Location::JetBrains { .. }
+        | Location::VsCode { .. }
         | Location::ITerm { .. }
         | Location::Ghostty { .. }
         | Location::Kitty { .. }
