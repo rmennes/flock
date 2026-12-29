@@ -8,7 +8,7 @@ Before, the tag was created by hand and the crate version was edited separately,
 
 ## The flow
 
-Conventional commits land on `main`. release-plz reads them, works out the next version, and opens or updates a release PR containing the version bump and the changelog. Merging that PR makes release-plz push the tag, which triggers the release workflow: it builds the binaries, creates the GitHub release, and updates the Homebrew tap.
+Conventional commits land on `main`. release-plz reads them, works out the next version, and opens or updates a release PR containing the version bump and the changelog. The same workflow re-records the README screenshots and adds them to that PR when they changed. Merging the PR makes release-plz push the tag, which triggers the release workflow: it runs CI, builds the binaries, creates the GitHub release, and updates the Homebrew tap. A pre-release tag is published as a pre-release and leaves the tap alone.
 
 ```mermaid
 flowchart LR
@@ -27,6 +27,8 @@ Review the open release PR (check the version and changelog) and merge it. Nothi
 ## One-time setup
 
 The workflows need a fine-grained personal access token stored as the repository secret `RELEASE_PLZ_TOKEN`, with read/write access to Contents and Pull requests on this repository. A token is required because tags and PRs created with the default workflow token do not trigger other workflows, so the release workflow and CI would never run.
+
+Updating the tap needs a second secret, `HOMEBREW_TAP_TOKEN`, that can push to the tap repository.
 
 ## Safety net
 

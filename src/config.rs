@@ -2,8 +2,8 @@
 //! lek reads it at startup and rewrites it from the settings overlay (`config_writer`). Unknown keys are rejected so a typo is reported instead of ignored.
 //!
 //! Top-level keys choose the starting view and sort and the history window; the `[columns]`,
-//! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See the Configuration section
-//! of the README for every key.
+//! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See docs/configuration.md
+//! for every key.
 
 use std::env;
 use std::ffi::OsString;
