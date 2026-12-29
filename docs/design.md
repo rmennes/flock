@@ -16,7 +16,7 @@ abtop solves the *overview* part well, and lek takes it as its main inspiration.
 
 lek is a read-mostly observer. Each refresh, it combines several local signals into a single view of every session. It does not write to an agent's input unless the user opts into [answering permission prompts](#answering-permission-prompts); the only other thing it does to an agent is an explicit, confirmed [action](#actions) such as killing it.
 
-The refresh runs on a background thread, once a second and right away when the file watcher sees a change, so the UI keeps drawing and handling keys while it reads processes and transcripts. Refreshes never overlap: a request that arrives during one merges into a single follow-up. The first frame draws before the first result arrives. Answering a permission prompt is the one exception, since it must re-read the session before sending anything and so waits for the current refresh.
+The refresh runs on a background thread, once a second and right away when the file watcher sees a change, so the UI keeps drawing and handling keys while it reads processes and transcripts. Refreshes never overlap: a request that arrives during one merges into a single follow-up. The first frame draws before the first result arrives. Answering a permission prompt is the one exception, since it must re-read the session before sending anything. It reads only the agent that owns the session, so at most it waits for that agent's part of a running refresh and never for another agent's server.
 
 ```mermaid
 flowchart LR

@@ -5,19 +5,40 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use super::App;
+use crate::model::Session;
 use crate::provider::{self, Collection, Provider};
 
-/// Providers are stateful, so a collection holds the lock; a synchronous refresh waits for it.
-pub(super) type SharedProviders = Arc<Mutex<Vec<Box<dyn Provider>>>>;
+pub(super) type SharedProviders = Arc<Vec<SharedProvider>>;
 
-pub(super) fn share(providers: Vec<Box<dyn Provider>>) -> SharedProviders {
-    Arc::new(Mutex::new(providers))
+/// Providers are stateful, so each is locked while it collects. One lock each lets a single
+/// provider be read again without waiting for the others.
+pub(super) struct SharedProvider {
+    name: &'static str,
+    provider: Mutex<Box<dyn Provider>>,
 }
 
-pub(super) fn lock(providers: &SharedProviders) -> MutexGuard<'_, Vec<Box<dyn Provider>>> {
-    // A provider that panicked mid-collect leaves only cache state behind, which the next
-    // collect rebuilds.
-    providers.lock().unwrap_or_else(PoisonError::into_inner)
+impl SharedProvider {
+    pub(super) fn lock(&self) -> MutexGuard<'_, Box<dyn Provider>> {
+        // A provider that panicked mid-collect leaves only cache state behind, which the next
+        // collect rebuilds.
+        self.provider.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn collect(&self) -> (&'static str, anyhow::Result<Vec<Session>>) {
+        (self.name, self.lock().collect())
+    }
+}
+
+pub(super) fn share(providers: Vec<Box<dyn Provider>>) -> SharedProviders {
+    let shared = providers.into_iter().map(|provider| SharedProvider {
+        name: provider.name(),
+        provider: Mutex::new(provider),
+    });
+    Arc::new(shared.collect())
+}
+
+fn collect_shared(providers: &[SharedProvider]) -> Collection {
+    provider::merge_collected(providers.iter().map(SharedProvider::collect))
 }
 
 /// A collection the event loop should run off the UI thread, then report with
@@ -28,7 +49,7 @@ pub struct CollectionRequest {
 
 impl CollectionRequest {
     pub fn collect(self) -> Collection {
-        provider::collect_all(&mut lock(&self.providers))
+        collect_shared(&self.providers)
     }
 }
 
@@ -61,8 +82,30 @@ impl App {
 
     /// Collects on the calling thread, for callers that need the answer before they go on.
     pub fn refresh(&mut self) {
-        let collection = provider::collect_all(&mut lock(&self.providers));
+        let collection = collect_shared(&self.providers);
         self.apply_collected(collection);
+    }
+
+    /// The session as its provider lists it now, on the calling thread; `None` when it is
+    /// no longer listed. The table is left to a refresh in the background.
+    pub(super) fn read_again(&mut self, session_id: &str) -> anyhow::Result<Option<Session>> {
+        let owner = self.listing.provider_of(session_id);
+        let Some(shared) = self
+            .providers
+            .iter()
+            .find(|shared| Some(shared.name) == owner)
+        else {
+            return Ok(None);
+        };
+        let mut collection = provider::merge_collected([shared.collect()]);
+        self.request_refresh();
+        if let Some(failure) = collection.failures.pop() {
+            return Err(failure.error);
+        }
+        Ok(collection
+            .sessions
+            .into_iter()
+            .find(|session| session.session_id == session_id))
     }
 
     /// A failed provider keeps its previous sessions on screen and its error is kept for the
@@ -104,7 +147,6 @@ impl App {
 mod tests {
     use super::super::scripted_provider::ScriptedProvider;
     use super::*;
-    use crate::model::Session;
     use crate::provider::FixedProvider;
 
     fn session(name: &str) -> Session {

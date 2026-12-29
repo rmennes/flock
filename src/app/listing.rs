@@ -73,6 +73,12 @@ impl Listing {
             .map(|(&provider, session_ids)| (provider, session_ids))
     }
 
+    pub(super) fn provider_of(&self, session_id: &str) -> Option<&'static str> {
+        self.listed()
+            .find(|(_, session_ids)| session_ids.contains(session_id))
+            .map(|(provider, _)| provider)
+    }
+
     pub(super) fn has_listed(&self) -> bool {
         !self.session_ids_by_provider.is_empty()
     }
