@@ -96,12 +96,13 @@ Jumping is two steps. First, flock **locates** the agent once: it reads the proc
 
 - **Rex**: the process carries its Rex block ID. flock focuses that block, so the jump lands on the exact pane, then asks the Rex app to show the block's session.
 - **cmux** and **tmux**: the workspace or pane is found the same way abtop does it.
+- **Zellij**: the pane is focused in its session, and Zellij switches tabs as needed. From another Zellij session, flock moves its own terminal there, because focusing cannot cross sessions. With several terminals attached, Zellij moves only the most recently used one. When flock is outside Zellij and the session has none, the jump says how to attach instead: the environment names the app that created the session, which says nothing about where it is shown now. Markers inherited by an app started from a pane are ignored for agents without a terminal; a terminal inside such an app cannot be told apart from a real pane. Where tmux markers are present too, tmux wins, since the environment does not say which of the two is inner.
 - **JetBrains IDEs** (GoLand and friends): the process carries the IDE's bundle identifier and a JetBrains terminal marker. flock brings forward the IDE window for the session's project directory. Selecting the exact terminal tab inside the IDE is out of scope.
 - **iTerm2**: matched on the controlling TTY.
 - **Ghostty** (macOS): matched on the controlling TTY through AppleScript. The terminal marker alone is not trusted, because apps started from a Ghostty shell inherit it, so the bundle identifier has to be Ghostty's as well. When the tab cannot be reached, Ghostty is still brought forward and flock says why. A jump never launches Ghostty.
 - **Desktop apps** (Claude Desktop, SDK hosts): the owning app is activated as a best effort.
 
-Bringing an app to the front uses the macOS `open` command. The Rex and cmux jumps end with that step on macOS and skip it elsewhere, since their own CLIs have already focused the pane, so they work on Linux too. JetBrains, iTerm2, Ghostty and desktop-app jumps need macOS. tmux uses its own commands and works wherever tmux does.
+Bringing an app to the front uses the macOS `open` command. The Rex and cmux jumps end with that step on macOS and skip it elsewhere, since their own CLIs have already focused the pane, so they work on Linux too. JetBrains, iTerm2, Ghostty and desktop-app jumps need macOS. tmux and Zellij use their own commands and work wherever those do; a Zellij jump from outside Zellij also brings the hosting app forward on macOS.
 
 Sessions with no reachable window, such as headless SDK workers, are marked as non-jumpable instead of failing silently.
 

@@ -308,6 +308,13 @@ pub enum Location {
     Tmux {
         pane: String,
     },
+    Zellij {
+        session: String,
+        pane_id: String,
+        /// The app the session was first started from, on macOS.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_bundle_id: Option<String>,
+    },
     #[serde(rename = "jetbrains")]
     JetBrains {
         bundle_id: String,
@@ -333,7 +340,8 @@ impl Location {
     pub(crate) fn supports_prompt_keys(&self) -> bool {
         match self {
             Location::Rex { .. } | Location::Cmux { .. } | Location::Tmux { .. } => true,
-            Location::JetBrains { .. }
+            Location::Zellij { .. }
+            | Location::JetBrains { .. }
             | Location::ITerm { .. }
             | Location::Ghostty { .. }
             | Location::App { .. }

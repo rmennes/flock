@@ -5,6 +5,7 @@ use anyhow::{Context, anyhow};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::ghostty;
+use super::zellij;
 use crate::command_line::CommandLine;
 use crate::model::Location;
 
@@ -98,6 +99,21 @@ pub(super) fn classify(
     if let Some(location) = multiplexer_location(environment) {
         return Ok(location);
     }
+    if let Some(location) = zellij::location(environment) {
+        // Apps started from a Zellij pane inherit its markers, but the agents they host
+        // themselves have no terminal.
+        return match controlling_tty()? {
+            Some(_) => Ok(location),
+            None => hosting_app_location(environment, || Ok(None)),
+        };
+    }
+    hosting_app_location(environment, controlling_tty)
+}
+
+fn hosting_app_location(
+    environment: &Environment,
+    controlling_tty: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Location> {
     let bundle_id = environment.get("__CFBundleIdentifier");
     if environment.get("TERMINAL_EMULATOR") == Some(JETBRAINS_TERMINAL)
         && let Some(bundle_id) = bundle_id
@@ -157,10 +173,11 @@ fn app_location(bundle_id: &str) -> Location {
     }
 }
 
-/// Turns `ps -o tty=` output into a device path; `??` means no controlling terminal.
+/// Turns `ps -o tty=` output into a device path. Without a controlling terminal macOS
+/// prints `??` and Linux `?`.
 pub(super) fn parse_tty(ps_output: &str) -> Option<String> {
     let tty = ps_output.trim();
-    if tty.is_empty() || tty == "??" {
+    if tty.is_empty() || tty == "??" || tty == "?" {
         return None;
     }
     Some(format!("/dev/{tty}"))
@@ -378,6 +395,62 @@ mod tests {
         );
     }
 
+    const ZELLIJ_MARKERS: [&str; 3] = ["ZELLIJ=0", "ZELLIJ_SESSION_NAME=work", "ZELLIJ_PANE_ID=3"];
+
+    #[test]
+    fn classify_prefers_the_zellij_pane_over_the_hosting_terminal() {
+        let markers = [&ZELLIJ_MARKERS[..], &["TERM_PROGRAM=iTerm.app"]].concat();
+
+        let location = classify_markers(&markers, tty("/dev/ttys001"));
+
+        assert!(matches!(location, Location::Zellij { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_the_zellij_pane_over_inherited_kitty_markers() {
+        let markers = [
+            &ZELLIJ_MARKERS[..],
+            &["TERM=xterm-kitty", "KITTY_WINDOW_ID=1"],
+        ]
+        .concat();
+
+        let location = classify_markers(&markers, tty("/dev/ttys001"));
+
+        assert!(matches!(location, Location::Zellij { .. }));
+    }
+
+    #[test]
+    fn classify_prefers_tmux_over_zellij() {
+        let markers = [
+            &ZELLIJ_MARKERS[..],
+            &["TMUX=/tmp/tmux-501/default,1,0", "TMUX_PANE=%3"],
+        ]
+        .concat();
+
+        let location = classify_markers(&markers, tty("/dev/ttys001"));
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
+    }
+
+    #[test]
+    fn classify_ignores_zellij_markers_leaked_into_an_app_hosted_agent() {
+        let markers = [
+            &ZELLIJ_MARKERS[..],
+            &["__CFBundleIdentifier=com.anthropic.claudefordesktop"],
+        ]
+        .concat();
+
+        let location = classify_markers(&markers, no_tty);
+
+        assert_eq!(
+            location,
+            Location::App {
+                bundle_id: "com.anthropic.claudefordesktop".into(),
+                name: None
+            }
+        );
+    }
+
     #[test]
     fn classify_reads_the_jetbrains_terminal() {
         let location = classify_markers(
@@ -557,6 +630,7 @@ mod tests {
     #[test]
     fn parse_tty_without_a_controlling_terminal_is_none() {
         assert_eq!(parse_tty("??\n"), None);
+        assert_eq!(parse_tty("?\n"), None);
         assert_eq!(parse_tty(""), None);
     }
 

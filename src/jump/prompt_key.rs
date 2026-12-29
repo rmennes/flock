@@ -40,7 +40,8 @@ pub(crate) fn send_prompt_key(location: &Location, key: PromptKey) -> anyhow::Re
         Location::Rex { block_id } => rex::send_key(block_id, key),
         Location::Cmux { workspace_id } => cmux::send_key(workspace_id, key),
         Location::Tmux { pane } => tmux::send_key(pane, key),
-        Location::JetBrains { .. }
+        Location::Zellij { .. }
+        | Location::JetBrains { .. }
         | Location::ITerm { .. }
         | Location::Ghostty { .. }
         | Location::App { .. }
@@ -53,7 +54,8 @@ fn capture_screen(location: &Location) -> anyhow::Result<String> {
         Location::Rex { block_id } => rex::capture_screen(block_id),
         Location::Cmux { workspace_id } => cmux::capture_screen(workspace_id),
         Location::Tmux { pane } => tmux::capture_screen(pane),
-        Location::JetBrains { .. }
+        Location::Zellij { .. }
+        | Location::JetBrains { .. }
         | Location::ITerm { .. }
         | Location::Ghostty { .. }
         | Location::App { .. }
@@ -134,6 +136,11 @@ mod tests {
             Location::Unknown,
             Location::ITerm { tty: "t".into() },
             Location::Ghostty { tty: "t".into() },
+            Location::Zellij {
+                session: "s".into(),
+                pane_id: "1".into(),
+                host_bundle_id: None,
+            },
             Location::JetBrains {
                 bundle_id: "b".into(),
             },

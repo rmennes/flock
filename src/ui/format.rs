@@ -245,6 +245,7 @@ pub(super) fn location_tag(location: &Location, width: usize) -> String {
         Location::Rex { .. } => "rex".to_owned(),
         Location::Cmux { .. } => "cmux".to_owned(),
         Location::Tmux { .. } => "tmux".to_owned(),
+        Location::Zellij { .. } => "zj".to_owned(),
         Location::JetBrains { .. } => "jb".to_owned(),
         Location::ITerm { .. } => "iTrm".to_owned(),
         Location::Ghostty { .. } => "ghst".to_owned(),
@@ -280,6 +281,9 @@ pub(super) fn location_description(location: &Location) -> String {
         Location::Rex { block_id } => format!("Rex block {block_id}"),
         Location::Cmux { workspace_id } => format!("cmux workspace {workspace_id}"),
         Location::Tmux { pane } => format!("tmux pane {pane}"),
+        Location::Zellij {
+            session, pane_id, ..
+        } => format!("Zellij session {session}, pane {pane_id}"),
         Location::JetBrains { bundle_id } => format!("JetBrains IDE {bundle_id}"),
         Location::ITerm { tty } => format!("iTerm2 {tty}"),
         Location::Ghostty { tty } => format!("Ghostty {tty}"),

@@ -10,6 +10,7 @@ mod plan_dialog;
 mod prompt_key;
 mod rex;
 mod tmux;
+mod zellij;
 
 use std::path::Path;
 
@@ -42,6 +43,17 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
         Location::Rex { block_id } => return rex::focus(block_id),
         Location::Cmux { workspace_id } => cmux::focus(workspace_id)?,
         Location::Tmux { pane } => tmux::focus(pane)?,
+        Location::Zellij {
+            session,
+            pane_id,
+            host_bundle_id,
+        } => {
+            return zellij::focus(zellij::Target {
+                session,
+                pane_id,
+                host_bundle_id: host_bundle_id.as_deref(),
+            });
+        }
         Location::JetBrains { bundle_id } => return jetbrains::focus(bundle_id, cwd),
         Location::ITerm { tty } => iterm::focus(tty)?,
         Location::Ghostty { tty } => return ghostty::focus(tty),

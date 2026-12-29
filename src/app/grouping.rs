@@ -117,6 +117,9 @@ pub(super) fn host_of(location: &Location) -> Group {
             format!("cmux {workspace_id}"),
         ),
         Location::Tmux { .. } => ("tmux".to_owned(), "tmux".to_owned()),
+        Location::Zellij { session, .. } => {
+            (format!("zellij:{session}"), format!("Zellij {session}"))
+        }
         Location::JetBrains { bundle_id } => (format!("app:{bundle_id}"), bundle_id.clone()),
         Location::App { bundle_id, name } => (
             format!("app:{bundle_id}"),
