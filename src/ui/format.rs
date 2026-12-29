@@ -252,6 +252,7 @@ pub(super) fn location_tag(location: &Location, width: usize) -> String {
         Location::ITerm { .. } => "iTrm".to_owned(),
         Location::Ghostty { .. } => "ghst".to_owned(),
         Location::Kitty { .. } => "kitty".to_owned(),
+        Location::WezTerm { .. } => "wez".to_owned(),
         Location::App {
             name: Some(name), ..
         } => truncate_to_width(name, width),
@@ -294,6 +295,7 @@ pub(super) fn location_description(location: &Location) -> String {
         Location::ITerm { tty } => format!("iTerm2 {tty}"),
         Location::Ghostty { tty } => format!("Ghostty {tty}"),
         Location::Kitty { window_id, .. } => format!("kitty window {window_id}"),
+        Location::WezTerm { pane_id, .. } => format!("WezTerm pane {pane_id}"),
         Location::App {
             bundle_id,
             name: Some(name),

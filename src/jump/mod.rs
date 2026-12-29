@@ -12,6 +12,7 @@ mod prompt_key;
 mod rex;
 mod tmux;
 mod vscode;
+mod wezterm;
 mod zellij;
 
 use std::path::Path;
@@ -65,6 +66,11 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
             window_id,
             listen_on,
         } => return kitty::focus(window_id, listen_on.as_deref()),
+        Location::WezTerm {
+            pane_id,
+            socket,
+            tty,
+        } => return wezterm::focus(*pane_id, tty, socket.as_deref()),
         Location::App { bundle_id, .. } => {
             command::activate_app(bundle_id).run_and_wait()?;
             return Ok(JumpOutcome::AppActivated);

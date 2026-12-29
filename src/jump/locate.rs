@@ -7,6 +7,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use super::ghostty;
 use super::kitty;
 use super::vscode;
+use super::wezterm;
 use super::zellij;
 use crate::command_line::CommandLine;
 use crate::model::Location;
@@ -145,30 +146,37 @@ fn hosting_app_location(
     }
     if let Some(marker) = terminal_marker(environment, bundle_id)
         && let Some(tty) = controlling_tty()?
+        && let Some(location) = marker.into_location(tty)
     {
-        return Ok(marker.into_location(tty));
+        return Ok(location);
     }
     Ok(bundle_id.map_or(Location::Unknown, app_location))
 }
 
 /// A terminal the markers name, which only counts once the process has a controlling TTY.
-enum TerminalMarker {
+enum TerminalMarker<'a> {
     Kitty(Location),
     ITerm,
     Ghostty,
+    WezTerm(&'a Environment),
 }
 
-impl TerminalMarker {
-    fn into_location(self, tty: String) -> Location {
+impl TerminalMarker<'_> {
+    /// `None` when the other markers show the terminal's variables were only inherited.
+    fn into_location(self, tty: String) -> Option<Location> {
         match self {
-            Self::Kitty(location) => location,
-            Self::ITerm => Location::ITerm { tty },
-            Self::Ghostty => Location::Ghostty { tty },
+            Self::WezTerm(environment) => wezterm::location(environment, tty),
+            Self::Kitty(location) => Some(location),
+            Self::ITerm => Some(Location::ITerm { tty }),
+            Self::Ghostty => Some(Location::Ghostty { tty }),
         }
     }
 }
 
-fn terminal_marker(environment: &Environment, bundle_id: Option<&str>) -> Option<TerminalMarker> {
+fn terminal_marker<'a>(
+    environment: &'a Environment,
+    bundle_id: Option<&str>,
+) -> Option<TerminalMarker<'a>> {
     // A kitty started from another terminal inherits its TERM_PROGRAM, so kitty goes first.
     if let Some(location) = kitty::location(environment) {
         return Some(TerminalMarker::Kitty(location));
@@ -180,6 +188,7 @@ fn terminal_marker(environment: &Environment, bundle_id: Option<&str>) -> Option
         GHOSTTY_TERM_PROGRAM if bundle_id == Some(ghostty::BUNDLE_ID) => {
             Some(TerminalMarker::Ghostty)
         }
+        wezterm::TERM_PROGRAM => Some(TerminalMarker::WezTerm(environment)),
         _ => None,
     }
 }
@@ -548,6 +557,61 @@ mod tests {
         );
     }
 
+    const WEZTERM_MARKERS: [&str; 3] = [
+        "TERM_PROGRAM=WezTerm",
+        "WEZTERM_PANE=3",
+        "__CFBundleIdentifier=com.github.wez.wezterm",
+    ];
+
+    #[test]
+    fn classify_reads_the_wezterm_pane() {
+        let location = classify_markers(&WEZTERM_MARKERS, tty("/dev/ttys004"));
+
+        assert!(matches!(
+            location,
+            Location::WezTerm { pane_id: 3, tty, .. } if tty == "/dev/ttys004"
+        ));
+    }
+
+    #[test]
+    fn classify_does_not_give_wezterm_a_session_without_a_terminal() {
+        let location = classify_markers(
+            &[
+                "TERM_PROGRAM=WezTerm",
+                "WEZTERM_PANE=3",
+                "__CFBundleIdentifier=com.anthropic.claudefordesktop",
+            ],
+            no_tty,
+        );
+
+        assert!(matches!(location, Location::App { .. }));
+    }
+
+    #[test]
+    fn classify_ignores_a_wezterm_pane_leaked_into_another_terminal() {
+        let location = classify_markers(
+            &["TERM_PROGRAM=vscode", "WEZTERM_PANE=3"],
+            tty("/dev/ttys004"),
+        );
+
+        assert_eq!(location, Location::Unknown);
+    }
+
+    #[test]
+    fn classify_prefers_the_tmux_pane_over_wezterm() {
+        let location = classify_markers(
+            &[
+                "TMUX=/tmp/tmux-501/default,1,0",
+                "TMUX_PANE=%3",
+                "TERM_PROGRAM=WezTerm",
+                "WEZTERM_PANE=3",
+            ],
+            tty("/dev/ttys004"),
+        );
+
+        assert_eq!(location, Location::Tmux { pane: "%3".into() });
+    }
+
     #[test]
     fn classify_falls_back_to_the_app_when_iterm_has_no_tty() {
         let location = classify_markers(
@@ -719,6 +783,11 @@ mod tests {
         assert_eq!(parse_tty("??\n"), None);
         assert_eq!(parse_tty("?\n"), None);
         assert_eq!(parse_tty(""), None);
+    }
+
+    #[test]
+    fn parse_tty_treats_the_linux_placeholder_as_no_terminal() {
+        assert_eq!(parse_tty("?\n"), None);
     }
 
     #[derive(Default)]
