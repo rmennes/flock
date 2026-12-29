@@ -2,6 +2,7 @@ pub(crate) mod claude;
 pub(crate) mod liveness;
 mod locations;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -36,17 +37,69 @@ pub(crate) fn read_full_chat(agent: Agent, path: &Path) -> anyhow::Result<ChatLo
     chat.with_context(|| format!("reading transcript {}", path.display()))
 }
 
-/// Collects from every provider, sorted with the sessions that need the user first.
-pub fn collect_all(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<Vec<Session>> {
-    let mut sessions = Vec::new();
-    for provider in providers.iter_mut() {
-        let collected = provider
-            .collect()
-            .with_context(|| format!("collecting {} sessions", provider.name()))?;
-        sessions.extend(collected);
+/// What one round of collecting from every provider produced.
+pub struct Collection {
+    /// The sessions of the providers that answered, those needing the user first.
+    pub sessions: Vec<Session>,
+    pub answered: Vec<ProviderListing>,
+    pub failures: Vec<ProviderFailure>,
+}
+
+pub struct ProviderListing {
+    pub provider: &'static str,
+    pub session_ids: HashSet<String>,
+}
+
+pub struct ProviderFailure {
+    pub provider: &'static str,
+    pub error: anyhow::Error,
+}
+
+impl Collection {
+    /// True when no provider answered, so `sessions` says nothing about what is running.
+    pub fn is_total_failure(&self) -> bool {
+        self.answered.is_empty() && !self.failures.is_empty()
     }
-    model::sort_by_attention(&mut sessions);
-    Ok(sessions)
+
+    /// Every failure on one line.
+    pub fn failure_summary(&self) -> Option<String> {
+        let messages: Vec<String> = self
+            .failures
+            .iter()
+            .map(|failure| format!("{:#}", failure.error))
+            .collect();
+        (!messages.is_empty()).then(|| messages.join("; "))
+    }
+}
+
+/// Collects from every provider; one failing does not stop the others.
+pub fn collect_all(providers: &mut [Box<dyn Provider>]) -> Collection {
+    let mut collection = Collection {
+        sessions: Vec::new(),
+        answered: Vec::new(),
+        failures: Vec::new(),
+    };
+    for provider in providers.iter_mut() {
+        let name = provider.name();
+        match provider.collect() {
+            Ok(sessions) => {
+                collection.answered.push(ProviderListing {
+                    provider: name,
+                    session_ids: sessions
+                        .iter()
+                        .map(|session| session.session_id.clone())
+                        .collect(),
+                });
+                collection.sessions.extend(sessions);
+            }
+            Err(error) => collection.failures.push(ProviderFailure {
+                provider: name,
+                error: error.context(format!("collecting {name} sessions")),
+            }),
+        }
+    }
+    model::sort_by_attention(&mut collection.sessions);
+    collection
 }
 
 /// Reports the same sessions on every tick.
@@ -95,21 +148,35 @@ mod tests {
             Box::new(FixedProvider(vec![session_with(Attention::NeedsAnswer)])),
         ];
 
-        let sessions = collect_all(&mut providers).expect("collect succeeds");
+        let sessions = collect_all(&mut providers).sessions;
 
         let order: Vec<Attention> = sessions.iter().map(|session| session.attention).collect();
         assert_eq!(order, vec![Attention::NeedsAnswer, Attention::Working]);
     }
 
     #[test]
-    fn collect_all_names_the_failing_provider() {
+    fn collect_all_names_the_failing_provider_and_keeps_the_others() {
+        let mut providers: Vec<Box<dyn Provider>> = vec![
+            Box::new(FailingProvider),
+            Box::new(FixedProvider(vec![session_with(Attention::Working)])),
+        ];
+
+        let collection = collect_all(&mut providers);
+
+        assert_eq!(collection.sessions.len(), 1);
+        assert!(!collection.is_total_failure());
+        assert_eq!(
+            collection.failure_summary().as_deref(),
+            Some("collecting failing sessions: session directory unreadable")
+        );
+    }
+
+    #[test]
+    fn collect_all_is_a_total_failure_when_no_provider_answers() {
         let mut providers: Vec<Box<dyn Provider>> = vec![Box::new(FailingProvider)];
 
-        let error = collect_all(&mut providers).expect_err("collect fails");
+        let collection = collect_all(&mut providers);
 
-        assert_eq!(
-            format!("{error:#}"),
-            "collecting failing sessions: session directory unreadable"
-        );
+        assert!(collection.is_total_failure());
     }
 }

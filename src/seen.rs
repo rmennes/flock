@@ -112,6 +112,11 @@ impl SeenStore {
             .collect();
         self.seen
             .retain(|session_id, _| live_ids.contains(session_id.as_str()));
+        self.save_without_pruning()
+    }
+
+    /// For when not every live session is known.
+    pub(crate) fn save_without_pruning(&mut self) -> anyhow::Result<()> {
         let file = SeenFile {
             version: FORMAT_VERSION,
             seen: Cow::Borrowed(&self.seen),

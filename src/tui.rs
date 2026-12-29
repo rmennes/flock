@@ -15,8 +15,9 @@ use crate::app::{
 use crate::history::{self, ResolvedTranscript};
 use crate::jump::{self, JumpOutcome};
 use crate::kill;
-use crate::model::{ChatLog, Session};
+use crate::model::ChatLog;
 use crate::notify::PendingNotification;
+use crate::provider::Collection;
 use crate::ui;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -35,7 +36,7 @@ enum LoopEvent {
     ActionFinished(ActionRequest, anyhow::Result<()>),
     ChatHistoryRead(ChatHistoryRequest, anyhow::Result<ChatLog>),
     HistoryResolved(Vec<ResolvedTranscript>),
-    SessionsCollected(anyhow::Result<Vec<Session>>),
+    SessionsCollected(Collection),
 }
 
 /// Runs the interactive dashboard until the user quits. The terminal is restored on return,
@@ -221,7 +222,7 @@ fn handle_next_event(
             app.finish_chat_history(&request, result)
         }
         Ok(LoopEvent::HistoryResolved(chunk)) => app.apply_history_chunk(chunk),
-        Ok(LoopEvent::SessionsCollected(result)) => app.finish_collection(result),
+        Ok(LoopEvent::SessionsCollected(collection)) => app.finish_collection(collection),
         Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
     }
     Ok(next_refresh)

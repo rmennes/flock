@@ -156,8 +156,12 @@ impl App {
         let Some(store) = self.seen_store.as_mut() else {
             return;
         };
-        self.diagnostics.seen_error = store
-            .save(&self.sessions)
+        let saved = if self.listing.is_complete() {
+            store.save(&self.sessions)
+        } else {
+            store.save_without_pruning()
+        };
+        self.diagnostics.seen_error = saved
             .err()
             .map(|error| format!("unread marks not saved: {error:#}"));
     }

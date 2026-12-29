@@ -116,7 +116,9 @@ impl App {
     /// caught, and returns the session as it is now.
     fn reread_session_for(&mut self, displayed: &DisplayedRequest) -> Result<Session, String> {
         self.refresh();
-        if let Some(error) = &self.diagnostics.refresh_error {
+        if let Some(error) = &self.diagnostics.refresh_error
+            && self.listing.is_stale(&displayed.session_id)
+        {
             return Err(format!("can't re-read the session: {error}"));
         }
         let session = self
@@ -155,7 +157,7 @@ mod tests {
     use crate::jump::PlanChoice;
     use crate::model::Attention;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
-    use crate::provider::Provider;
+    use crate::provider::{FixedProvider, Provider};
 
     fn press(letter: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE)
@@ -764,6 +766,38 @@ mod tests {
             app.action_status(Instant::now()).map(|status| status.kind),
             Some(ActionStatusKind::Failed)
         );
+        assert_eq!(
+            status_message(&app),
+            "can't re-read the session: collecting fails-after-first-read sessions: boom"
+        );
+    }
+
+    #[test]
+    fn another_providers_failure_does_not_block_answering() {
+        let failing = FailsAfterFirstRead { first_read: None };
+        let healthy = FixedProvider(vec![waiting_session(pending("t1", false))]);
+        let mut app =
+            App::new(vec![Box::new(failing), Box::new(healthy)]).allow_answering_prompts();
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_session_kept_from_a_failing_provider_is_not_answered() {
+        let failing = FailsAfterFirstRead {
+            first_read: Some(vec![waiting_session(pending("t1", false))]),
+        };
+        let healthy = FixedProvider(Vec::new());
+        let mut app =
+            App::new(vec![Box::new(failing), Box::new(healthy)]).allow_answering_prompts();
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
         assert_eq!(
             status_message(&app),
             "can't re-read the session: collecting fails-after-first-read sessions: boom"

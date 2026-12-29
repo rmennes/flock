@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
@@ -47,18 +48,35 @@ fn starting_config(cli: &Cli, config: Config) -> Config {
 }
 
 fn print_sessions_json(providers: &mut [Box<dyn Provider>]) -> anyhow::Result<()> {
-    let mut sessions = provider::collect_all(providers)?;
-    if let Some(marks_path) = marks::state_path() {
-        MarksStore::load(marks_path)?.apply_nicknames(&mut sessions);
+    write_sessions_json(providers, marks::state_path(), &mut io::stdout().lock())
+}
+
+/// Writes what the answering providers list, then fails if any did not answer, so that a
+/// script never takes a partial list for a complete one.
+fn write_sessions_json(
+    providers: &mut [Box<dyn Provider>],
+    marks_path: Option<PathBuf>,
+    output: &mut impl Write,
+) -> anyhow::Result<()> {
+    let mut collection = provider::collect_all(providers);
+    if !collection.is_total_failure() {
+        if let Some(marks_path) = marks_path {
+            MarksStore::load(marks_path)?.apply_nicknames(&mut collection.sessions);
+        }
+        serde_json::to_writer_pretty(&mut *output, &collection.sessions)
+            .context("writing sessions as JSON")?;
+        writeln!(output).context("writing sessions as JSON")?;
     }
-    let mut stdout = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut stdout, &sessions).context("writing sessions as JSON")?;
-    writeln!(stdout).context("writing sessions as JSON")
+    match collection.failure_summary() {
+        Some(summary) => Err(anyhow::anyhow!(summary)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lek::api::Session;
 
     #[test]
     fn the_view_flag_takes_a_view_name() {
@@ -102,5 +120,55 @@ mod tests {
         let config = starting_config(&cli, configured_for(ViewMode::Project));
 
         assert_eq!(config.view, ViewMode::Project);
+    }
+
+    struct ScriptedProvider(Result<Vec<Session>, &'static str>);
+
+    impl Provider for ScriptedProvider {
+        fn name(&self) -> &'static str {
+            "scripted"
+        }
+
+        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+            self.0.clone().map_err(anyhow::Error::msg)
+        }
+    }
+
+    fn json_written(providers: Vec<ScriptedProvider>) -> (anyhow::Result<()>, String) {
+        let mut providers: Vec<Box<dyn Provider>> = providers
+            .into_iter()
+            .map(|provider| Box::new(provider) as Box<dyn Provider>)
+            .collect();
+        let mut output = Vec::new();
+        let result = write_sessions_json(&mut providers, None, &mut output);
+        (result, String::from_utf8(output).expect("JSON is UTF-8"))
+    }
+
+    #[test]
+    fn json_lists_the_other_sessions_and_fails_when_a_provider_fails() {
+        let session = Session {
+            name: "healthy".into(),
+            ..Session::default()
+        };
+
+        let (result, output) = json_written(vec![
+            ScriptedProvider(Err("server unreachable")),
+            ScriptedProvider(Ok(vec![session])),
+        ]);
+
+        assert!(output.contains("\"healthy\""), "{output}");
+        let error = result.expect_err("the list is partial");
+        assert_eq!(
+            error.to_string(),
+            "collecting scripted sessions: server unreachable"
+        );
+    }
+
+    #[test]
+    fn json_writes_nothing_when_every_provider_fails() {
+        let (result, output) = json_written(vec![ScriptedProvider(Err("server unreachable"))]);
+
+        assert_eq!(output, "");
+        assert!(result.is_err());
     }
 }

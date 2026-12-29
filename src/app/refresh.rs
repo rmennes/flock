@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use super::App;
-use crate::model::Session;
-use crate::provider::{self, Provider};
+use crate::provider::{self, Collection, Provider};
 
 /// Providers are stateful, so a collection holds the lock; a synchronous refresh waits for it.
 pub(super) type SharedProviders = Arc<Mutex<Vec<Box<dyn Provider>>>>;
@@ -28,7 +27,7 @@ pub struct CollectionRequest {
 }
 
 impl CollectionRequest {
-    pub fn collect(self) -> anyhow::Result<Vec<Session>> {
+    pub fn collect(self) -> Collection {
         provider::collect_all(&mut lock(&self.providers))
     }
 }
@@ -52,9 +51,9 @@ impl App {
         self.requested_collection.take()
     }
 
-    pub fn finish_collection(&mut self, result: anyhow::Result<Vec<Session>>) {
+    pub fn finish_collection(&mut self, collection: Collection) {
         self.in_flight.is_collecting = false;
-        self.apply_collected(result);
+        self.apply_collected(collection);
         if std::mem::take(&mut self.in_flight.has_queued_collection) {
             self.request_refresh();
         }
@@ -62,31 +61,29 @@ impl App {
 
     /// Collects on the calling thread, for callers that need the answer before they go on.
     pub fn refresh(&mut self) {
-        let result = provider::collect_all(&mut lock(&self.providers));
-        self.apply_collected(result);
+        let collection = provider::collect_all(&mut lock(&self.providers));
+        self.apply_collected(collection);
     }
 
-    /// On failure the previous sessions stay on screen and the error is kept for the footer.
-    /// The selection follows the selected session to its new position; if it ended, the row
-    /// at the same position is selected and the detail view, if open, closes.
-    fn apply_collected(&mut self, result: anyhow::Result<Vec<Session>>) {
+    /// A failed provider keeps its previous sessions on screen and its error is kept for the
+    /// footer. The selection follows the selected session to its new position; if it ended,
+    /// the row at the same position is selected and the detail view, if open, closes.
+    fn apply_collected(&mut self, collection: Collection) {
         let selected = self.selected_row_identity();
-        match result {
-            Ok(sessions) => {
-                self.sessions = sessions;
-                self.apply_nicknames();
-                self.seed_seen_store_on_first_run();
-                self.mark_unread_sessions();
-                self.record_observed_cost();
-                self.resolve_repositories();
-                self.diagnostics.refresh_error = None;
-                let now = Instant::now();
-                self.token_rates.record(&self.sessions, now);
-                if let Some(notifier) = self.notifier.as_mut() {
-                    notifier.observe(&self.sessions, now);
-                }
+        self.diagnostics.refresh_error = collection.failure_summary();
+        let has_news = !collection.is_total_failure();
+        self.listing.update(&mut self.sessions, collection);
+        if has_news {
+            self.apply_nicknames();
+            self.seed_seen_store_on_first_run();
+            self.mark_unread_sessions();
+            self.record_observed_cost();
+            self.resolve_repositories();
+            let now = Instant::now();
+            self.token_rates.record(&self.sessions, now);
+            if let Some(notifier) = self.notifier.as_mut() {
+                notifier.observe(&self.sessions, now);
             }
-            Err(error) => self.diagnostics.refresh_error = Some(format!("{error:#}")),
         }
         self.rebuild_rows_keeping_selection(selected);
         self.close_detail_view_if_its_session_ended();
@@ -98,6 +95,7 @@ impl App {
 mod tests {
     use super::super::scripted_provider::ScriptedProvider;
     use super::*;
+    use crate::model::Session;
     use crate::provider::FixedProvider;
 
     fn session(name: &str) -> Session {
@@ -113,7 +111,7 @@ mod tests {
         App::new(vec![Box::new(FixedProvider(sessions))])
     }
 
-    fn collect_requested(app: &mut App) -> anyhow::Result<Vec<Session>> {
+    fn collect_requested(app: &mut App) -> Collection {
         app.take_collection_request()
             .expect("a collection was requested")
             .collect()
@@ -136,8 +134,8 @@ mod tests {
         let mut app = app_with_sessions(&["a", "b"]);
         app.request_refresh();
 
-        let result = collect_requested(&mut app);
-        app.finish_collection(result);
+        let collection = collect_requested(&mut app);
+        app.finish_collection(collection);
 
         assert_eq!(app.sessions().len(), 2);
         assert_eq!(app.rows().len(), 2);
@@ -155,8 +153,8 @@ mod tests {
         let selected_before = app.selected_session().map(|selected| selected.name.clone());
 
         app.request_refresh();
-        let result = collect_requested(&mut app);
-        app.finish_collection(result);
+        let collection = collect_requested(&mut app);
+        app.finish_collection(collection);
 
         let selected_after = app.selected_session().map(|selected| selected.name.clone());
         assert_eq!(selected_after, selected_before);
@@ -197,8 +195,8 @@ mod tests {
         app.providers = share(vec![Box::new(FailingProvider)]);
 
         app.request_refresh();
-        let result = collect_requested(&mut app);
-        app.finish_collection(result);
+        let collection = collect_requested(&mut app);
+        app.finish_collection(collection);
 
         assert_eq!(
             app.refresh_error(),
