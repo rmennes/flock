@@ -33,8 +33,8 @@ Data flows one way: provider reads, model, app state and keys, ui render.
 - **`ProcessTable` is the test seam** for anything that inspects other processes. Do not read real processes in tests.
 - **State files are written only on a user action** (pin, rename, jump, dismiss, and the opt-in cost tracking). Reads that fail are shown to the user and the file is left alone.
 - **Background work uses the event-channel pattern in `tui`**: a thread does the slow thing and sends one event back; the UI thread never blocks on a process, the network or a large file.
-- **New config keys** go in four places: the config parser (the tables deny unknown fields), the README configuration section, the key's explanation in the README, and the design doc if it changes behaviour.
-- **New keys** are a `Binding` in `app/keymap/tables.rs` plus an `Action` arm in `app/keymap/dispatch.rs`; the footer and help popup follow, and the README key table needs the row by hand.
+- **New config keys** go in four places: the config parser (the tables deny unknown fields), the example file in [docs/configuration.md](docs/configuration.md), the key's explanation there, and the design doc if it changes behaviour.
+- **New keys** are a `Binding` in `app/keymap/tables.rs` plus an `Action` arm in `app/keymap/dispatch.rs`; the footer and help popup follow, and the key table in [docs/keys-and-views.md](docs/keys-and-views.md) needs the row by hand. The README lists only the essential keys.
 - **Comments and names** follow the global clean-code rules: comments say why, not what.
 - **Tests** are named for the behaviour they check. A bug fix comes with a regression test that you saw fail before the fix.
 
