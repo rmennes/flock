@@ -75,6 +75,9 @@ pub(crate) fn jump(location: &Location, cwd: &Path) -> anyhow::Result<JumpOutcom
             command::activate_app(bundle_id).run_and_wait()?;
             return Ok(JumpOutcome::AppActivated);
         }
+        Location::Ambiguous { window_count: 1 } => {
+            bail!("can't tell whether the window here runs this session")
+        }
         Location::Ambiguous { window_count } => {
             bail!("can't tell which of {window_count} windows here is this session")
         }

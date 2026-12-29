@@ -432,10 +432,9 @@ impl Watched {
     }
 }
 
-/// Far later than any moment a window can be seen to close.
-const AFTER_ANY_CLOSING: u64 = 4_000_000_000_000;
+const UNSURE_OF_ONE_WINDOW: Location = Location::Ambiguous { window_count: 1 };
 
-fn started_after_any_closing(window: AgentWindow) -> AgentWindow {
+fn started_after_the_turn(window: AgentWindow) -> AgentWindow {
     AgentWindow {
         process: SessionProcess {
             start_time: "Wed Jan  1 00:00:00 2098".into(),
@@ -446,25 +445,57 @@ fn started_after_any_closing(window: AgentWindow) -> AgentWindow {
 }
 
 #[test]
-fn a_window_does_not_take_over_the_session_of_one_that_closed() {
+fn closing_one_of_two_windows_leaves_the_session_unsure_of_the_other() {
     let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), window(8, &[])]);
-    assert_eq!(ids(&watched.refresh()), ["a"]);
+    watched.refresh();
 
     watched.close(7);
+    watched.refresh();
+    let sessions = watched.refresh();
 
-    assert!(watched.refresh().is_empty());
-    assert!(watched.refresh().is_empty());
+    assert_eq!(sessions[0].location, UNSURE_OF_ONE_WINDOW);
+    assert_eq!(sessions[0].process, None);
 }
 
 #[test]
-fn a_window_opened_after_a_close_does_not_bring_back_the_bystander() {
+fn a_bare_window_opened_after_a_close_does_not_make_the_session_surer() {
     let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), window(8, &[])]);
     watched.refresh();
     watched.close(7);
-    watched.open(started_after_any_closing(window(9, &[])));
+    watched.open(window(9, &[]));
     watched.refresh();
 
-    assert!(watched.refresh().is_empty());
+    assert_eq!(watched.refresh()[0].location, UNSURE_OF_ONE_WINDOW);
+}
+
+#[test]
+fn a_session_waiting_in_the_remaining_window_keeps_it_as_a_possibility() {
+    let mut watched = Watched::over(vec![session("a")], vec![window(7, &[]), window(8, &[])]);
+    watched
+        .snapshot
+        .lock()
+        .expect("snapshot")
+        .permissions
+        .push(PendingPermission {
+            session_id: "a".into(),
+            action: "shell".into(),
+        });
+    watched.refresh();
+
+    watched.close(8);
+
+    assert_eq!(watched.refresh()[0].location, UNSURE_OF_ONE_WINDOW);
+}
+
+#[test]
+fn closing_one_of_two_windows_removes_no_idle_row() {
+    let sessions = vec![finished("a", 6), finished("b", 5)];
+    let mut watched = Watched::over(sessions, vec![window(7, &[]), window(8, &[])]);
+    watched.refresh();
+
+    watched.close(8);
+
+    assert_eq!(ids(&watched.refresh()), ["a", "b"]);
 }
 
 #[test]
@@ -479,7 +510,7 @@ fn a_bare_window_opened_after_a_close_is_not_given_the_working_session() {
     watched.refresh();
     watched.close(7);
     watched.refresh();
-    watched.open(started_after_any_closing(window(9, &[])));
+    watched.open(window(9, &[]));
 
     assert_eq!(watched.refresh()[0].location, Location::Unknown);
 }
@@ -491,7 +522,7 @@ fn a_session_finishing_a_turn_after_its_window_closed_is_paired_again() {
     watched.close(7);
     watched.refresh();
 
-    watched.set_sessions(vec![finished("a", AFTER_ANY_CLOSING)]);
+    watched.set_sessions(vec![finished("a", 6)]);
 
     assert_eq!(pid_of(&watched.refresh()[0]), Some(8));
 }
@@ -519,7 +550,7 @@ fn a_working_session_whose_window_closed_is_not_placed_in_another() {
 fn closing_a_window_opened_after_a_turn_keeps_the_session_where_it_was() {
     let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
     watched.refresh();
-    watched.open(window(8, &[]));
+    watched.open(started_after_the_turn(window(8, &[])));
     watched.refresh();
 
     watched.close(8);
@@ -529,7 +560,7 @@ fn closing_a_window_opened_after_a_turn_keeps_the_session_where_it_was() {
 
 #[test]
 fn closing_a_window_that_was_opened_after_the_turn_before_lek_started_loses_nothing() {
-    let later = started_after_any_closing(window(8, &[]));
+    let later = started_after_the_turn(window(8, &[]));
     let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[]), later]);
     watched.refresh();
 
@@ -545,7 +576,7 @@ fn a_window_opened_to_continue_a_closed_session_is_paired_with_it() {
     watched.close(7);
     watched.refresh();
 
-    watched.open(started_after_any_closing(window(9, &["--continue"])));
+    watched.open(window(9, &["--continue"]));
 
     assert_eq!(pid_of(&watched.refresh()[0]), Some(9));
 }
@@ -563,18 +594,94 @@ fn a_window_naming_a_closed_session_is_paired_with_it() {
 }
 
 #[test]
-fn a_continuing_window_that_outlived_the_sessions_window_takes_no_older_one() {
-    let older = ServerSession {
-        updated_at: EpochMillis(WINDOW_STARTED_AT - 80),
-        ..session("older")
-    };
-    let mut watched = Watched::over(
-        vec![older, finished("a", 5)],
-        vec![window(7, &[]), window(8, &["-c"])],
-    );
+fn a_session_quit_and_continued_between_two_refreshes_is_in_the_new_window() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(7, &[])]);
     watched.refresh();
 
     watched.close(7);
+    watched.open(window(9, &["--continue"]));
 
-    assert!(watched.refresh().is_empty());
+    assert_eq!(pid_of(&watched.refresh()[0]), Some(9));
+}
+
+#[test]
+fn closing_a_window_does_not_bring_back_an_older_session() {
+    let sessions = vec![
+        finished("a", 7),
+        finished("older", 5),
+        finished("oldest", 3),
+    ];
+    let mut watched = Watched::over(sessions, vec![window(7, &[]), window(8, &[])]);
+    assert_eq!(ids(&watched.refresh()), ["a", "older"]);
+
+    watched.close(8);
+
+    assert_eq!(ids(&watched.refresh()), ["a", "older"]);
+}
+
+/// Later than the start of a window opened by `started_after_the_turn`.
+const AFTER_THE_LATER_START: u64 = 4_000_000_000_000;
+
+#[test]
+fn a_window_keeps_its_row_when_it_could_also_hold_the_closed_windows_session() {
+    let sessions = vec![finished("a", AFTER_THE_LATER_START), finished("b", 5)];
+    let later = started_after_the_turn(window(8, &[]));
+    let mut watched = Watched::over(sessions, vec![window(7, &[]), later]);
+    assert_eq!(ids(&watched.refresh()), ["a", "b"]);
+
+    watched.close(8);
+
+    assert_eq!(ids(&watched.refresh()), ["a", "b"]);
+    assert_eq!(ids(&watched.refresh()), ["a", "b"]);
+}
+
+#[test]
+fn a_continuing_window_keeps_its_row_when_the_other_window_closes() {
+    let mut watched = Watched::over(
+        vec![finished("a", 7), session("older")],
+        vec![window(7, &[]), window(8, &["-c"])],
+    );
+    assert_eq!(ids(&watched.refresh()), ["a", "older"]);
+
+    watched.close(7);
+
+    assert_eq!(ids(&watched.refresh()), ["a", "older"]);
+}
+
+#[test]
+fn closing_a_window_that_named_its_session_leaves_the_others_unsure() {
+    let mut watched = Watched::over(vec![finished("a", 5)], vec![window(8, &[])]);
+    watched.open(started_after_the_turn(window(9, &["-s", "a"])));
+    watched.refresh();
+
+    watched.close(9);
+
+    assert_eq!(watched.refresh()[0].location, UNSURE_OF_ONE_WINDOW);
+}
+
+fn started_seconds_later(seconds: u64, window: AgentWindow) -> AgentWindow {
+    AgentWindow {
+        process: SessionProcess {
+            start_time: format!("Mon Dec  7 14:26:{} 2026", 39 + seconds),
+            ..window.process
+        },
+        ..window
+    }
+}
+
+#[test]
+fn closing_a_window_removes_no_row_further_down_the_chain_of_claims() {
+    let sessions = vec![finished("a", 3000), finished("b", 1500), finished("c", 500)];
+    let windows = vec![
+        window(7, &[]),
+        started_seconds_later(1, window(8, &[])),
+        started_seconds_later(2, window(9, &[])),
+    ];
+    let mut watched = Watched::over(sessions, windows);
+    assert_eq!(ids(&watched.refresh()), ["a", "b", "c"]);
+
+    watched.close(9);
+
+    assert_eq!(ids(&watched.refresh()), ["a", "b", "c"]);
+    assert_eq!(ids(&watched.refresh()), ["a", "b", "c"]);
 }

@@ -320,6 +320,9 @@ pub(super) fn location_description(location: &Location) -> String {
             bundle_id,
             name: None,
         } => format!("app {bundle_id}"),
+        Location::Ambiguous { window_count: 1 } => {
+            "can't tell whether the window here runs this session, cannot jump".to_owned()
+        }
         Location::Ambiguous { window_count } => {
             format!("can't tell which of {window_count} windows, cannot jump")
         }

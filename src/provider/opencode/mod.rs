@@ -10,11 +10,12 @@ mod window_command;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Context;
 
-use crate::model::{Agent, Attention, AttentionSource, EpochMillis, Session};
+use crate::model::{Agent, Attention, AttentionSource, Session};
 use crate::provider::Provider;
 use crate::provider::windows::{LiveWindowLister, WindowLister};
 
@@ -72,26 +73,40 @@ impl Provider for OpenCodeProvider {
                 .context("reading the sessions OpenCode windows name")?;
             snapshot.sessions.extend(named);
         }
-        self.memory
-            .observe(&windows.processes(), &snapshot.sessions, EpochMillis::now());
-        let claimed_ids =
-            windows.claimed_session_ids(&snapshot.sessions, &mut directories, &self.memory);
+        Ok(self.rows(&snapshot, &windows, &mut directories))
+    }
+}
+
+impl OpenCodeProvider {
+    fn rows(
+        &mut self,
+        snapshot: &Snapshot,
+        windows: &Windows,
+        directories: &mut DirectoryIndex,
+    ) -> Vec<Session> {
+        let open_windows = windows.processes();
+        let claimed_ids = windows.claimed_session_ids(&snapshot.sessions, directories);
+        let mut listed_ids = HashSet::new();
         let mut sessions = Vec::new();
         for session in &snapshot.sessions {
-            let directory = directories.resolve(&session.directory);
-            let placement = windows.placement_of(&session.id, &directory, &self.memory);
-            let state = State::of(session, &snapshot);
-            let turn_end = session.idle_at.filter(|_| !state.is_unfinished());
-            self.memory
-                .remember(session, placement.windows_able_to_show(turn_end));
-            if state.is_unfinished()
-                || (was_prompted(session) && claimed_ids.contains(session.id.as_str()))
-            {
-                let version = snapshot.version.as_deref();
-                sessions.push(build_session(session, state, placement, version));
+            let state = State::of(session, snapshot);
+            let has_window = claimed_ids.contains(session.id.as_str())
+                || self.memory.is_held(session, &open_windows);
+            if !state.is_unfinished() && !(was_prompted(session) && has_window) {
+                continue;
             }
+            listed_ids.insert(session.id.as_str());
+            let directory = directories.resolve(&session.directory);
+            let turn_end = session.idle_at.filter(|_| !state.is_unfinished());
+            let sighting = windows.sighting_of(&session.id, &directory, turn_end);
+            self.memory.note(session, sighting, &open_windows);
+            let doubt = self.memory.doubt_about(session, &open_windows);
+            let placement = windows.placement_of(&session.id, &directory, doubt);
+            let version = snapshot.version.as_deref();
+            sessions.push(build_session(session, state, placement, version));
         }
-        Ok(sessions)
+        self.memory.forget_all_but(&listed_ids);
+        sessions
     }
 }
 

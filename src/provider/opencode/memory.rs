@@ -1,86 +1,104 @@
-//! Which windows each session could be in, remembered so that a window outliving the
-//! session's own is not taken for it.
+//! Which windows could have shown each listed session, so that closing one neither leaves
+//! another to be taken for the session's nor removes a row another could hold.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::{EpochMillis, SessionProcess};
 
 use super::server::ServerSession;
 
-/// How and when a window was opened.
-#[derive(Clone, Copy)]
-pub(super) struct WindowStart {
-    pub(super) at: Option<EpochMillis>,
-    pub(super) is_continuing: bool,
+/// What one refresh shows about the windows of a session.
+pub(super) struct Sighting {
+    pub(super) able_to_show: Vec<SessionProcess>,
+    /// The windows that name the session or are in its directory.
+    pub(super) neighbours: Vec<SessionProcess>,
 }
 
-struct Pairing {
+pub(super) struct Pairing {
     /// The end of the latest turn when the windows were noted.
     idle_at: Option<EpochMillis>,
-    windows: Vec<SessionProcess>,
-    /// When one of the windows was first found to be gone.
-    lost_at: Option<EpochMillis>,
+    noted: Sighting,
+}
+
+impl Pairing {
+    pub(super) fn was_able_to_show(&self, window: &SessionProcess) -> bool {
+        self.noted.able_to_show.contains(window)
+    }
+
+    /// A window opened since to continue the last session shows it too. Launch times are
+    /// too coarse to tell that, so it is told by the window not having been there.
+    pub(super) fn could_hold(&self, window: &SessionProcess, is_continuing: bool) -> bool {
+        self.was_able_to_show(window) || (is_continuing && !self.noted.neighbours.contains(window))
+    }
+
+    fn has_lost_a_neighbour(&self, open_windows: &[&SessionProcess]) -> bool {
+        let neighbours = &self.noted.neighbours;
+        neighbours
+            .iter()
+            .any(|window| !open_windows.contains(&window))
+    }
 }
 
 #[derive(Default)]
 pub(super) struct PairingMemory(HashMap<String, Pairing>);
 
 impl PairingMemory {
-    /// Notes which windows have closed. A turn that finishes after that shows the session is
-    /// in use again, which ends the caution.
-    pub(super) fn observe(
-        &mut self,
-        open_windows: &[&SessionProcess],
-        sessions: &[ServerSession],
-        now: EpochMillis,
-    ) {
-        self.0.retain(|session_id, pairing| {
-            let Some(session) = sessions.iter().find(|session| &session.id == session_id) else {
-                return false;
-            };
-            let has_closed_window = pairing
-                .windows
-                .iter()
-                .any(|window| !open_windows.contains(&window));
-            if has_closed_window {
-                pairing.lost_at.get_or_insert(now);
-            }
-            !pairing
-                .lost_at
-                .is_some_and(|lost_at| session.idle_at.is_some_and(|idle_at| idle_at > lost_at))
-        });
-    }
-
-    /// Whether a window that does not name the session may be taken for its window: any may,
-    /// unless one that could have been it closed, after which only one opened since to
-    /// continue the last session may.
-    pub(super) fn allows(&self, session_id: &str, window: WindowStart) -> bool {
+    fn of(&self, session: &ServerSession) -> Option<&Pairing> {
         self.0
-            .get(session_id)
-            .and_then(|pairing| pairing.lost_at)
-            .is_none_or(|lost_at| {
-                window.is_continuing && window.at.is_some_and(|started_at| started_at > lost_at)
-            })
+            .get(&session.id)
+            .filter(|pairing| pairing.idle_at == session.idle_at)
     }
 
-    /// Notes the windows `session` could be in. They are kept until its next turn ends, as
-    /// a window opened later has not shown that turn, and for as long as one of them is
-    /// known to be gone.
-    pub(super) fn remember(&mut self, session: &ServerSession, windows: Vec<SessionProcess>) {
-        if windows.is_empty() {
-            return;
-        }
-        let is_already_noted = self
-            .0
-            .get(&session.id)
-            .is_some_and(|pairing| pairing.lost_at.is_some() || pairing.idle_at == session.idle_at);
-        if !is_already_noted {
+    /// The pairing of `session`, if a window that could have shown its latest turn has closed.
+    pub(super) fn doubt_about(
+        &self,
+        session: &ServerSession,
+        open_windows: &[&SessionProcess],
+    ) -> Option<&Pairing> {
+        self.of(session).filter(|pairing| {
+            let able_to_show = &pairing.noted.able_to_show;
+            able_to_show
+                .iter()
+                .any(|window| !open_windows.contains(&window))
+        })
+    }
+
+    /// Whether to keep the row of a session that lost its claim when a window closed: claims
+    /// move between windows then, so a window still open may well be showing it.
+    pub(super) fn is_held(
+        &self,
+        session: &ServerSession,
+        open_windows: &[&SessionProcess],
+    ) -> bool {
+        self.of(session).is_some_and(|pairing| {
+            pairing.has_lost_a_neighbour(open_windows)
+                && open_windows
+                    .iter()
+                    .any(|window| pairing.was_able_to_show(window))
+        })
+    }
+
+    /// Notes the windows of `session`. Once one is gone they are kept until its next turn
+    /// ends, as the others have not shown they run it.
+    pub(super) fn note(
+        &mut self,
+        session: &ServerSession,
+        sighting: Sighting,
+        open_windows: &[&SessionProcess],
+    ) {
+        let is_settled = self
+            .of(session)
+            .is_some_and(|pairing| pairing.has_lost_a_neighbour(open_windows));
+        if !is_settled {
             let pairing = Pairing {
                 idle_at: session.idle_at,
-                windows,
-                lost_at: None,
+                noted: sighting,
             };
             self.0.insert(session.id.clone(), pairing);
         }
+    }
+
+    pub(super) fn forget_all_but(&mut self, session_ids: &HashSet<&str>) {
+        self.0.retain(|id, _| session_ids.contains(id.as_str()));
     }
 }

@@ -105,7 +105,9 @@ A window started to resume a session names it, and that wins, however old the se
 
 For idle sessions, a window that names none claims the session in its directory whose turn finished last since the window started, and a window started to continue the last session claims the most recently updated one until then. No two windows claim the same session.
 
-Closing a window leaves a session that others in its directory could now claim, and they would be wrong to. So while lek runs it remembers which windows could have shown each session. Once one of them closes, only a window naming the session, or one opened since to continue the last session, takes it before it finishes another turn. That errs towards showing no window: with two windows that were both open for a session's last turn, closing either leaves the session unpaired. The memory is not written to disk.
+Closing a window can make lek unsure where a session is, but never removes a row that a window still open could hold. While lek runs it remembers which windows could have shown each session's last turn. Once one of them closes, the others have not shown that they run the session, so lek keeps the row and refuses to jump until the session finishes another turn. A window that was not there before counts if it names the session or continues the last one. It is recognised by being new, not by its start time, which is too coarse to compare with the moment lek noticed the close. The memory is not written to disk.
+
+Claims ignore that memory: a window claims its latest session whether or not another window closed, so closing one never hands it an older session in its place.
 
 The server also records when a session was last viewed, which looked like the better signal. It is not: live testing showed it records when a turn ended, and switching to or reopening a session does not move it. So a session opened from inside a window has no row until it finishes a turn there.
 

@@ -199,3 +199,25 @@ fn an_ambiguous_location_reads_clearly_in_table_detail_and_on_enter() {
         "jump to parser failed: can't tell which of 3 windows here is this session"
     );
 }
+
+#[test]
+fn a_single_window_that_may_not_run_the_session_is_not_counted_among_several() {
+    let location = Location::Ambiguous { window_count: 1 };
+    let session = Session {
+        location: location.clone(),
+        ..opencode("parser")
+    };
+    let mut app = app_with(vec![session]);
+
+    let wide = render_to_text(&mut app, WIDE);
+    let refusal = crate::jump::jump(&location, std::path::Path::new("/work"));
+
+    assert_shows(
+        &wide,
+        &["can't tell whether the window here runs this session, cannot jump"],
+    );
+    assert_eq!(
+        refusal.expect_err("cannot jump").to_string(),
+        "can't tell whether the window here runs this session"
+    );
+}

@@ -9,7 +9,7 @@ use crate::model::{EpochMillis, Location, SessionProcess};
 use crate::provider::liveness;
 use crate::provider::windows::AgentWindow;
 
-use super::memory::{PairingMemory, WindowStart};
+use super::memory::{Pairing, Sighting};
 use super::server::ServerSession;
 use super::window_command::WindowCommand;
 
@@ -34,51 +34,27 @@ pub(super) struct Placement {
     pub(super) location: Location,
     /// `None` unless exactly one window can be the session's.
     pub(super) process: Option<SessionProcess>,
-    /// Every window that could be the session's.
-    candidates: Vec<(SessionProcess, WindowStart)>,
 }
 
 impl Placement {
-    /// The candidates that can have run the turn that ended at `turn_end`, or all of them
-    /// while a turn is unfinished.
-    pub(super) fn windows_able_to_show(
-        &self,
-        turn_end: Option<EpochMillis>,
-    ) -> Vec<SessionProcess> {
-        self.candidates
-            .iter()
-            .filter(|(_, start)| {
-                start.is_continuing
-                    || turn_end
-                        .is_none_or(|end| start.at.is_none_or(|started_at| started_at <= end))
-            })
-            .map(|(process, _)| process.clone())
-            .collect()
-    }
-
     fn among(windows: &[&Window]) -> Self {
-        let candidates = windows
-            .iter()
-            .map(|window| (window.process.clone(), window.start()))
-            .collect();
         match windows {
             [] => Self {
                 location: Location::Unknown,
                 process: None,
-                candidates,
             },
             [window] => Self {
                 location: window.location.clone(),
                 process: Some(window.process.clone()),
-                candidates,
             },
-            _ => Self {
-                location: Location::Ambiguous {
-                    window_count: windows.len(),
-                },
-                process: None,
-                candidates,
-            },
+            _ => Self::unsure(windows.len()),
+        }
+    }
+
+    fn unsure(window_count: usize) -> Self {
+        Self {
+            location: Location::Ambiguous { window_count },
+            process: None,
         }
     }
 }
@@ -94,15 +70,6 @@ struct Window {
 
 /// The windows showing sessions of the background server.
 pub(super) struct Windows(Vec<Window>);
-
-impl Window {
-    fn start(&self) -> WindowStart {
-        WindowStart {
-            at: self.started_at,
-            is_continuing: self.is_continuing,
-        }
-    }
-}
 
 impl Windows {
     pub(super) fn of(processes: Vec<AgentWindow>, directories: &mut DirectoryIndex) -> Self {
@@ -142,7 +109,6 @@ impl Windows {
         &self,
         sessions: &'a [ServerSession],
         directories: &mut DirectoryIndex,
-        memory: &PairingMemory,
     ) -> HashSet<&'a str> {
         let mut claimed_ids: HashSet<&str> = sessions
             .iter()
@@ -174,7 +140,6 @@ impl Windows {
                 .filter(|session| !claimed_ids.contains(session.id.as_str()))
                 .filter(|session| session.idle_at.is_some_and(|idle_at| idle_at >= started_at))
                 .filter(|session| directories.resolve(&session.directory) == window.directory)
-                .filter(|session| memory.allows(&session.id, window.start()))
                 .max_by_key(|session| session.idle_at);
             match finished_last {
                 Some(session) => {
@@ -190,9 +155,7 @@ impl Windows {
                 .filter(|session| !claimed_ids.contains(session.id.as_str()))
                 .filter(|session| session.created_at < started_at)
                 .filter(|session| directories.resolve(&session.directory) == window.directory)
-                .max_by_key(|session| session.updated_at)
-                // Not the next best one: the window shows the last session or none.
-                .filter(|session| memory.allows(&session.id, window.start()));
+                .max_by_key(|session| session.updated_at);
             if let Some(session) = continued {
                 claimed_ids.insert(session.id.as_str());
             }
@@ -200,27 +163,70 @@ impl Windows {
         claimed_ids
     }
 
+    fn naming(&self, session_id: &str) -> Vec<&Window> {
+        self.0
+            .iter()
+            .filter(|window| window.named_session_id.as_deref() == Some(session_id))
+            .collect()
+    }
+
+    fn in_directory(&self, directory: &Path) -> Vec<&Window> {
+        self.0
+            .iter()
+            .filter(|window| window.directory == directory)
+            .collect()
+    }
+
+    /// What the windows show about the session: those naming it or in its directory, and of
+    /// them the ones that can have run its turn that ended at `turn_end`, or all of them
+    /// while a turn is unfinished.
+    pub(super) fn sighting_of(
+        &self,
+        session_id: &str,
+        directory: &Path,
+        turn_end: Option<EpochMillis>,
+    ) -> Sighting {
+        let is_named_by = |window: &Window| window.named_session_id.as_deref() == Some(session_id);
+        let neighbours = self
+            .0
+            .iter()
+            .filter(|window| is_named_by(window) || window.directory == directory);
+        let able_to_show = neighbours.clone().filter(|window| {
+            is_named_by(window)
+                || window.is_continuing
+                || turn_end
+                    .is_none_or(|end| window.started_at.is_none_or(|started_at| started_at <= end))
+        });
+        Sighting {
+            able_to_show: able_to_show.map(|window| window.process.clone()).collect(),
+            neighbours: neighbours.map(|window| window.process.clone()).collect(),
+        }
+    }
+
     pub(super) fn placement_of(
         &self,
         session_id: &str,
         directory: &Path,
-        memory: &PairingMemory,
+        doubt: Option<&Pairing>,
     ) -> Placement {
-        let naming: Vec<&Window> = self
-            .0
-            .iter()
-            .filter(|window| window.named_session_id.as_deref() == Some(session_id))
-            .collect();
+        let naming = self.naming(session_id);
         if !naming.is_empty() {
             return Placement::among(&naming);
         }
-        let in_directory: Vec<&Window> = self
-            .0
+        let mut possible = self.in_directory(directory);
+        let Some(doubt) = doubt else {
+            return Placement::among(&possible);
+        };
+        possible.retain(|window| doubt.could_hold(&window.process, window.is_continuing));
+        // Even a single window left may only have stood by while the closed one ran it.
+        if possible
             .iter()
-            .filter(|window| window.directory == directory)
-            .filter(|window| memory.allows(session_id, window.start()))
-            .collect();
-        Placement::among(&in_directory)
+            .any(|window| doubt.was_able_to_show(&window.process))
+        {
+            Placement::unsure(possible.len())
+        } else {
+            Placement::among(&possible)
+        }
     }
 }
 
