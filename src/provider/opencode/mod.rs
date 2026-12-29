@@ -4,7 +4,6 @@
 mod git_branch;
 mod pairing;
 mod server;
-mod unwired;
 mod window_command;
 
 #[cfg(test)]
@@ -16,15 +15,16 @@ use anyhow::Context;
 
 use crate::model::{Agent, Attention, AttentionSource, Session};
 use crate::provider::Provider;
-use crate::provider::windows::WindowLister;
+use crate::provider::windows::{LiveWindowLister, WindowLister};
 
 use pairing::{DirectoryIndex, Placement, Windows};
-use server::{OpenCodeServer, ServerSession, Snapshot};
+use server::{HttpServer, OpenCodeServer, ServerSession, Snapshot};
 
 const PROGRAM: &str = "opencode";
 
 pub(super) fn default_provider() -> OpenCodeProvider {
-    OpenCodeProvider::new(unwired::connect_server(), unwired::window_lister())
+    let window_lister = <LiveWindowLister>::default();
+    OpenCodeProvider::new(Box::new(HttpServer::new()), Box::new(window_lister))
 }
 
 pub(super) struct OpenCodeProvider {
@@ -149,7 +149,6 @@ fn build_session(
         model: session.model.clone(),
         cwd: session.directory.clone(),
         git_branch,
-        entrypoint: PROGRAM.to_owned(),
         version: version.map(str::to_owned),
         started_at: session.created_at,
         status_updated_at,
