@@ -39,7 +39,7 @@ struct TokenGrowth {
 impl TokenRateHistory {
     /// Only growth of sessions seen in the previous sample counts, so a session that ends or
     /// first appears with a long history does not distort the rate.
-    pub fn record(&mut self, sessions: &[Session], now: Instant) {
+    pub fn record<'a>(&mut self, sessions: impl IntoIterator<Item = &'a Session>, now: Instant) {
         let Some(previous) = &self.previous_sample else {
             self.graph_origin = Some(now);
             self.previous_sample = Some(TokenSample::of(sessions, now));
@@ -180,11 +180,11 @@ impl FractionalTokens {
 }
 
 impl TokenSample {
-    fn of(sessions: &[Session], taken_at: Instant) -> Self {
+    fn of<'a>(sessions: impl IntoIterator<Item = &'a Session>, taken_at: Instant) -> Self {
         Self {
             taken_at,
             totals_by_session_id: sessions
-                .iter()
+                .into_iter()
                 .map(|session| (session.session_id.clone(), session.tokens))
                 .collect(),
         }

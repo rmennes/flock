@@ -18,13 +18,17 @@ const HISTORY_QUERY_NOTE: &str = "matches title, project, branch, id";
 
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let now = Instant::now();
-    let footer = if let Some(message) = app.footer_message(now) {
-        footer_message_line(message)
-    } else if let Some(request_summary) = hidden_panel_request_summary(app, now) {
-        Line::from(request_summary.yellow())
-    } else {
-        render_key_hints(frame, area, app, now);
-        return;
+    let message = app.footer_message(now);
+    let request_summary = hidden_panel_request_summary(app, now);
+    let footer = match (message, request_summary) {
+        (None | Some(FooterMessage::PartialFailure(_)), Some(summary)) => {
+            Line::from(summary.yellow())
+        }
+        (Some(message), _) => footer_message_line(message),
+        (None, None) => {
+            render_key_hints(frame, area, app, now);
+            return;
+        }
     };
     frame.render_widget(footer, area);
 }
@@ -42,6 +46,7 @@ fn footer_message_line(message: FooterMessage) -> Line<'static> {
                 ErrorSeverity::Warning => Line::from(text.yellow()),
             }
         }
+        FooterMessage::PartialFailure(text) => Line::from(text.to_owned().red()),
     }
 }
 

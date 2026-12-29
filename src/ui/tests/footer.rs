@@ -4,6 +4,7 @@ use super::support::*;
 use crate::app::{App, Panel, PanelVisibility, TableRow, ViewMode};
 use crate::jump::JumpOutcome;
 use crate::model::{Attention, Location, Session, SessionProcess};
+use crate::provider::{FixedProvider, Provider};
 
 #[test]
 fn footer_hints_follow_the_mode() {
@@ -224,4 +225,47 @@ fn footer_does_not_list_the_panel_number_keys() {
 
     assert_shows(&screen, &["enter jump", "? help"]);
     assert!(!screen.contains("3 detail"), "{screen}");
+}
+
+struct UnreachableProvider;
+
+impl Provider for UnreachableProvider {
+    fn name(&self) -> &'static str {
+        "unreachable"
+    }
+
+    fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+        anyhow::bail!("server unreachable")
+    }
+}
+
+fn app_with_an_unreachable_provider_and_a_hidden_detail_panel(session: Session) -> App {
+    let mut app = App::new(vec![
+        Box::new(UnreachableProvider),
+        Box::new(FixedProvider(vec![session])),
+    ])
+    .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
+    app.refresh();
+    app
+}
+
+#[test]
+fn another_providers_failure_leaves_the_footer_to_the_hidden_panels_request() {
+    let mut app = app_with_an_unreachable_provider_and_a_hidden_detail_panel(permission_session());
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert!(footer_line(&screen).contains("waiting:"), "{screen}");
+}
+
+#[test]
+fn a_provider_failure_shows_in_the_footer_when_no_request_needs_the_line() {
+    let mut app = app_with_an_unreachable_provider_and_a_hidden_detail_panel(named("one"));
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(
+        &screen,
+        &["collecting unreachable sessions: server unreachable"],
+    );
 }

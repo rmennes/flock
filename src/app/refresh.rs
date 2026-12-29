@@ -75,12 +75,12 @@ impl App {
         self.listing.update(&mut self.sessions, collection);
         if has_news {
             self.apply_nicknames();
-            self.seed_seen_store_on_first_run();
+            self.seed_newly_listed_providers();
             self.mark_unread_sessions();
             self.record_observed_cost();
             self.resolve_repositories();
             let now = Instant::now();
-            self.token_rates.record(&self.sessions, now);
+            self.record_token_rates(now);
             if let Some(notifier) = self.notifier.as_mut() {
                 notifier.observe(&self.sessions, now);
             }
@@ -88,6 +88,15 @@ impl App {
         self.rebuild_rows_keeping_selection(selected);
         self.close_detail_view_if_its_session_ended();
         self.request_chat_history_if_needed();
+    }
+
+    pub(super) fn record_token_rates(&mut self, now: Instant) {
+        let listing = &self.listing;
+        let freshly_read = self
+            .sessions
+            .iter()
+            .filter(|session| !listing.is_stale(&session.session_id));
+        self.token_rates.record(freshly_read, now);
     }
 }
 

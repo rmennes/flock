@@ -45,14 +45,13 @@ impl App {
     /// Sessions already on screen when tracking starts mid-run are not news. Before the first
     /// refresh there are none, and the store seeds itself from that refresh instead.
     pub(super) fn treat_current_sessions_as_seen(&mut self) {
-        if self.sessions.is_empty() {
+        if !self.listing.has_listed() {
             return;
         }
-        let Some(store) = self.seen_store.as_mut() else {
-            return;
-        };
-        store.mark_idle_sessions_seen(&self.sessions);
-        self.save_seen_store();
+        if let Some(store) = self.seen_store.as_mut() {
+            store.start_seeding();
+        }
+        self.seed_newly_listed_providers();
     }
 
     pub fn can_dismiss_selected(&self) -> bool {
@@ -126,17 +125,13 @@ impl App {
         }
     }
 
-    /// Enabling the feature should not flood the user with sessions that finished long ago.
-    pub(super) fn seed_seen_store_on_first_run(&mut self) {
-        let Some(store) = self
-            .seen_store
-            .as_mut()
-            .filter(|store| store.needs_seeding())
-        else {
+    pub(super) fn seed_newly_listed_providers(&mut self) {
+        let Some(store) = self.seen_store.as_mut() else {
             return;
         };
-        store.mark_idle_sessions_seen(&self.sessions);
-        self.save_seen_store();
+        if store.seed(self.listing.listed(), &self.sessions) {
+            self.save_seen_store();
+        }
     }
 
     pub(super) fn mark_unread_sessions(&mut self) {

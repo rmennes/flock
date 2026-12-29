@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use super::mode::Overlay;
 use super::plan_approval::PlanApprovalPrompt;
-use super::{ActionStatusKind, App, Panel, TableRow};
+use super::{ActionStatusKind, App, FooterMessage, Panel, TableRow};
 use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
 use crate::model::{Agent, Location, Session};
 
@@ -109,7 +109,10 @@ impl App {
     fn is_request_on_screen(&self, now: Instant) -> bool {
         self.detail_view().is_some()
             || self.panel_visibility.is_visible(Panel::Detail)
-            || self.footer_message(now).is_none()
+            || matches!(
+                self.footer_message(now),
+                None | Some(FooterMessage::PartialFailure(_))
+            )
     }
 
     /// Reads the sessions again, so a prompt replaced a moment before the key press is
@@ -778,6 +781,20 @@ mod tests {
         let healthy = FixedProvider(vec![waiting_session(pending("t1", false))]);
         let mut app =
             App::new(vec![Box::new(failing), Box::new(healthy)]).allow_answering_prompts();
+        app.refresh();
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn another_providers_failure_does_not_block_answering_with_the_panel_hidden() {
+        let failing = FailsAfterFirstRead { first_read: None };
+        let healthy = FixedProvider(vec![waiting_session(pending("t1", false))]);
+        let mut app = App::new(vec![Box::new(failing), Box::new(healthy)])
+            .allow_answering_prompts()
+            .with_panel_visibility(PanelVisibility::with_hidden(&[Panel::Detail]));
         app.refresh();
 
         app.handle_key(press('a'));

@@ -36,7 +36,7 @@ use crate::jump::{LiveProcessTable, ProcessTable};
 use crate::model::{Agent, ContextUsage, EpochMillis, Location, Session, SessionProcess};
 use crate::pending_request::PendingRequests;
 use crate::provider::Provider;
-use crate::provider::liveness::{ProcessIdentity, ProcessStartTimes};
+use crate::provider::liveness::ProcessStartTimes;
 use crate::provider::locations::LocationCache;
 
 use attention::{assess_attention, plan_attention};
@@ -204,10 +204,7 @@ impl ClaudeProvider {
         Session {
             transcript_path: self.located_transcript_path(session_id),
             attention: plan_attention(session.attention, &pending_requests),
-            process: Some(SessionProcess {
-                pid: live.process.pid,
-                start_time: live.process.start_time.clone(),
-            }),
+            process: Some(live.process.clone()),
             tokens: usage.tokens(),
             estimated_cost_usd: usage.estimated_cost_usd(),
             context: context_usage(&transcript, &settings, self.auto_compact_window_override),
@@ -229,7 +226,7 @@ impl ClaudeProvider {
             .retain(|session_id, _| is_live(session_id));
         self.subagents_by_session_id
             .retain(|session_id, _| is_live(session_id));
-        let live_processes: Vec<&ProcessIdentity> = live_sessions
+        let live_processes: Vec<&SessionProcess> = live_sessions
             .iter()
             .map(|session| &session.process)
             .collect();

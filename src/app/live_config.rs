@@ -7,9 +7,9 @@ use crate::config::Config;
 use crate::notify::{Notifier, NotifyConfig};
 use crate::{cost_ledger, seen};
 
-struct StateFiles {
-    seen: Option<PathBuf>,
-    cost_ledger: Option<PathBuf>,
+pub(super) struct StateFiles {
+    pub(super) seen: Option<PathBuf>,
+    pub(super) cost_ledger: Option<PathBuf>,
 }
 
 impl StateFiles {
@@ -45,7 +45,7 @@ impl App {
         config.panels = self.panel_visibility;
     }
 
-    fn apply_config_with(&mut self, config: &Config, state_files: StateFiles) {
+    pub(super) fn apply_config_with(&mut self, config: &Config, state_files: StateFiles) {
         self.apply_arrangement(config);
         self.panel_visibility = config.panels;
         self.open_command = config.open_command.clone();

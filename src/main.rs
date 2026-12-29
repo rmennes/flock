@@ -61,7 +61,13 @@ fn write_sessions_json(
     let mut collection = provider::collect_all(providers);
     if !collection.is_total_failure() {
         if let Some(marks_path) = marks_path {
-            MarksStore::load(marks_path)?.apply_nicknames(&mut collection.sessions);
+            let marks = MarksStore::load(marks_path).map_err(|error| {
+                match collection.failure_summary() {
+                    Some(failures) => anyhow::anyhow!("{failures}; {error:#}"),
+                    None => error,
+                }
+            })?;
+            marks.apply_nicknames(&mut collection.sessions);
         }
         serde_json::to_writer_pretty(&mut *output, &collection.sessions)
             .context("writing sessions as JSON")?;
@@ -170,5 +176,22 @@ mod tests {
 
         assert_eq!(output, "");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn json_names_the_failed_provider_when_the_marks_file_is_unreadable_too() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let marks_path = directory.path().join("marks.json");
+        std::fs::write(&marks_path, "not json").expect("marks file written");
+        let mut providers: Vec<Box<dyn Provider>> = vec![
+            Box::new(ScriptedProvider(Err("server unreachable"))),
+            Box::new(ScriptedProvider(Ok(Vec::new()))),
+        ];
+
+        let result = write_sessions_json(&mut providers, Some(marks_path), &mut Vec::new());
+
+        let message = result.expect_err("both fail").to_string();
+        assert!(message.contains("server unreachable"), "{message}");
+        assert!(message.contains("marks.json"), "{message}");
     }
 }
