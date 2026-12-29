@@ -38,7 +38,17 @@ const DISQUALIFYING_FLAGS: &[&str] = &[
     "-v",
 ];
 
-const FLAGS_WITH_VALUE: &[&str] = &["--session", "-s", "--prompt", "-p", "--log-level"];
+const FLAGS_WITH_VALUE: &[&str] = &[
+    "--session",
+    "-s",
+    "--prompt",
+    "-p",
+    "--model",
+    "-m",
+    "--agent",
+    "--replay-limit",
+    "--log-level",
+];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct WindowCommand {
@@ -54,6 +64,7 @@ impl WindowCommand {
     pub(super) fn parse(command_line: &[String]) -> Option<Self> {
         let mut command = Self::default();
         let mut may_be_subcommand = true;
+        let mut is_forking = false;
         let mut arguments = command_line.iter().skip(1);
         while let Some(argument) = arguments.next() {
             if !argument.starts_with('-') {
@@ -73,6 +84,7 @@ impl WindowCommand {
             if DISQUALIFYING_FLAGS.contains(&flag) {
                 return None;
             }
+            is_forking |= flag == "--fork";
             if matches!(flag, "--continue" | "-c") {
                 command.is_continuing = true;
             }
@@ -82,6 +94,11 @@ impl WindowCommand {
                     command.session_id = value.map(str::to_owned);
                 }
             }
+        }
+        // A fork is a new session, which the command line cannot name.
+        if is_forking {
+            command.session_id = None;
+            command.is_continuing = false;
         }
         Some(command)
     }
@@ -144,6 +161,28 @@ mod tests {
             let command = parse(line).expect("a window");
 
             assert!(command.is_continuing, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_flag_value_of_the_minimal_interface_is_not_a_directory() {
+        for line in [
+            "opencode mini --model fake/fake-model",
+            "opencode mini -m fake/fake-model",
+            "opencode mini --agent build",
+            "opencode mini --replay-limit 50 --no-replay",
+        ] {
+            assert_eq!(parse(line), Some(WindowCommand::default()), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_forking_window_neither_names_nor_continues_a_session() {
+        for line in [
+            "opencode mini --session ses_1 --fork",
+            "opencode mini --fork -c",
+        ] {
+            assert_eq!(parse(line), Some(WindowCommand::default()), "{line}");
         }
     }
 
