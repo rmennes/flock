@@ -14,7 +14,7 @@ use super::pending_tool_calls::PendingToolCalls;
 use super::plan_file::looks_like_plan_file;
 use super::prompt_text::{single_line_excerpt, typed_text};
 use super::request_capture::{ToolCall, capture_request};
-use super::tool_description::{TOOL_ARGUMENT_KEYS, describe_tool_call};
+use super::tool_description::describe_tool_call;
 use super::transcript_line::{
     AssistantBlock, AssistantMessage, BlockKind, LineKind, TranscriptLine, UserBlock, UserContent,
     is_same_reply,
@@ -271,8 +271,7 @@ impl TranscriptSummary {
         let Some(tool_name) = block.name.as_deref() else {
             return;
         };
-        let description =
-            describe_tool_call(tool_name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
+        let description = describe_tool_call(tool_name, block);
         self.chat.add_tool_call(&description.full);
         self.remember_plan_file_written_by(tool_name, block);
         if let Some(id) = block.id.as_deref() {
@@ -1074,6 +1073,27 @@ mod tests {
                 entry(ChatRole::Tool, "Edit /repo/src/main.rs"),
                 entry(ChatRole::Assistant, "Fixed."),
             ]
+        );
+    }
+
+    #[test]
+    fn an_mcp_call_reads_by_server_and_tool_with_its_arguments() {
+        let transcript = tool_use(
+            "t1",
+            "mcp__plugin_atlassian_atlassian__getJiraIssue",
+            json!({"cloudId": "c1", "issueIdOrKey": "ABC-1"}),
+        );
+
+        assert_eq!(
+            chat_of(&transcript),
+            [entry(
+                ChatRole::Tool,
+                "atlassian › getJiraIssue cloudId=c1 issueIdOrKey=ABC-1"
+            )]
+        );
+        assert_eq!(
+            summary_of(&transcript).current_task(),
+            Some("atlassian › getJiraIssue c1")
         );
     }
 

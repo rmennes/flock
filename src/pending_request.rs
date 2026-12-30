@@ -28,6 +28,8 @@ pub enum RequestDetail {
         changes: Option<LineChanges>,
     },
     Url(String),
+    /// One `name: value` line per argument of an MCP tool call.
+    Arguments(String),
     Question {
         text: String,
         options: Vec<String>,
@@ -64,6 +66,37 @@ pub enum PendingRequests {
 }
 
 pub(crate) const EXIT_PLAN_MODE_TOOL: &str = "ExitPlanMode";
+
+const MCP_PREFIX: &str = "mcp__";
+const MCP_PLUGIN_PREFIX: &str = "plugin_";
+
+/// A tool's name as shown to people: `server › tool` for an MCP tool, else the name itself.
+pub(crate) fn tool_label(tool_name: &str) -> String {
+    match mcp_server_and_tool(tool_name) {
+        Some((server, tool)) => format!("{} › {tool}", server_label(server)),
+        None => tool_name.to_owned(),
+    }
+}
+
+pub(crate) fn is_mcp_tool(tool_name: &str) -> bool {
+    mcp_server_and_tool(tool_name).is_some()
+}
+
+fn mcp_server_and_tool(tool_name: &str) -> Option<(&str, &str)> {
+    tool_name.strip_prefix(MCP_PREFIX)?.split_once("__")
+}
+
+/// Claude Code names a plugin's server `plugin_<plugin>_<server>`, and the two are often equal.
+fn server_label(server: &str) -> &str {
+    let Some(plugin_and_server) = server.strip_prefix(MCP_PLUGIN_PREFIX) else {
+        return server;
+    };
+    plugin_and_server
+        .match_indices('_')
+        .map(|(at, _)| (&plugin_and_server[..at], &plugin_and_server[at + 1..]))
+        .find(|(plugin, name)| plugin == name)
+        .map_or(plugin_and_server, |(_, name)| name)
+}
 
 impl PendingRequest {
     /// Whether the call hands a finished plan over for confirmation, whatever is known of
@@ -128,6 +161,33 @@ mod tests {
 
         assert!(plan.is_plan());
         assert!(!request("b").is_plan());
+    }
+
+    #[test]
+    fn an_mcp_tool_reads_as_server_and_tool() {
+        assert_eq!(tool_label("mcp__db__run_query"), "db › run_query");
+    }
+
+    #[test]
+    fn a_plugin_server_drops_the_repeated_plugin_name() {
+        assert_eq!(
+            tool_label("mcp__plugin_atlassian_atlassian__getJiraIssue"),
+            "atlassian › getJiraIssue"
+        );
+        assert_eq!(
+            tool_label("mcp__plugin_data_dog_data_dog__search"),
+            "data_dog › search"
+        );
+        assert_eq!(
+            tool_label("mcp__plugin_datadog_mcp__search"),
+            "datadog_mcp › search"
+        );
+    }
+
+    #[test]
+    fn other_tools_keep_their_name() {
+        assert_eq!(tool_label("Bash"), "Bash");
+        assert_eq!(tool_label("mcp__incomplete"), "mcp__incomplete");
     }
 
     #[test]

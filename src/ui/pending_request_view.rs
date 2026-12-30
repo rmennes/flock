@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthChar;
 use super::format;
 use crate::model::{Attention, EpochMillis, Session};
 use crate::pending_request::{
-    LineChanges, PendingRequest, PendingRequests, RequestDetail, RequestOrigin,
+    LineChanges, PendingRequest, PendingRequests, RequestDetail, RequestOrigin, tool_label,
 };
 
 const BODY_INDENT: &str = "  ";
@@ -100,7 +100,7 @@ pub(super) fn block_lines(
         Waiting::Request(request) => {
             lines.push(Line::from(vec![
                 BODY_INDENT.into(),
-                request.tool_name.clone().bold(),
+                tool_label(&request.tool_name).bold(),
                 format!(" · {}", origin_label(&request.origin)).dim(),
             ]));
             lines.extend(indented(
@@ -179,7 +179,9 @@ fn request_body(detail: &RequestDetail, width: usize) -> Vec<Line<'static>> {
             }
             lines
         }
-        RequestDetail::Url(text) | RequestDetail::Raw(text) => plain_lines(text, width),
+        RequestDetail::Url(text) | RequestDetail::Arguments(text) | RequestDetail::Raw(text) => {
+            plain_lines(text, width)
+        }
         RequestDetail::Plan { text } => plan_lines(text, width),
         RequestDetail::PlanUnavailable { reason } => plain_lines(reason, width),
         RequestDetail::Question { text, options } => {
@@ -339,15 +341,18 @@ fn request_summary(request: &PendingRequest) -> String {
             Some(changes) => format!("{path} +{} -{}", changes.added, changes.removed),
             None => path.clone(),
         },
-        RequestDetail::Url(text) | RequestDetail::Raw(text) => text.clone(),
+        RequestDetail::Url(text) | RequestDetail::Arguments(text) | RequestDetail::Raw(text) => {
+            text.clone()
+        }
         RequestDetail::Plan { text } => plan_title(text).to_owned(),
         RequestDetail::PlanUnavailable { reason } => reason.clone(),
         RequestDetail::Question { text, .. } => text.clone(),
     };
+    let tool = tool_label(&request.tool_name);
     match &request.origin {
-        RequestOrigin::MainThread => format!("{} {what}", request.tool_name),
+        RequestOrigin::MainThread => format!("{tool} {what}"),
         origin @ RequestOrigin::Subagent { .. } => {
-            format!("{} {what} · {}", request.tool_name, origin_label(origin))
+            format!("{tool} {what} · {}", origin_label(origin))
         }
     }
 }

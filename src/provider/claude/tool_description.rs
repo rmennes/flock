@@ -1,4 +1,9 @@
+use serde_json::{Map, Value};
+
+use super::mcp_arguments::{headline_argument, inline_arguments};
 use super::prompt_text::single_line_excerpt;
+use super::transcript_line::AssistantBlock;
+use crate::pending_request::{is_mcp_tool, tool_label};
 
 const TOOL_ARGUMENT_MAX_CHARS: usize = 60;
 
@@ -34,15 +39,15 @@ impl ToolArgument {
 pub(super) struct ToolCallDescription {
     /// One line, for the table's current task.
     pub(super) short: String,
-    /// The whole argument, for the chat log; the chat caps its length.
+    /// The arguments, for the chat log; the chat caps the length.
     pub(super) full: String,
 }
 
-pub(super) fn describe_tool_call(
-    tool_name: &str,
-    argument: Option<(&str, String)>,
-) -> ToolCallDescription {
-    let Some((key, value)) = argument else {
+pub(super) fn describe_tool_call(tool_name: &str, block: &AssistantBlock) -> ToolCallDescription {
+    if is_mcp_tool(tool_name) {
+        return describe_mcp_call(tool_name, block);
+    }
+    let Some((key, value)) = block.first_string_input(&TOOL_ARGUMENT_KEYS) else {
         return ToolCallDescription {
             short: tool_name.to_owned(),
             full: tool_name.to_owned(),
@@ -60,6 +65,24 @@ pub(super) fn describe_tool_call(
         short: format!("{tool_name} {short_argument}"),
         full,
     }
+}
+
+fn describe_mcp_call(tool_name: &str, block: &AssistantBlock) -> ToolCallDescription {
+    let label = tool_label(tool_name);
+    let arguments: Map<String, Value> = block
+        .input_json()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let short = match headline_argument(&arguments) {
+        Some(argument) => format!("{label} {argument}"),
+        None => label.clone(),
+    };
+    let full = if arguments.is_empty() {
+        label
+    } else {
+        format!("{label} {}", inline_arguments(&arguments))
+    };
+    ToolCallDescription { short, full }
 }
 
 fn last_two_path_components(path: &str) -> String {

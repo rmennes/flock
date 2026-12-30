@@ -3,8 +3,9 @@
 use serde_json::Value;
 
 use super::capped_text::CappedText;
+use super::mcp_arguments::argument_lines;
 use crate::pending_request::{
-    EXIT_PLAN_MODE_TOOL, LineChanges, PendingRequest, RequestDetail, RequestOrigin,
+    EXIT_PLAN_MODE_TOOL, LineChanges, PendingRequest, RequestDetail, RequestOrigin, is_mcp_tool,
 };
 
 const REQUEST_MAX_BYTES: usize = 4 * 1024;
@@ -48,6 +49,7 @@ fn capture_known_tool(call: &ToolCall, input: &Value) -> Option<Captured> {
         "WebSearch" => capture_url(input, "query"),
         "AskUserQuestion" => capture_question(input),
         EXIT_PLAN_MODE_TOOL => capture_plan(input),
+        name if is_mcp_tool(name) => capture_arguments(input),
         _ => None,
     }
 }
@@ -154,6 +156,17 @@ fn capture_plan(input: &Value) -> Option<Captured> {
     let (text, is_truncated) = capped_to(input.get("plan")?.as_str()?, PLAN_MAX_BYTES);
     Some(Captured {
         detail: RequestDetail::Plan { text },
+        is_truncated,
+    })
+}
+
+fn capture_arguments(input: &Value) -> Option<Captured> {
+    let arguments = input
+        .as_object()
+        .filter(|arguments| !arguments.is_empty())?;
+    let (lines, is_truncated) = capped(&argument_lines(arguments));
+    Some(Captured {
+        detail: RequestDetail::Arguments(lines),
         is_truncated,
     })
 }
@@ -344,12 +357,36 @@ mod tests {
 
     #[test]
     fn unknown_tools_show_compact_json_of_the_input() {
-        let request = capture("mcp__db__query", json!({"sql": "select 1", "limit": 5}));
+        let request = capture("UnknownTool", json!({"sql": "select 1", "limit": 5}));
 
         assert_eq!(
             request.detail,
             RequestDetail::Raw(r#"{"limit":5,"sql":"select 1"}"#.into())
         );
+    }
+
+    #[test]
+    fn an_mcp_tool_shows_one_line_per_argument() {
+        let request = capture("mcp__db__query", json!({"sql": "select 1", "limit": 5}));
+
+        assert_eq!(
+            request.detail,
+            RequestDetail::Arguments("limit: 5\nsql: select 1".into())
+        );
+    }
+
+    #[test]
+    fn mcp_arguments_over_the_cap_are_cut_and_flagged() {
+        let request = capture(
+            "mcp__db__query",
+            json!({"sql": "x".repeat(REQUEST_MAX_BYTES * 2)}),
+        );
+
+        let RequestDetail::Arguments(lines) = request.detail else {
+            panic!("expected arguments");
+        };
+        assert!(lines.len() <= REQUEST_MAX_BYTES);
+        assert!(request.is_truncated);
     }
 
     #[test]
@@ -402,7 +439,7 @@ mod tests {
 
     #[test]
     fn a_call_with_unparseable_input_shows_an_empty_raw_detail() {
-        let request = capture_json("mcp__db__query", Some("{cut off"), None);
+        let request = capture_json("UnknownTool", Some("{cut off"), None);
 
         assert_eq!(request.detail, RequestDetail::Raw(String::new()));
     }
@@ -410,7 +447,7 @@ mod tests {
     #[test]
     fn raw_input_over_the_cap_is_cut_and_flagged() {
         let request = capture(
-            "mcp__db__query",
+            "UnknownTool",
             json!({"sql": "x".repeat(REQUEST_MAX_BYTES * 2)}),
         );
 

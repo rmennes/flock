@@ -9,6 +9,7 @@ pub(crate) mod full_chat;
 mod jsonl_follower;
 mod last_answer;
 pub(crate) mod layout;
+mod mcp_arguments;
 mod pending_tool_calls;
 mod plan_file;
 mod pricing;

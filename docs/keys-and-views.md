@@ -23,7 +23,7 @@ A `?` directly after a state, such as `working?`, means lek guessed it because C
 
 ## Views
 
-`v` cycles four views: a flat list, a tree that unfolds each session's subagents, and sessions grouped by project or by host. Select a subagent in the tree to read its chat: the prompt it was given, its replies and its tool calls, in the detail panel or, with `tab`, the full detail view.
+`v` cycles four views: a flat list, a tree that unfolds each session's subagents, and sessions grouped by project or by host. Select a subagent in the tree to read its chat: the prompt it was given, its replies and its tool calls, in the detail panel or, with `tab`, the full detail view. An MCP tool call reads as `server › tool` followed by its arguments, with long values shortened, nested ones collapsed, and values whose names look like secrets masked. The request a session is waiting on is never masked, so you see what you are approving.
 
 ## Dashboard keys
 
