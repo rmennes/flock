@@ -3,9 +3,10 @@ use super::super::theme::COLUMN_SPACING;
 use crate::app::{Column, EnabledColumns, SortColumn};
 
 /// As the table narrows, columns drop from the end of this list first.
-const COLUMNS_BY_PRIORITY: [Column; 13] = [
+const COLUMNS_BY_PRIORITY: [Column; 14] = [
     Column::State,
     Column::Name,
+    Column::Agent,
     Column::Task,
     Column::Compaction,
     Column::Cost,
@@ -24,6 +25,7 @@ impl Column {
         match self {
             Column::State => "STATE",
             Column::Name => "NAME",
+            Column::Agent => "AG",
             Column::Repository => "REPO",
             Column::Directory => "DIR",
             Column::Branch => "BRANCH",
@@ -43,6 +45,7 @@ impl Column {
         match self {
             Column::State => 11,
             Column::Name => 14,
+            Column::Agent => 2,
             Column::Repository => 10,
             Column::Directory => 10,
             Column::Branch => 10,
@@ -76,7 +79,8 @@ impl Column {
             Column::Tokens => Some(SortColumn::Tokens),
             Column::Cost => Some(SortColumn::Cost),
             Column::Age => Some(SortColumn::Age),
-            Column::Repository
+            Column::Agent
+            | Column::Repository
             | Column::Directory
             | Column::Branch
             | Column::Host
@@ -98,6 +102,7 @@ impl Column {
             self,
             Column::State
                 | Column::Name
+                | Column::Agent
                 | Column::Repository
                 | Column::Directory
                 | Column::Branch
@@ -165,8 +170,12 @@ pub(super) fn column_widths(columns: &[Column], table_width: u16) -> Vec<u16> {
 mod tests {
     use super::*;
 
+    fn single_agent_columns() -> EnabledColumns {
+        EnabledColumns::default().without(Column::Agent)
+    }
+
     fn visible_default_columns(table_width: u16) -> Vec<Column> {
-        visible_columns(&EnabledColumns::default(), table_width)
+        visible_columns(&single_agent_columns(), table_width)
     }
 
     #[test]
@@ -180,7 +189,8 @@ mod tests {
 
     #[test]
     fn a_shown_repository_column_sits_right_after_the_name() {
-        let enabled = EnabledColumns::with_changes(&[Column::Repository], &[]);
+        let enabled =
+            EnabledColumns::with_changes(&[Column::Repository], &[]).without(Column::Agent);
 
         let columns = visible_columns(&enabled, 160);
 
@@ -192,7 +202,8 @@ mod tests {
 
     #[test]
     fn a_hidden_column_leaves_its_width_to_the_next_most_important_one() {
-        let enabled = EnabledColumns::with_changes(&[], &[Column::Directory]);
+        let enabled =
+            EnabledColumns::with_changes(&[], &[Column::Directory]).without(Column::Agent);
 
         let columns = visible_columns(&enabled, 78);
 
@@ -226,6 +237,14 @@ mod tests {
                 Column::Task,
             ]
         );
+    }
+
+    #[test]
+    fn the_agent_marker_costs_an_80_column_terminal_no_other_column() {
+        let columns = visible_columns(&EnabledColumns::default(), 78);
+
+        assert_eq!(columns.len(), visible_default_columns(78).len() + 1);
+        assert_eq!(columns[..3], [Column::State, Column::Name, Column::Agent]);
     }
 
     #[test]

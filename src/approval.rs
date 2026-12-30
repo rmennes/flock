@@ -20,6 +20,7 @@ impl Decision {
     pub fn send(self, agent: Agent, location: &Location) -> anyhow::Result<()> {
         match agent {
             Agent::Claude => self.send_to_claude_dialog(location),
+            Agent::OpenCode => anyhow::bail!("can't answer prompts of an OpenCode session"),
         }
     }
 
@@ -64,6 +65,7 @@ pub(crate) enum Refusal {
     NoSessionRowSelected,
     NotWaitingForPermission,
     UnsupportedTerminal,
+    UnsupportedAgent,
     RequestUnknown,
     RequestNotOnScreen,
     RequestCutOff,
@@ -86,6 +88,7 @@ impl fmt::Display for Refusal {
             Self::NoSessionRowSelected => "select a session row first",
             Self::NotWaitingForPermission => "not waiting for a permission prompt",
             Self::UnsupportedTerminal => "can't answer prompts in this terminal · enter to jump",
+            Self::UnsupportedAgent => "can't answer prompts for this agent",
             Self::RequestUnknown => "can't read request · enter to jump",
             Self::RequestNotOnScreen => {
                 "request not on screen · show the detail panel or press tab"
@@ -111,21 +114,28 @@ impl DisplayedRequest {
     }
 }
 
+/// The keys sent are specific to Claude's dialogs, so each agent is admitted explicitly.
+pub(crate) fn answers_prompts_of(agent: Agent) -> bool {
+    match agent {
+        Agent::Claude => true,
+        Agent::OpenCode => false,
+    }
+}
+
 /// Checks that `decision` may be sent for what `session` shows right now.
 pub(crate) fn check_displayed(
     session: &Session,
     visibility: RequestVisibility,
     decision: Decision,
 ) -> Result<DisplayedRequest, Refusal> {
-    // The keys sent are specific to Claude's dialogs, so each agent is admitted explicitly.
-    match session.agent {
-        Agent::Claude => {}
-    }
     if !matches!(
         session.attention,
         Attention::NeedsPermission | Attention::NeedsPlan
     ) {
         return Err(Refusal::NotWaitingForPermission);
+    }
+    if !answers_prompts_of(session.agent) {
+        return Err(Refusal::UnsupportedAgent);
     }
     if !session.location.supports_prompt_keys() {
         return Err(Refusal::UnsupportedTerminal);

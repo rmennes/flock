@@ -168,7 +168,7 @@ pub(super) const BROWSE: &[Binding] = &[
     .described(Other, "edit the settings and save them to the config file")
     .footer(", settings"),
     bind("H", &[typed('H')], Action::OpenHistory)
-        .described(Sessions, "browse sessions that have ended")
+        .described(Sessions, "browse Claude Code sessions that have ended")
         .footer("H history"),
     bind("j/k  ↑/↓", &[typed('j'), DOWN], Action::MoveDown)
         .described(Navigate, "move the selection"),

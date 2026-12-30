@@ -1,9 +1,9 @@
 //! Which finished turns the user has already looked at, kept in
 //! `$XDG_STATE_HOME/lek/seen.json` or `~/.local/state/lek/seen.json` so the marks
-//! survive restarts. The file holds only session IDs and timestamps.
+//! survive restarts. The file holds only session IDs, timestamps and provider names.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -17,12 +17,18 @@ use crate::xdg;
 use crate::model::{Attention, AttentionSource, EpochMillis, Session};
 
 const FORMAT_VERSION: u32 = 1;
+/// Seeded in every existing file, so the file only records the providers added since.
+const ALWAYS_SEEDED_PROVIDER: &str = "claude";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeenFile<'a> {
     version: u32,
     seen: Cow<'a, BTreeMap<String, u64>>,
+    /// Left out while empty, so that earlier versions, which reject unknown fields, can
+    /// still read the file of someone who only uses Claude Code.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    seeded: Cow<'a, BTreeSet<String>>,
 }
 
 impl Versioned for SeenFile<'static> {
@@ -38,8 +44,10 @@ impl Versioned for SeenFile<'static> {
 pub(crate) struct SeenStore {
     path: PathBuf,
     seen: BTreeMap<String, u64>,
-    /// The providers whose idle sessions this run has marked seen; `None` when none need it.
-    seeded_providers: Option<HashSet<&'static str>>,
+    /// The providers whose idle sessions have been marked seen once.
+    seeded_providers: BTreeSet<String>,
+    /// Set until a first run has written its file.
+    is_new_file: bool,
 }
 
 impl SeenStore {
@@ -50,36 +58,40 @@ impl SeenStore {
             return Ok(Self {
                 path,
                 seen: BTreeMap::new(),
-                seeded_providers: Some(HashSet::new()),
+                seeded_providers: BTreeSet::new(),
+                is_new_file: true,
             });
         };
+        let mut seeded_providers = file.seeded.into_owned();
+        seeded_providers.insert(ALWAYS_SEEDED_PROVIDER.to_owned());
         Ok(Self {
             path,
             seen: file.seen.into_owned(),
-            seeded_providers: None,
+            seeded_providers,
+            is_new_file: false,
         })
     }
 
     /// Has [`seed`](Self::seed) treat what is idle as seen, as it does unasked when the file
     /// did not exist.
     pub(crate) fn start_seeding(&mut self) {
-        self.seeded_providers.get_or_insert_default();
+        self.seeded_providers.clear();
     }
 
-    /// Marks the idle sessions of each provider seen the first time it is listed, so a
-    /// provider that only answers later does not flood the user with sessions that finished
-    /// long ago. Returns whether any provider was listed for the first time.
+    /// Marks the idle sessions of each provider seen the first time it lists any, so a
+    /// provider that is new to the user does not flood them with sessions that finished long
+    /// ago. An agent whose server is not running lists none. Returns whether there is
+    /// something to write.
     pub(crate) fn seed<'a>(
         &mut self,
         listed: impl IntoIterator<Item = (&'static str, &'a HashSet<String>)>,
         sessions: &[Session],
     ) -> bool {
-        let Some(seeded_providers) = self.seeded_providers.as_mut() else {
-            return false;
-        };
         let newly_listed: Vec<&HashSet<String>> = listed
             .into_iter()
-            .filter(|(provider, _)| seeded_providers.insert(provider))
+            .filter(|(provider, session_ids)| {
+                !session_ids.is_empty() && self.seeded_providers.insert((*provider).to_owned())
+            })
             .map(|(_, session_ids)| session_ids)
             .collect();
         for session in sessions.iter().filter(|session| {
@@ -90,7 +102,7 @@ impl SeenStore {
         }) {
             self.mark_seen(session);
         }
-        !newly_listed.is_empty()
+        std::mem::take(&mut self.is_new_file) || !newly_listed.is_empty()
     }
 
     /// Only a session whose agent reported it idle at a known time, after at least one reply,
@@ -133,9 +145,16 @@ impl SeenStore {
 
     /// For when not every live session is known.
     pub(crate) fn save_without_pruning(&mut self) -> anyhow::Result<()> {
+        let recorded_providers: BTreeSet<String> = self
+            .seeded_providers
+            .iter()
+            .filter(|provider| *provider != ALWAYS_SEEDED_PROVIDER)
+            .cloned()
+            .collect();
         let file = SeenFile {
             version: FORMAT_VERSION,
             seen: Cow::Borrowed(&self.seen),
+            seeded: Cow::Owned(recorded_providers),
         };
         write_atomically(&self.path, &file)
             .with_context(|| format!("writing {}", self.path.display()))
@@ -328,13 +347,107 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_file_needs_no_seeding() {
+    fn an_existing_file_needs_no_seeding_of_a_provider_it_records() {
         let directory = tempfile::tempdir().expect("temp dir");
-        store_in(&directory).save(&[]).expect("save succeeds");
+        let mut first_run = store_in(&directory);
+        first_run.seed([("first", &listing_of(&["a"]))], &[]);
+        first_run.save(&[]).expect("save succeeds");
 
         let mut store = store_in(&directory);
 
         assert!(!store.seed([("first", &listing_of(&["a"]))], &[]));
+    }
+
+    fn write_file(directory: &tempfile::TempDir, content: &str) {
+        let path = seen_path(directory);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        fs::write(path, content).expect("write file");
+    }
+
+    #[test]
+    fn a_provider_listing_nothing_gives_nothing_to_write_to_an_existing_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        write_file(&directory, r#"{"version":1,"seen":{}}"#);
+        let mut store = store_in(&directory);
+
+        assert!(!store.seed([("opencode", &listing_of(&[]))], &[]));
+    }
+
+    #[test]
+    fn a_provider_that_listed_nothing_is_seeded_when_it_first_lists_a_session() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut store = store_in(&directory);
+        store.seed([("opencode", &listing_of(&[]))], &[]);
+
+        store.seed(
+            [("opencode", &listing_of(&["a"]))],
+            &[session("a", Some(100))],
+        );
+
+        assert!(!store.is_unread(&session("a", Some(100))));
+    }
+
+    #[test]
+    fn a_file_without_the_marker_has_claude_seeded_and_no_other_provider() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        write_file(&directory, r#"{"version":1,"seen":{}}"#);
+        let mut store = store_in(&directory);
+
+        assert!(!store.seed([("claude", &listing_of(&["a"]))], &[]));
+        assert!(store.seed(
+            [("opencode", &listing_of(&["b"]))],
+            &[session("b", Some(100))]
+        ));
+
+        assert!(!store.is_unread(&session("b", Some(100))));
+    }
+
+    #[test]
+    fn a_seeded_provider_is_remembered_across_runs() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        write_file(&directory, r#"{"version":1,"seen":{}}"#);
+        let mut store = store_in(&directory);
+        store.seed([("opencode", &listing_of(&["a"]))], &[]);
+        store.save(&[]).expect("save succeeds");
+
+        let mut reloaded = store_in(&directory);
+
+        assert!(!reloaded.seed([("opencode", &listing_of(&["a"]))], &[]));
+    }
+
+    #[test]
+    fn a_provider_that_has_listed_nothing_is_seeded_again_in_the_next_run() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut store = store_in(&directory);
+        store.seed([("opencode", &listing_of(&[]))], &[]);
+        store.save(&[]).expect("save succeeds");
+
+        let mut reloaded = store_in(&directory);
+
+        assert!(reloaded.seed([("opencode", &listing_of(&["a"]))], &[]));
+    }
+
+    #[test]
+    fn a_provider_is_recorded_once_it_lists_a_session() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut store = store_in(&directory);
+        store.seed([("opencode", &listing_of(&[]))], &[]);
+
+        assert!(store.seed([("opencode", &listing_of(&["a"]))], &[]));
+        store.save(&[]).expect("save succeeds");
+
+        assert!(!store_in(&directory).seed([("opencode", &listing_of(&["a"]))], &[]));
+    }
+
+    #[test]
+    fn the_file_of_a_claude_only_user_stays_readable_by_earlier_versions() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        write_file(&directory, r#"{"version":1,"seen":{}}"#);
+
+        store_in(&directory).save(&[]).expect("save succeeds");
+
+        let written = fs::read_to_string(seen_path(&directory)).expect("file");
+        assert!(!written.contains("seeded"), "{written}");
     }
 
     #[test]

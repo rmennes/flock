@@ -10,6 +10,7 @@ use crate::provider::liveness::ProcessStartTimes;
 pub(crate) fn kill_session(agent: Agent, process: &SessionProcess) -> anyhow::Result<()> {
     match agent {
         Agent::Claude => terminate(process.pid, &process.start_time),
+        Agent::OpenCode => bail!("stopping an OpenCode session is not supported yet"),
     }
 }
 

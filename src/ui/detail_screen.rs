@@ -8,7 +8,7 @@ use super::fields;
 use super::format::{self, MISSING};
 use super::{
     FOOTER_ROWS, HEADER_ROWS, attention, detail_panel, footer, header, panel, pending_request_view,
-    theme,
+    session_stats, theme,
 };
 use crate::app::{App, COLLAPSED_CHAT_TAIL_LEN, ChatHistory, Viewport};
 use crate::model::{Attention, ChatEntry, ChatLog, EpochMillis, Session, Subagent};
@@ -87,7 +87,7 @@ fn session_content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'
         lines.push(Line::from("─".repeat(usize::from(width)).dim()));
         lines.push(Line::default());
     }
-    lines.extend(detail_panel::stat_lines(
+    lines.extend(session_stats::stat_lines(
         session,
         app.repository_of(session),
         width,
@@ -130,6 +130,11 @@ fn state_lines(session: &Session, now: EpochMillis) -> Vec<Line<'static>> {
 }
 
 fn session_chat_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'static>> {
+    if !session.agent.has_transcript() {
+        let mut lines = vec![Line::default()];
+        lines.extend(fields::unavailable_chat_rows(session.agent));
+        return lines;
+    }
     let tail = &session.recent_chat;
     let Some(view) = app.detail_view() else {
         return chat_section(tail, width, fields::omitted_messages_row(tail.omitted));

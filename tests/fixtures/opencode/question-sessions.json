@@ -1,0 +1,134 @@
+{
+ "data": [
+  {
+   "id": "ses_d3dcd7a8cffeCmYPu6a6CTGD6f",
+   "projectID": "1691662e462f88371bcf632a05879501a6a9ed01",
+   "agent": "build",
+   "model": {
+    "id": "fake-model",
+    "providerID": "fake",
+    "variant": "default"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "outcome": "interrupted",
+   "time": {
+    "created": 1798554420604,
+    "updated": 1798554503751,
+    "busy": 1798554503729,
+    "idle": 1798554498707,
+    "viewed": 1798554498707
+   },
+   "location": {
+    "directory": "/work/project"
+   }
+  },
+  {
+   "id": "ses_d3dcd3a62ffe3HlLn009DVfsI0",
+   "projectID": "1691662e462f88371bcf632a05879501a6a9ed01",
+   "agent": "build",
+   "model": {
+    "id": "fake-model",
+    "providerID": "fake",
+    "variant": "default"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "outcome": "succeeded",
+   "time": {
+    "created": 1798554437026,
+    "updated": 1798554484176,
+    "busy": 1798554459138,
+    "idle": 1798554484178,
+    "viewed": 1798554437100
+   },
+   "title": "All done.",
+   "location": {
+    "directory": "/work/project"
+   }
+  },
+  {
+   "id": "ses_d3dcf633dffez3Cwep1nlUgK3n",
+   "projectID": "1691662e462f88371bcf632a05879501a6a9ed01",
+   "agent": "build",
+   "model": {
+    "id": "fake-model",
+    "providerID": "fake",
+    "variant": "default"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "outcome": "interrupted",
+   "time": {
+    "created": 1798554295496,
+    "updated": 1798554389382,
+    "busy": 1798554382299,
+    "idle": 1798554389383,
+    "viewed": 1798554389383
+   },
+   "title": "All done.",
+   "location": {
+    "directory": "/work/project"
+   }
+  },
+  {
+   "id": "ses_d3dcfc774ffeJNofpLNb8CBIgn",
+   "projectID": "1691662e462f88371bcf632a05879501a6a9ed01",
+   "agent": "build",
+   "model": {
+    "id": "fake-model",
+    "providerID": "fake",
+    "variant": "default"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "outcome": "failed",
+   "time": {
+    "created": 1798554269842,
+    "updated": 1798554269864,
+    "busy": 1798554269866,
+    "idle": 1798554269877,
+    "viewed": 1798554269877
+   },
+   "location": {
+    "directory": "/work/project"
+   }
+  }
+ ],
+ "cursor": {
+  "previous": "eyJhbmNob3IiOnsiaWQiOiJzZXNfZDNkY2Q3YThjZmZlQ21ZUHU2YTZDVEdENmYiLCJ0aW1lIjoxNzk4NTU0NTAzNzUxLCJkaXJlY3Rpb24iOiJwcmV2aW91cyJ9fQ",
+  "next": "eyJhbmNob3IiOnsiaWQiOiJzZXNfZDNkY2ZjNzc0ZmZlSk5vZnBMTmI4Q0JJZ24iLCJ0aW1lIjoxNzk4NTU0MjY5ODY0LCJkaXJlY3Rpb24iOiJuZXh0In19"
+ }
+}

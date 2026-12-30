@@ -1,6 +1,8 @@
 pub(crate) mod claude;
 pub(crate) mod liveness;
 mod locations;
+pub(crate) mod opencode;
+mod windows;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,14 +27,20 @@ pub trait Provider: Send {
 }
 
 pub fn default_providers() -> Vec<Box<dyn Provider>> {
-    vec![Box::new(claude::ClaudeProvider::new())]
+    vec![
+        Box::new(claude::ClaudeProvider::new()),
+        Box::new(opencode::default_provider()),
+    ]
 }
 
 /// Reads the whole conversation of a session from its transcript, with the same parsing the
 /// live tail uses.
 pub(crate) fn read_full_chat(agent: Agent, path: &Path) -> anyhow::Result<ChatLog> {
     let chat = match agent {
-        Agent::Claude => claude::full_chat::read_full_chat(path),
+        Agent::Claude => claude::full_chat::read_full_chat(path).map_err(anyhow::Error::from),
+        Agent::OpenCode => Err(anyhow::anyhow!(
+            "the chat of an OpenCode session cannot be read yet"
+        )),
     };
     chat.with_context(|| format!("reading transcript {}", path.display()))
 }
@@ -74,14 +82,24 @@ impl Collection {
 
 /// Collects from every provider; one failing does not stop the others.
 pub fn collect_all(providers: &mut [Box<dyn Provider>]) -> Collection {
+    merge_collected(
+        providers
+            .iter_mut()
+            .map(|provider| (provider.name(), provider.collect())),
+    )
+}
+
+/// Merges what each named provider returned from [`Provider::collect`].
+pub(crate) fn merge_collected(
+    results: impl IntoIterator<Item = (&'static str, anyhow::Result<Vec<Session>>)>,
+) -> Collection {
     let mut collection = Collection {
         sessions: Vec::new(),
         answered: Vec::new(),
         failures: Vec::new(),
     };
-    for provider in providers.iter_mut() {
-        let name = provider.name();
-        match provider.collect() {
+    for (name, result) in results {
+        match result {
             Ok(sessions) => {
                 collection.answered.push(ProviderListing {
                     provider: name,

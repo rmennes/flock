@@ -115,23 +115,15 @@ impl App {
             )
     }
 
-    /// Reads the sessions again, so a prompt replaced a moment before the key press is
+    /// Reads the session again, so a prompt replaced a moment before the key press is
     /// caught, and returns the session as it is now.
     fn reread_session_for(&mut self, displayed: &DisplayedRequest) -> Result<Session, String> {
-        self.refresh();
-        if let Some(error) = &self.diagnostics.refresh_error
-            && self.listing.is_stale(&displayed.session_id)
-        {
-            return Err(format!("can't re-read the session: {error}"));
-        }
         let session = self
-            .sessions
-            .iter()
-            .find(|session| session.session_id == displayed.session_id);
-        approval::check_unchanged(session, displayed).map_err(|refusal| refusal.to_string())?;
-        session
-            .cloned()
-            .ok_or_else(|| Refusal::RequestChanged.to_string())
+            .read_again(&displayed.session_id)
+            .map_err(|error| format!("can't re-read the session: {error:#}"))?;
+        approval::check_unchanged(session.as_ref(), displayed)
+            .map_err(|refusal| refusal.to_string())?;
+        session.ok_or_else(|| Refusal::RequestChanged.to_string())
     }
 
     fn send_decision(&mut self, decision: Decision, session: Session) {
@@ -151,6 +143,11 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Duration;
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -718,6 +715,58 @@ mod tests {
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("boom"))
         }
+    }
+
+    /// Another agent's provider, slow to answer from its second read on.
+    struct SlowProvider {
+        reads: usize,
+        entered: Sender<()>,
+        release: Receiver<()>,
+        was_waited_for: Arc<AtomicBool>,
+    }
+
+    impl Provider for SlowProvider {
+        fn name(&self) -> &'static str {
+            "slow"
+        }
+
+        fn collect(&mut self) -> anyhow::Result<Vec<Session>> {
+            self.reads += 1;
+            if self.reads > 1 {
+                self.entered.send(()).expect("the test listens");
+                if self.release.recv_timeout(Duration::from_secs(2)).is_err() {
+                    self.was_waited_for.store(true, Ordering::SeqCst);
+                }
+            }
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn answering_does_not_wait_for_another_providers_collection() {
+        let (entered, is_collecting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let was_waited_for = Arc::new(AtomicBool::new(false));
+        let slow = SlowProvider {
+            reads: 0,
+            entered,
+            release: released,
+            was_waited_for: Arc::clone(&was_waited_for),
+        };
+        let owner = FixedProvider(vec![waiting_session(pending("t1", false))]);
+        let mut app = App::new(vec![Box::new(owner), Box::new(slow)]).allow_answering_prompts();
+        app.refresh();
+        app.request_refresh();
+        let background = app.take_collection_request().expect("a collection to run");
+        let collection = std::thread::spawn(move || background.collect());
+        is_collecting.recv().expect("the slow provider is reached");
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+        assert!(!was_waited_for.load(Ordering::SeqCst));
+        release.send(()).expect("the slow provider still waits");
+        collection.join().expect("the collection finishes");
     }
 
     #[test]

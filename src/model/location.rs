@@ -54,6 +54,10 @@ pub enum Location {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Several windows could be the session's, and lek does not guess between them.
+    Ambiguous {
+        window_count: usize,
+    },
     #[default]
     Unknown,
 }
@@ -71,6 +75,7 @@ impl Location {
             | Location::Kitty { .. }
             | Location::WezTerm { .. }
             | Location::App { .. }
+            | Location::Ambiguous { .. }
             | Location::Unknown => false,
         }
     }

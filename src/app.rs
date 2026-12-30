@@ -201,8 +201,8 @@ impl App {
     /// Paths whose changes mean the sessions should be refreshed right away.
     pub fn watch_paths(&self) -> anyhow::Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
-        for provider in refresh::lock(&self.providers).iter() {
-            paths.extend(provider.watch_paths()?);
+        for shared in self.providers.iter() {
+            paths.extend(shared.lock().watch_paths()?);
         }
         Ok(paths)
     }

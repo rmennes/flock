@@ -1,0 +1,25 @@
+{
+ "location": {
+  "directory": "/work/project"
+ },
+ "data": [
+  {
+   "id": "per_2c2339a73001gOFCokQPlMapvC",
+   "sessionID": "ses_d3dcd7a8cffeCmYPu6a6CTGD6f",
+   "action": "shell",
+   "resources": [
+    "sleep 25",
+    "touch approved-marker"
+   ],
+   "save": [
+    "sleep *",
+    "touch *"
+   ],
+   "source": {
+    "type": "tool",
+    "messageID": "msg_2c2339a5e001gIYHh51KrahTr4",
+    "id": "call_26"
+   }
+  }
+ ]
+}

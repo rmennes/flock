@@ -16,7 +16,7 @@ abtop solves the *overview* part well, and lek takes it as its main inspiration.
 
 lek is a read-mostly observer. Each refresh, it combines several local signals into a single view of every session. It does not write to an agent's input unless the user opts into [answering permission prompts](#answering-permission-prompts); the only other thing it does to an agent is an explicit, confirmed [action](#actions) such as killing it.
 
-The refresh runs on a background thread, once a second and right away when the file watcher sees a change, so the UI keeps drawing and handling keys while it reads processes and transcripts. Refreshes never overlap: a request that arrives during one merges into a single follow-up. The first frame draws before the first result arrives. Answering a permission prompt is the one exception, since it must re-read the session before sending anything and so waits for the current refresh.
+The refresh runs on a background thread, once a second and right away when the file watcher sees a change, so the UI keeps drawing and handling keys while it reads processes and transcripts. Refreshes never overlap: a request that arrives during one merges into a single follow-up. The first frame draws before the first result arrives. Answering a permission prompt is the one exception, since it must re-read the session before sending anything. It reads only the agent that owns the session, so at most it waits for that agent's part of a running refresh and never for another agent's server.
 
 ```mermaid
 flowchart LR
@@ -66,7 +66,7 @@ Claude Code reports `idle` the moment a turn ends, even while a background comma
 
 Whether an unread session ended in a question is a guess from the last line of its answer. The guess never makes a session unread. It only marks the state and orders the question-asking sessions first within unread.
 
-Seen times live in a small file under the XDG state directory, written only when you jump or dismiss. The first run records every already-idle session as seen, so enabling the feature doesn't flood the list, and each write drops sessions that are gone, which keeps the file to the live sessions.
+Seen times live in a small file under the XDG state directory, written when you jump or dismiss, when the file is first created, and when lek first lists a session of an agent. The first run records every already-idle session as seen, so enabling the feature doesn't flood the list, and each write drops sessions that are gone, which keeps the file to the live sessions. An agent added to lek later is new in the same way to someone who already has the file, so the file remembers which agents have been through that first listing. An agent that has not listed any session yet, such as one whose server is not running, has not been through it.
 
 Within a state, order follows when the session entered it. The inbox is first come, first served, so the longest wait is never buried under new prompts. Every other state shows its newest change first, so the agent that just finished sits at the top of the idle sessions instead of among ones you already dealt with.
 
@@ -81,6 +81,41 @@ abtop doesn't read this field. It infers status from the transcript and child-pr
 ### Why not hooks
 
 Claude Code hooks (a notification hook for permission prompts, stop and prompt-submit hooks at turn boundaries) were the original plan for the exact signal. The session file now carries the same information without changing the user's Claude settings. Hooks stay on the shelf as a fallback, for the case where the status field disappears or proves unreliable.
+
+## OpenCode sessions
+
+Claude Code writes its state to files, one process per session. OpenCode runs one background server that owns every session, and its windows are only clients of it. So for OpenCode the server says which sessions exist and what each is doing, the process list says which windows are open, and lek has to pair the two itself.
+
+```mermaid
+flowchart LR
+  S[OpenCode server] -->|sessions and states| P[Provider]
+  W[Window processes] -->|directory and location| P
+  P --> M[Session model]
+```
+
+lek only connects to a server that is already running. It never starts one and changes no OpenCode settings, and it refuses a server address that is not on this machine, since it would send the server's password there. No server means OpenCode is not in use, which is silent. A server that is there but cannot be read is reported in the footer while the other agents' rows still show.
+
+### Which sessions get a row
+
+A server remembers far more sessions than are in use. A session that is working or waiting on you always has a row, window or not, because it is blocked or spending and nothing else would tell you. An idle or errored one needs a window, and a session that was never prompted has none. Subagents are sessions of their own on the server; lek counts what they do and ask for on the session you started.
+
+### Pairing windows and sessions
+
+A window started to resume a session names it, and that wins, however old the session is: one the server's listing leaves out is asked for by name. Otherwise a window can only be matched by directory. With one OpenCode window in a session's directory, it is that window. With several, lek says it cannot tell, says how many there are and jumps nowhere, instead of picking the closest match.
+
+For idle sessions, a window that names none claims the session in its directory whose turn finished last since the window started, and a window started to continue the last session claims the most recently updated one until then. No two windows claim the same session.
+
+Closing a window can make lek unsure where a session is, but never removes a row that a window still open could hold. While lek runs it remembers which windows could have shown each session's last turn. Once one of them closes, the others have not shown that they run the session, so lek keeps the row and refuses to jump until the session finishes another turn. A window that was not there before counts if it names the session or continues the last one. It is recognised by being new, not by its start time, which is too coarse to compare with the moment lek noticed the close. The memory is not written to disk.
+
+A row kept that way lasts until a turn finishes in the directory, which is when a window moving on would have ended it anyway. Claims ignore that memory: a window claims its latest session whether or not another window closed, so closing one never hands it an older session in its place.
+
+The server also records when a session was last viewed, which looked like the better signal. It is not: live testing showed it records when a turn ended, and switching to or reopening a session does not move it. So a session opened from inside a window has no row until it finishes a turn there.
+
+Some cases stay wrong. A session whose window closed while it kept working is taken by another window in its directory once the turn ends. A window closed before lek started was never seen, and a run without a window that finishes in an open window's directory is taken for that window's. And a window that resumed a session and then started a new one is still taken to show the first once the new one is idle.
+
+### What OpenCode sessions lack
+
+lek reads no conversation for them, so there are no tokens, cost, context, chat log or request detail, and no history, answering of prompts or kill. The panels say so instead of showing zeros. A waiting reason names only the kind of request, because it is exported in `--json`. Support is experimental.
 
 ## Search
 
@@ -247,15 +282,15 @@ Text rows are checked with the same functions the file parser uses, so the popup
 ## Key decisions
 
 - **New codebase, abtop as reference.** lek is about attention, search and jumping, not quota and port monitoring. A small codebase built for that focus is easier to evolve than a fork. abtop's documented parsing quirks are still reused: transcript offset tracking, partial lines, PID reuse checks.
-- **Claude Code only, so far.** Provider logic sits behind a provider trait. It is a seam for tests and the place where Codex and OpenCode can attach, not a promise of a plugin system; there is exactly one implementation today. The groundwork for a second one is in place: a session records which agent it belongs to, actions on it dispatch on that agent, and one provider failing does not hide the others' sessions. Claude Code is the agent whose authoritative waiting signal lek reads.
+- **One provider per agent.** Provider logic sits behind a provider trait, which is also the seam tests use. It is not a promise of a plugin system. A session records which agent it belongs to and actions on it dispatch on that agent. Claude Code is the main agent and [OpenCode](#opencode-sessions) is experimental; a provider that fails leaves the others' rows on screen.
 - **Alerts live in the TUI, with opt-in notifications.** The inbox count and highlighting are the alert. Desktop notifications are off by default and only run inside the open dashboard: no daemon, so lek stays passive unless asked. They wait out a grace period, stay silent while the terminal has focus, and coalesce sessions that come due together. Commands run without a shell so session names are never interpreted as syntax.
 - **No hooks.** The session file already reports why an agent is waiting, so lek needs no changes to the user's Claude settings.
-- **Local, and read-only unless asked.** No network and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Pins and nicknames are lek's own state and are written only when set, and the config file is written only when the user saves the settings. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
+- **Local, and read-only unless asked.** No network beyond this machine and no API keys. Actions on an agent happen only on an explicit key press: confirmed for a kill, guarded for the opt-in permission answers. Pins and nicknames are lek's own state and are written only when set, and the config file is written only when the user saves the settings. Prompt and answer text appear only in the TUI (detail pane, detail view and search), never in exported snapshots.
 - **Estimated cost, labelled as such.** A live per-message estimate beats an exact number that only appears after the session ends.
 
 ## Out of scope for now
 
-Agents other than Claude Code (see [key decisions](#key-decisions)), Claude Code hooks, a background notification daemon, fuzzy search over finished sessions, resuming dead sessions, selecting a terminal tab inside an IDE, quota/rate-limit panels, remote/SSH hosts.
+Agents other than Claude Code and OpenCode (see [key decisions](#key-decisions)), Claude Code hooks, a background notification daemon, fuzzy search over finished sessions, resuming dead sessions, selecting a terminal tab inside an IDE, quota/rate-limit panels, remote/SSH hosts.
 
 ## Related
 

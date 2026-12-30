@@ -112,7 +112,11 @@ fn turning_unread_tracking_on_does_not_flag_sessions_that_already_finished() {
 fn turning_unread_tracking_off_drops_the_unread_state_but_keeps_the_file() {
     let directory = tempfile::tempdir().expect("temp dir");
     let mut app = App::new(vec![Box::new(ScriptedProvider(
-        vec![vec![], vec![finished("new", 200)]].into(),
+        vec![
+            vec![finished("old", 100)],
+            vec![finished("old", 100), finished("new", 200)],
+        ]
+        .into(),
     ))]);
     let tracking = Config {
         track_unread: true,
@@ -121,12 +125,12 @@ fn turning_unread_tracking_off_drops_the_unread_state_but_keeps_the_file() {
     app.apply_config_with(&tracking, state_files_in(&directory));
     app.refresh();
     app.refresh();
-    assert_eq!(app.sessions()[0].attention, Attention::Unread);
+    assert_eq!(app.sessions()[1].attention, Attention::Unread);
 
     app.apply_config_with(&Config::default(), state_files_in(&directory));
 
     assert!(!app.is_tracking_unread());
-    assert_eq!(app.sessions()[0].attention, Attention::Idle);
+    assert_eq!(app.sessions()[1].attention, Attention::Idle);
     assert!(directory.path().join("seen.json").exists());
 }
 

@@ -7,7 +7,7 @@
 
 lek is a terminal dashboard for the AI coding agents running on your machine. It answers three questions about each one — *where is it, what is it doing, and is it waiting for me?* — and jumps you to its window when it needs you.
 
-It supports Claude Code today. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
+It supports Claude Code, and [OpenCode](docs/opencode.md) experimentally. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
 
 ![A session starts waiting for permission, moves to the top of the lek dashboard, and is selected to show the command it asks to run](assets/demo.gif)
 
@@ -23,7 +23,7 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 - **See what is asked.** The command, edit, question or plan a session waits on is shown in the dashboard, and in some terminals you can [answer it there](docs/permission-prompts.md).
 - **Jump and search.** Enter takes you to the agent's pane, tab or window. Fuzzy search covers names, titles, directories, branches and prompts.
 - **Usage at a glance.** Tokens, estimated cost, context fill and distance to auto-compaction for every session.
-- **Local.** No network, no API keys, no changes to your Claude Code settings. lek writes only its own config and state files, and acts on an agent only when you press a key.
+- **Local.** No network beyond this machine, no API keys, no changes to your agents' settings. lek writes only its own config and state files, and acts on an agent only when you press a key.
 
 Claude Code has a built-in [agent view](https://code.claude.com/docs/en/agent-view) (`claude agents`) for your background sessions, which it can also start and manage. Interactive sessions open in other terminals don't appear there until you background them. lek watches those sessions where they already run.
 
@@ -31,7 +31,7 @@ The reasoning behind lek's choices is in the [design doc](docs/design.md).
 
 ## Install
 
-You need macOS or Linux, and Claude Code.
+You need macOS or Linux, and Claude Code or OpenCode with its background server running.
 
 ```sh
 brew install rmennes/tap/lek
@@ -94,6 +94,7 @@ Some of these have limits, such as what tmux, Zellij or WezTerm leave you to do 
 - [Configuration](docs/configuration.md): command-line flags, the config file, the settings popup, notifications, unread tracking and observed cost.
 - [Permission prompts and plans](docs/permission-prompts.md): what lek shows for a waiting session, and answering from the dashboard.
 - [Terminals and editors](docs/terminals.md): notes per terminal and kitty setup.
+- [OpenCode](docs/opencode.md): what shows for its sessions, and what is not available yet.
 
 ## Development and contributing
 

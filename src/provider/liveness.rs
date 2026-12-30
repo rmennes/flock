@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::anyhow;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use crate::model::SessionProcess;
+use crate::model::{EpochMillis, SessionProcess};
 
 const WEEKDAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES: [&str; 12] = [
@@ -54,6 +54,12 @@ impl ProcessStartTimes {
             start_time: format_start_time(observed_epoch),
         })
     }
+}
+
+/// When `process` started, to the second; `None` if its start time cannot be parsed.
+pub(super) fn started_at(process: &SessionProcess) -> Option<EpochMillis> {
+    let epoch_seconds = u64::try_from(parse_start_time(&process.start_time)?).ok()?;
+    Some(EpochMillis(epoch_seconds * 1000))
 }
 
 /// Parses `Mon Dec  7 14:26:39 2026`, in UTC with the C locale's names, into epoch seconds.

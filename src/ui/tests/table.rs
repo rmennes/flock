@@ -48,7 +48,7 @@ fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
             "working?",
             "Edit src/lib.rs",
             "fix/login",
-            "model   - · cli 2.1.337 · pid 41001",
+            "model   - · Claude Code · cli 2.1.337 · pid 41001",
             "U Also validate the email field",
             "enter jump",
         ],

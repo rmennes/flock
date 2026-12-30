@@ -46,7 +46,7 @@ open_command = "goland {dir}"  # what `o` runs; empty by default
 
 ## Columns and panels
 
-Column names are `state`, `name`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden. On a narrow terminal the least important columns drop out, and the table's title says how many.
+Column names are `state`, `name`, `agent`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden, and `agent` only appears when the list holds more than one agent. On a narrow terminal the least important columns drop out, and the table's title says how many.
 
 The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
 
@@ -79,11 +79,11 @@ By default lek uses `osascript` on macOS and `notify-send` on Linux. With `comma
 
 ## Unread sessions
 
-Claude Code reports a session as idle once a turn ends, so an agent that finished, or ended its answer with "Shall I proceed?", looks the same as one you dealt with hours ago. With `track_unread = true`, a session that finished a turn you haven't looked at shows as `unread`, ranked just below errors and above working sessions. `n` / `N` visit unread sessions along with the ones waiting for you.
+An agent is reported idle once its turn ends, so one that finished, or ended its answer with "Shall I proceed?", looks the same as one you dealt with hours ago. With `track_unread = true`, a session that finished a turn you haven't looked at shows as `unread`, ranked just below errors and above working sessions. `n` / `N` visit unread sessions along with the ones waiting for you.
 
 Jumping to a session marks it seen, and so does `d`, which dismisses an unread session without jumping. It turns unread again the next time it finishes a turn. A trailing `?` in the state (`unread ?`) means the last answer ends in a question; those come first among the unread sessions. That check is a guess, so it only orders and marks.
 
-Only sessions whose state Claude Code reported itself can be unread, never ones lek inferred. The first time you turn the option on, every session that is already idle counts as seen. The seen file holds session IDs and timestamps. A file lek can't read is shown in the footer and unread tracking stays off until you fix or delete it. With the option off, lek never touches the file.
+Only sessions whose state the agent reported itself can be unread, never ones lek inferred. The first time you turn the option on, every session that is already idle counts as seen, and so do an agent's idle sessions the first time lek lists any of them. The seen file holds session IDs, timestamps and agent names. A file lek can't read is shown in the footer and unread tracking stays off until you fix or delete it. With the option off, lek never touches the file.
 
 ## Observed cost
 

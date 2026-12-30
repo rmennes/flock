@@ -368,7 +368,10 @@ mod tests {
         let message = error_message("[columns]\nhide = [\"speed\"]");
 
         assert!(message.contains("`columns.hide`"), "{message}");
-        assert!(message.contains("state, name, repo, dir"), "{message}");
+        assert!(
+            message.contains("state, name, agent, repo, dir"),
+            "{message}"
+        );
     }
 
     #[test]
