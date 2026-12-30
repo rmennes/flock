@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/rmennes/lek/compare/v0.9.0...v0.10.0) - 2026-12-30
+
+### Added
+
+- list OpenCode sessions and pair them with their windows ([#97](https://github.com/rmennes/lek/pull/97))
+
+### Other
+
+- shorten the README and move reference material into guides ([#99](https://github.com/rmennes/lek/pull/99))
+- present the repository to newcomers ([#98](https://github.com/rmennes/lek/pull/98))
+- make room for a second agent provider ([#95](https://github.com/rmennes/lek/pull/95))
+
 ## [0.9.0](https://github.com/rmennes/lek/compare/v0.8.0...v0.9.0) - 2026-12-29
 
 ### Added
