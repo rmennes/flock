@@ -44,14 +44,14 @@ A `?` directly after a state, such as `working?`, means lek guessed it because C
 | `1` `2` `3` | Show or hide the usage, context and detail panels |
 | `d` | Dismiss the selected unread session without jumping (needs `track_unread`) |
 | `a` / `D` | [Allow once / deny](permission-prompts.md#answering-from-the-dashboard) the selected session's permission prompt; on a plan, choose how to approve it / cancel it (needs `allow_from_dashboard`) |
-| `x` | Kill the selected session; `y` confirms, any other key cancels |
+| `x` | Kill the selected session; `y` confirms, any other key cancels (not yet for [OpenCode](opencode.md)) |
 | `p` | [Pin or unpin](#pins-and-nicknames) the selected top-level row |
 | `r` | [Set a nickname](#pins-and-nicknames) for the selected session |
 | `o` | [Open the directory](#open-and-copy) of the selected session |
 | `O` | Open the selected session's pull request in the browser |
 | `y` | [Copy](#open-and-copy) from a small menu |
 | `,` | [Edit the settings](configuration.md#settings-popup) |
-| `H` | [Browse sessions that have ended](#history) |
+| `H` | [Browse Claude Code sessions that have ended](#history) |
 | `?` | Show every key; on a short terminal scroll with `up` / `down` and `pgup` / `pgdn`, close with `?`, `q` or `esc` |
 | `q` | Quit (`ctrl-c` quits from anywhere) |
 
