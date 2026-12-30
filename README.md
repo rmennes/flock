@@ -9,7 +9,7 @@ lek is a terminal dashboard for the AI coding agents running on your machine. It
 
 It supports Claude Code today. The agents can run anywhere: terminal panes, IDE terminals, or SDK hosts.
 
-![The lek dashboard: usage and context panels, the session table with two sessions waiting for you, and the selected session's details and chat](assets/screenshots/dashboard.png)
+![A session starts waiting for permission, moves to the top of the lek dashboard, and is selected to show the command it asks to run](assets/demo.gif)
 
 ## Why lek
 
@@ -23,6 +23,8 @@ Running many agents in parallel turns into a polling chore. You cycle through wi
 - **Local and read-only.** No network, no API keys, no changes to your Claude Code settings. The only actions that change anything are a confirmed kill, the small file of your pins and nicknames when you set one, if you turn on `track_unread` the small file of what you have seen, and, only if you turn on `[actions] allow_from_dashboard`, answering a permission prompt.
 
 The reasoning behind these choices is in the [design doc](docs/design.md).
+
+![The lek dashboard: usage and context panels, the session table with two sessions waiting for you, and the selected session's details and chat](assets/screenshots/dashboard.png)
 
 | Search | Grouped by project | Full detail view |
 | --- | --- | --- |
@@ -281,11 +283,12 @@ just fix            # apply the formatter and clippy's automatic fixes
 just check          # formatting, clippy, docs and tests, as CI runs them
 just coverage       # fail under the line-coverage floor; needs cargo-llvm-cov
 just screenshots    # re-record the README screenshots (needs vhs)
+just animation      # re-record the README animation (needs vhs)
 ```
 
 `just demo` builds the example behind the `demo-support` Cargo feature, which exposes fictional sessions that the normal build leaves out.
 
-Contributors, human or AI, should start with [AGENTS.md](AGENTS.md): the module layout, the rules the architecture test enforces, and the conventions to keep.
+To report a problem or send a change, see [CONTRIBUTING](CONTRIBUTING.md). Contributors, human or AI, should then read [AGENTS.md](AGENTS.md): the module layout, the rules the architecture test enforces, and the conventions to keep.
 
 Releases are cut by merging the release PR; see [docs/releasing.md](docs/releasing.md).
 

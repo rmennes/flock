@@ -19,6 +19,7 @@ const DEFAULT_AUTO_COMPACT_WINDOW: u64 = 400_000;
 const OPUS: &str = "claude-opus-4-5";
 const SONNET: &str = "claude-sonnet-4-5";
 const HAIKU: &str = "claude-haiku-4-5";
+pub(crate) const WEBAPP_SESSION_ID: &str = "0c1d-webapp";
 
 /// Seven live sessions covering every attention state, with usage, cost, context, chat and
 /// subagents filled in the way the Claude provider reports them. The webapp session has 27
@@ -52,7 +53,7 @@ fn minutes_ago(now: u64, minutes: u64) -> Option<EpochMillis> {
 fn webapp_session(now: u64) -> Session {
     Session {
         process: demo_process(41001),
-        session_id: "0c1d-webapp".into(),
+        session_id: WEBAPP_SESSION_ID.into(),
         name: "webapp-d0".into(),
         title: Some("Fix login form validation".into()),
         model: Some(OPUS.into()),

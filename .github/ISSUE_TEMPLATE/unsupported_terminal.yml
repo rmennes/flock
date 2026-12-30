@@ -1,0 +1,32 @@
+name: My terminal is not supported
+description: lek cannot jump to a session in your terminal or editor
+title: "Jump support for "
+labels: [enhancement]
+body:
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal or editor, with its version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+    validations:
+      required: true
+  - type: input
+    id: multiplexer
+    attributes:
+      label: Multiplexer in between, if any
+      placeholder: tmux, Zellij, none
+  - type: textarea
+    id: focus
+    attributes:
+      label: Can it focus a window or pane from the command line or a script?
+      description: A link to its documentation is enough. Leave empty if you do not know.
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens now when you press Enter?
+      description: Copy the message lek shows at the bottom of the screen.

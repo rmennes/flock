@@ -55,6 +55,6 @@ pub mod api {
 
     #[cfg(feature = "demo-support")]
     pub mod demo {
-        pub use crate::demo_app::app;
+        pub use crate::demo_app::{app, story_app};
     }
 }
