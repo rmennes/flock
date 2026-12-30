@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/rmennes/lek/compare/v0.10.0...v0.11.0) - 2026-12-30
+
+### Added
+
+- show what each tool call is doing ([#104](https://github.com/rmennes/lek/pull/104))
+- follow the newest messages in the detail view ([#101](https://github.com/rmennes/lek/pull/101))
+
+### Other
+
+- ignore the .local directory for untracked notes ([#103](https://github.com/rmennes/lek/pull/103))
+
 ## [0.10.0](https://github.com/rmennes/lek/compare/v0.9.0...v0.10.0) - 2026-12-30
 
 ### Added
