@@ -9,7 +9,8 @@ use unicode_width::UnicodeWidthChar;
 use super::format;
 use crate::model::{Attention, EpochMillis, Session};
 use crate::pending_request::{
-    LineChanges, PendingRequest, PendingRequests, RequestDetail, RequestOrigin, tool_label,
+    LineChanges, PendingRequest, PendingRequests, RequestDetail, RequestOrigin, heading_text,
+    plan_title, tool_label,
 };
 
 const BODY_INDENT: &str = "  ";
@@ -179,9 +180,7 @@ fn request_body(detail: &RequestDetail, width: usize) -> Vec<Line<'static>> {
             }
             lines
         }
-        RequestDetail::Url(text) | RequestDetail::Arguments(text) | RequestDetail::Raw(text) => {
-            plain_lines(text, width)
-        }
+        RequestDetail::Url(text) | RequestDetail::Arguments(text) => plain_lines(text, width),
         RequestDetail::Plan { text } => plan_lines(text, width),
         RequestDetail::PlanUnavailable { reason } => plain_lines(reason, width),
         RequestDetail::Question { text, options } => {
@@ -229,22 +228,6 @@ fn wrapped_plain_line(line: &str, width: usize) -> Vec<Line<'static>> {
         return vec![Line::default()];
     }
     plain_lines(line, width)
-}
-
-fn heading_text(line: &str) -> Option<&str> {
-    let text = line.trim_start_matches('#');
-    let marker_length = line.len() - text.len();
-    if marker_length == 0 || marker_length > 6 {
-        return None;
-    }
-    text.strip_prefix(' ').map(str::trim)
-}
-
-fn plan_title(text: &str) -> &str {
-    text.lines()
-        .find_map(heading_text)
-        .or_else(|| text.lines().map(str::trim).find(|line| !line.is_empty()))
-        .unwrap_or_default()
 }
 
 fn cut_with_ellipsis(mut body: Vec<Line<'static>>, max_lines: usize) -> Vec<Line<'static>> {
@@ -341,9 +324,7 @@ fn request_summary(request: &PendingRequest) -> String {
             Some(changes) => format!("{path} +{} -{}", changes.added, changes.removed),
             None => path.clone(),
         },
-        RequestDetail::Url(text) | RequestDetail::Arguments(text) | RequestDetail::Raw(text) => {
-            text.clone()
-        }
+        RequestDetail::Url(text) | RequestDetail::Arguments(text) => text.clone(),
         RequestDetail::Plan { text } => plan_title(text).to_owned(),
         RequestDetail::PlanUnavailable { reason } => reason.clone(),
         RequestDetail::Question { text, .. } => text.clone(),
@@ -716,7 +697,7 @@ mod tests {
 
     #[test]
     fn a_plan_call_with_no_captured_text_says_the_text_is_unavailable() {
-        let session = plan_session_with(RequestDetail::Raw("{}".into()));
+        let session = plan_session_with(RequestDetail::Arguments("{}".into()));
 
         let lines = text_of(&block_lines(&session, NOW, 40, 8));
 

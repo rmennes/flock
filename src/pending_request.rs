@@ -28,7 +28,7 @@ pub enum RequestDetail {
         changes: Option<LineChanges>,
     },
     Url(String),
-    /// One `name: value` line per argument of an MCP tool call.
+    /// One `name: value` line per argument of a tool lek has no special view for.
     Arguments(String),
     Question {
         text: String,
@@ -42,8 +42,6 @@ pub enum RequestDetail {
     PlanUnavailable {
         reason: String,
     },
-    /// Compact JSON of the input of a tool lek has no special view for.
-    Raw(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +96,23 @@ fn server_label(server: &str) -> &str {
         .map_or(plugin_and_server, |(_, name)| name)
 }
 
+/// The first heading of a markdown plan, or else its first line of text.
+pub(crate) fn plan_title(text: &str) -> &str {
+    text.lines()
+        .find_map(heading_text)
+        .or_else(|| text.lines().map(str::trim).find(|line| !line.is_empty()))
+        .unwrap_or_default()
+}
+
+pub(crate) fn heading_text(line: &str) -> Option<&str> {
+    let text = line.trim_start_matches('#');
+    let marker_length = line.len() - text.len();
+    if marker_length == 0 || marker_length > 6 {
+        return None;
+    }
+    text.strip_prefix(' ').map(str::trim)
+}
+
 impl PendingRequest {
     /// Whether the call hands a finished plan over for confirmation, whatever is known of
     /// the plan's text.
@@ -132,7 +147,7 @@ mod tests {
             tool_use_id: tool_use_id.into(),
             tool_name: "Bash".into(),
             origin: RequestOrigin::MainThread,
-            detail: RequestDetail::Raw(String::new()),
+            detail: RequestDetail::Arguments(String::new()),
             is_truncated: false,
         }
     }

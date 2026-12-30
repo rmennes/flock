@@ -496,7 +496,7 @@ mod tests {
             summary.last_prompt.as_deref(),
             Some("Also validate the email field")
         );
-        assert_eq!(summary.current_task(), Some("Edit src/login.rs"));
+        assert_eq!(summary.current_task(), Some("Edit src/login.rs +1 -1"));
         assert_eq!(summary.activity(), TranscriptActivity::ToolPending);
         assert_eq!(summary.last_answer(), Some("Adding validation."));
     }
@@ -775,7 +775,7 @@ mod tests {
             Some("the very first prompt")
         );
         assert_eq!(summary.last_prompt.as_deref(), Some("filler prompt 1999"));
-        assert_eq!(summary.current_task(), Some("Grep fn main"));
+        assert_eq!(summary.current_task(), Some("Grep \"fn main\""));
     }
 
     #[test]

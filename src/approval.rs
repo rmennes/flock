@@ -238,7 +238,7 @@ mod tests {
             tool_use_id: tool_use_id.into(),
             tool_name: "Bash".into(),
             origin: RequestOrigin::MainThread,
-            detail: RequestDetail::Raw(String::new()),
+            detail: RequestDetail::Arguments(String::new()),
             is_truncated,
         }
     }
