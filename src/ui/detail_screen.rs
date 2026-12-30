@@ -10,7 +10,7 @@ use super::{
     FOOTER_ROWS, HEADER_ROWS, attention, detail_panel, footer, header, panel, pending_request_view,
     session_stats, theme,
 };
-use crate::app::{App, COLLAPSED_CHAT_TAIL_LEN, ChatHistory, Viewport};
+use crate::app::{App, COLLAPSED_CHAT_TAIL_LEN, ChatHistory, DetailView, Viewport};
 use crate::model::{Attention, ChatEntry, ChatLog, EpochMillis, Session, Subagent};
 
 pub(super) fn render(frame: &mut Frame, app: &App) {
@@ -27,11 +27,7 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
     let block = panel(title, theme::DETAIL_BORDER);
     let inner = block.inner(body_area);
     let lines = content_lines(app, session, inner.width);
-    let block = block.title_bottom(scroll_position(
-        view.scroll_offset(),
-        inner.height,
-        lines.len(),
-    ));
+    let block = block.title_bottom(bottom_border(view, inner.height, lines.len()));
     frame.render_widget(
         Paragraph::new(lines)
             .block(block)
@@ -188,6 +184,16 @@ fn chat_section(chat: &ChatLog, width: u16, omitted_row: Line<'static>) -> Vec<L
 }
 fn message_lines(entry: &ChatEntry, text_width: usize) -> Vec<Line<'static>> {
     format::hanging_indent_lines(fields::chat_label(entry.role), &entry.text, text_width)
+}
+
+fn bottom_border(view: &DetailView, page_height: u16, line_count: usize) -> Line<'static> {
+    let position = scroll_position(view.scroll_offset(), page_height, line_count);
+    if !view.is_following() {
+        return position;
+    }
+    let mut spans = vec![" following ".dim()];
+    spans.extend(position.spans);
+    Line::from(spans).right_aligned()
 }
 
 pub(super) fn scroll_position(

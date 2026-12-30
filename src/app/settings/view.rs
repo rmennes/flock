@@ -128,6 +128,7 @@ fn value_text(state: &SettingsState, row: SettingRow) -> String {
         SettingRow::Sort => config.sort.name().into(),
         SettingRow::TrackUnread => on_or_off(config.track_unread),
         SettingRow::TrackCost => on_or_off(config.track_cost),
+        SettingRow::DetailFollow => on_or_off(config.follow_detail),
         SettingRow::NotifyEnabled => on_or_off(config.notify.enabled),
         SettingRow::NotifyBell => on_or_off(config.notify.bell),
         SettingRow::AllowFromDashboard => on_or_off(config.allow_from_dashboard),

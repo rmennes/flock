@@ -6,7 +6,7 @@ use anyhow::Context;
 use crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event};
 use crossterm::execute;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use ratatui::DefaultTerminal;
+use ratatui::{DefaultTerminal, Frame};
 
 use crate::actions::ActionRequest;
 use crate::app::{
@@ -100,16 +100,21 @@ fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Resu
             dispatch_requests(app, &sender);
             next_refresh = Instant::now() + TICK;
         }
-        let frame_area = terminal
-            .draw(|frame| ui::render(frame, app))
-            .context("drawing frame")?
-            .area;
-        app.set_viewport(ui::viewport(app, frame_area));
-        app.set_help_viewport(ui::help_viewport(app, frame_area));
+        terminal
+            .draw(|frame| draw(frame, app))
+            .context("drawing frame")?;
         next_refresh = handle_next_event(app, &events, next_refresh)?;
         dispatch_requests(app, &sender);
     }
     Ok(())
+}
+
+/// Measures before rendering, so content that grew is already scrolled to in this frame.
+fn draw(frame: &mut Frame, app: &mut App) {
+    let frame_area = frame.area();
+    app.set_viewport(ui::viewport(app, frame_area));
+    app.set_help_viewport(ui::help_viewport(app, frame_area));
+    ui::render(frame, app);
 }
 
 fn dispatch_requests(app: &mut App, sender: &Sender<LoopEvent>) {
@@ -272,11 +277,14 @@ fn watch_sessions(app: &App, sender: Sender<LoopEvent>) -> anyhow::Result<Recomm
 mod tests {
     use super::*;
     use crate::actions::ActionTask;
+    use crate::app::scripted_provider::ScriptedProvider;
     use crate::app::{ChatHistory, ErrorSeverity, FooterMessage};
     use crate::approval::Decision;
-    use crate::model::{Agent, Location, Session, SessionProcess};
+    use crate::model::{Agent, ChatEntry, ChatRole, Location, Session, SessionProcess};
     use crate::provider::FixedProvider;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     fn next_event_applied(app: &mut App, event: LoopEvent) {
         let (sender, events) = mpsc::channel();
@@ -452,6 +460,46 @@ mod tests {
 
         let history = app.detail_view().expect("detail view").chat_history();
         assert!(matches!(history, ChatHistory::Failed(_)), "{history:?}");
+    }
+
+    #[test]
+    fn a_following_view_draws_grown_content_already_scrolled_to_the_bottom() {
+        let answer_of = |line_count: usize| {
+            let text = (1..=line_count)
+                .map(|line| format!("line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Session {
+                session_id: "a".into(),
+                recent_chat: ChatLog {
+                    entries: vec![ChatEntry {
+                        role: ChatRole::Assistant,
+                        text,
+                    }],
+                    omitted: 0,
+                },
+                ..Session::default()
+            }
+        };
+        let provider = ScriptedProvider(vec![vec![answer_of(40)], vec![answer_of(60)]].into());
+        let mut app = App::new(vec![Box::new(provider)]);
+        app.refresh();
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test terminal");
+        terminal.draw(|frame| draw(frame, &mut app)).expect("draws");
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+        app.refresh();
+
+        terminal.draw(|frame| draw(frame, &mut app)).expect("draws");
+
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(screen.contains("line 60"), "{screen}");
     }
 
     #[test]

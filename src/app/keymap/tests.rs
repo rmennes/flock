@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::Availability::{
     ChatHistoryCollapsed, ChatHistoryExpanded, HistoryFiltered, HistoryUnfiltered, SelectedRowCan,
+    ViewFollowing, ViewNotFollowing,
 };
 use super::RowCapability::{ExpandEarlierSubagents, Jump, Kill, KillViaSubagent};
 use super::{Action, Binding, Key, KeyContext, action_for, bindings};
@@ -161,7 +162,7 @@ fn open_settings_in(app: &mut App, context: KeyContext) {
             6,
             &[KeyCode::Enter, KeyCode::Char('j'), KeyCode::Char('j')],
         ),
-        KeyContext::SettingsConfirmation => open_settings_after(app, 13, &[KeyCode::Char(' ')]),
+        KeyContext::SettingsConfirmation => open_settings_after(app, 14, &[KeyCode::Char(' ')]),
         _ => open_settings_after(app, 3, &[]),
     }
 }
@@ -239,6 +240,7 @@ fn can_share_a_key(first: &Binding, second: &Binding) -> bool {
         (SelectedRowCan(Jump), SelectedRowCan(ExpandEarlierSubagents)),
         (SelectedRowCan(Kill), SelectedRowCan(KillViaSubagent)),
         (ChatHistoryCollapsed, ChatHistoryExpanded),
+        (ViewNotFollowing, ViewFollowing),
     ];
     exclusive_pairs.iter().any(|&(left, right)| {
         (first.availability, second.availability) == (left, right)

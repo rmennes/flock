@@ -32,12 +32,12 @@ pub(super) fn demo_sessions_without_requests() -> Vec<Session> {
 pub(super) fn render_to_terminal(app: &mut App, size: Size) -> Terminal<TestBackend> {
     let mut terminal =
         Terminal::new(TestBackend::new(size.width, size.height)).expect("test terminal");
-    let frame_area = terminal
-        .draw(|frame| render(frame, app))
-        .expect("draw succeeds")
-        .area;
+    let frame_area = Rect::new(0, 0, size.width, size.height);
     app.set_viewport(viewport(app, frame_area));
     app.set_help_viewport(help_viewport(app, frame_area));
+    terminal
+        .draw(|frame| render(frame, app))
+        .expect("draw succeeds");
     terminal
 }
 

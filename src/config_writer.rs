@@ -105,7 +105,7 @@ fn settings(existing: &Config, wanted: &Config) -> Vec<Setting> {
     };
     top_level_settings(&configs)
         .into_iter()
-        .chain(list_settings(&configs))
+        .chain(view_table_settings(&configs))
         .chain(notify_settings(&configs))
         .chain(action_settings(&configs))
         .collect()
@@ -126,11 +126,16 @@ fn top_level_settings(configs: &Configs) -> Vec<Setting> {
     ]
 }
 
-fn list_settings(configs: &Configs) -> Vec<Setting> {
+fn view_table_settings(configs: &Configs) -> Vec<Setting> {
     vec![
         configs.setting((Some("columns"), "show"), columns_turned_on, names),
         configs.setting((Some("columns"), "hide"), columns_turned_off, names),
         configs.setting((Some("panels"), "hide"), hidden_panels, names),
+        configs.setting(
+            (Some("detail"), "follow"),
+            |config| config.follow_detail,
+            Value::from,
+        ),
     ]
 }
 
@@ -324,6 +329,7 @@ mod tests {
             },
             track_unread: true,
             track_cost: true,
+            follow_detail: true,
             allow_from_dashboard: true,
             open_command: Some(
                 OpenCommandTemplate::parse("code '--user-data-dir=/a b' {dir}").expect("valid"),
@@ -453,6 +459,17 @@ mod tests {
         save(&fixture.path, &config).expect("saves");
 
         assert_eq!(fixture.text(), "view = \"flat\"\n");
+    }
+
+    #[test]
+    fn turning_detail_following_off_removes_it_from_the_file() {
+        let fixture = Fixture::with_file(Some("[detail]\nfollow = true\n"));
+        let mut config = parse(&fixture.text()).expect("parses");
+        config.follow_detail = false;
+
+        save(&fixture.path, &config).expect("saves");
+
+        assert_eq!(fixture.text(), "");
     }
 
     #[test]

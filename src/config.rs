@@ -2,7 +2,7 @@
 //! lek reads it at startup and rewrites it from the settings overlay (`config_writer`). Unknown keys are rejected so a typo is reported instead of ignored.
 //!
 //! Top-level keys choose the starting view and sort and the history window; the `[columns]`,
-//! `[panels]`, `[notify]` and `[actions]` tables cover the rest. See docs/configuration.md
+//! `[panels]`, `[detail]`, `[notify]` and `[actions]` tables cover the rest. See docs/configuration.md
 //! for every key.
 
 use std::env;
@@ -32,6 +32,7 @@ pub struct Config {
     pub notify: NotifyConfig,
     pub track_unread: bool,
     pub track_cost: bool,
+    pub follow_detail: bool,
     pub allow_from_dashboard: bool,
     pub open_command: Option<OpenCommandTemplate>,
 }
@@ -59,6 +60,8 @@ struct ConfigFile {
     track_cost: bool,
     #[serde(default)]
     actions: ActionsTable,
+    #[serde(default)]
+    detail: DetailTable,
     history_days: Option<u64>,
     history_limit: Option<usize>,
 }
@@ -69,6 +72,13 @@ struct ActionsTable {
     #[serde(default)]
     allow_from_dashboard: bool,
     open_command: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetailTable {
+    #[serde(default)]
+    follow: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -161,6 +171,7 @@ pub(crate) fn parse(text: &str) -> anyhow::Result<Config> {
         notify: parse_notify(file.notify)?,
         track_unread: file.track_unread,
         track_cost: file.track_cost,
+        follow_detail: file.detail.follow,
         allow_from_dashboard: file.actions.allow_from_dashboard,
         open_command: parse_open_command(&file.actions)?,
     })
@@ -391,6 +402,16 @@ mod tests {
         assert!(
             message.contains("both `columns.show` and `columns.hide`"),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn the_detail_view_follows_only_when_configured_to() {
+        assert!(!parse("").expect("parses").follow_detail);
+        assert!(
+            parse("[detail]\nfollow = true")
+                .expect("parses")
+                .follow_detail
         );
     }
 

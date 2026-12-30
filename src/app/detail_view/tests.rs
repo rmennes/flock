@@ -1,11 +1,13 @@
 use crossterm::event::KeyCode;
 
 use crate::app::detail_view::DetailView;
+use crate::app::live_config::StateFiles;
 use crate::app::tests::{
     app_in_view, app_with_refreshes, app_with_sessions, in_project, press, selected_session_id,
     session, status_message, waiting,
 };
 use crate::app::{App, ViewMode, Viewport};
+use crate::config::Config;
 
 fn app_in_detail_view(viewport: Viewport) -> App {
     let mut app = app_with_sessions(2);
@@ -138,4 +140,96 @@ fn detail_view_stays_open_while_its_session_moves() {
 
     assert!(app.detail_view().is_some());
     assert_eq!(selected_session_id(&app), Some("b"));
+}
+
+fn is_following(app: &App) -> bool {
+    app.detail_view().is_some_and(DetailView::is_following)
+}
+
+const GROWN_CONTENT: Viewport = Viewport {
+    page_height: 10,
+    max_scroll_offset: 40,
+};
+
+#[test]
+fn f_jumps_to_the_bottom_and_stays_there_as_content_grows() {
+    let mut app = app_in_detail_view(TALL_CONTENT);
+
+    app.handle_key(press(KeyCode::Char('f')));
+    assert_eq!(detail_scroll_offset(&app), Some(25));
+    app.set_viewport(GROWN_CONTENT);
+
+    assert_eq!(detail_scroll_offset(&app), Some(40));
+}
+
+#[test]
+fn f_again_stops_following_where_the_view_is() {
+    let mut app = app_in_detail_view(TALL_CONTENT);
+    app.handle_key(press(KeyCode::Char('f')));
+
+    app.handle_key(press(KeyCode::Char('f')));
+    app.set_viewport(GROWN_CONTENT);
+
+    assert!(!is_following(&app));
+    assert_eq!(detail_scroll_offset(&app), Some(25));
+}
+
+#[test]
+fn jumping_or_scrolling_to_the_bottom_starts_following() {
+    for (presses, code) in [
+        (1, KeyCode::Char('G')),
+        (1, KeyCode::End),
+        (25, KeyCode::Char('j')),
+        (25, KeyCode::Down),
+        (3, KeyCode::PageDown),
+    ] {
+        let mut app = app_in_detail_view(TALL_CONTENT);
+
+        for _ in 0..presses - 1 {
+            app.handle_key(press(code));
+        }
+        assert!(!is_following(&app), "{code:?} short of the bottom");
+        app.handle_key(press(code));
+
+        assert!(is_following(&app), "{code:?}");
+    }
+}
+
+#[test]
+fn scrolling_up_stops_following() {
+    for code in [
+        KeyCode::Char('g'),
+        KeyCode::Home,
+        KeyCode::Char('k'),
+        KeyCode::Up,
+        KeyCode::PageUp,
+    ] {
+        let mut app = app_in_detail_view(TALL_CONTENT);
+        app.handle_key(press(KeyCode::Char('f')));
+
+        app.handle_key(press(code));
+
+        assert!(!is_following(&app), "{code:?}");
+    }
+}
+
+#[test]
+fn the_configured_default_opens_the_view_following_at_the_bottom() {
+    let mut app = app_with_sessions(1);
+    app.apply_config_with(
+        &Config {
+            follow_detail: true,
+            ..Config::default()
+        },
+        StateFiles {
+            seen: None,
+            cost_ledger: None,
+        },
+    );
+
+    app.handle_key(press(KeyCode::Tab));
+    app.set_viewport(TALL_CONTENT);
+
+    assert!(is_following(&app));
+    assert_eq!(detail_scroll_offset(&app), Some(25));
 }

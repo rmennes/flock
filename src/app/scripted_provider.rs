@@ -4,7 +4,7 @@ use crate::model::Session;
 use crate::provider::Provider;
 
 /// Returns the next scripted batch on every collect, repeating the last one.
-pub(super) struct ScriptedProvider(pub(super) VecDeque<Vec<Session>>);
+pub(crate) struct ScriptedProvider(pub(crate) VecDeque<Vec<Session>>);
 
 impl Provider for ScriptedProvider {
     fn name(&self) -> &'static str {

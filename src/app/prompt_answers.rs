@@ -5,7 +5,7 @@ use std::time::Instant;
 use super::mode::Overlay;
 use super::plan_approval::PlanApprovalPrompt;
 use super::{ActionStatusKind, App, FooterMessage, Panel, TableRow};
-use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility};
+use crate::approval::{self, Decision, DisplayedRequest, Refusal, RequestVisibility, Reveal};
 use crate::model::{Agent, Location, Session};
 
 /// An answer the event loop should send off the UI thread, then report with
@@ -94,25 +94,34 @@ impl App {
         let session = self
             .selected_session()
             .ok_or(Refusal::NoSessionRowSelected)?;
-        let visibility = if self.detail_view().is_some() {
-            RequestVisibility::FullDetail
-        } else if self.is_request_on_screen(now) {
-            RequestVisibility::Visible
-        } else {
-            RequestVisibility::Hidden
-        };
-        approval::check_displayed(session, visibility, decision)
+        approval::check_displayed(session, self.request_visibility(now), decision)
     }
 
-    /// The panel or full view shows the request, and with the panel hidden the footer
-    /// summary does unless a message of higher rank takes the line.
-    fn is_request_on_screen(&self, now: Instant) -> bool {
-        self.detail_view().is_some()
-            || self.panel_visibility.is_visible(Panel::Detail)
-            || matches!(
-                self.footer_message(now),
-                None | Some(FooterMessage::PartialFailure(_))
-            )
+    fn request_visibility(&self, now: Instant) -> RequestVisibility {
+        let reveal = if self.detail_view().is_some() {
+            Reveal::ScrollToTop
+        } else {
+            Reveal::OpenDetailView
+        };
+        if self.is_request_left_to_footer() {
+            match self.footer_message(now) {
+                None | Some(FooterMessage::PartialFailure(_)) => RequestVisibility::Visible(reveal),
+                Some(_) => RequestVisibility::Hidden(reveal),
+            }
+        } else if self.detail_view().is_some() {
+            RequestVisibility::FullDetail
+        } else {
+            RequestVisibility::Visible(reveal)
+        }
+    }
+
+    /// Whether only the footer summary can show the request: the detail panel is hidden, or
+    /// the full view is scrolled below the start of the request at its top.
+    pub(crate) fn is_request_left_to_footer(&self) -> bool {
+        match self.detail_view() {
+            Some(view) => view.scroll_offset() > 0 && self.selected_subagent().is_none(),
+            None => !self.panel_visibility.is_visible(Panel::Detail),
+        }
     }
 
     /// Reads the session again, so a prompt replaced a moment before the key press is
@@ -153,7 +162,7 @@ mod tests {
 
     use super::*;
     use crate::app::scripted_provider::ScriptedProvider;
-    use crate::app::{PanelVisibility, PlanOption};
+    use crate::app::{PanelVisibility, PlanOption, Viewport};
     use crate::jump::PlanChoice;
     use crate::model::Attention;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
@@ -889,5 +898,96 @@ mod tests {
         let status = app.action_status(Instant::now()).expect("a status");
         assert_eq!(status.kind, ActionStatusKind::Running);
         assert_eq!(status.message, "sending deny to web…");
+    }
+
+    fn following_below_the_request(session: Session) -> App {
+        let mut app = app_with_session(session);
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.set_viewport(Viewport {
+            page_height: 10,
+            max_scroll_offset: 25,
+        });
+        app.handle_key(press('f'));
+        app
+    }
+
+    #[test]
+    fn a_truncated_request_scrolled_away_by_following_cannot_be_allowed() {
+        let mut app = following_below_the_request(waiting_session(pending("t1", true)));
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            status_message(&app),
+            "request is cut off · g scrolls to it before allowing"
+        );
+    }
+
+    #[test]
+    fn a_truncated_request_scrolled_off_by_hand_cannot_be_allowed() {
+        let mut app = following_below_the_request(waiting_session(pending("t1", true)));
+        app.handle_key(press('k'));
+
+        app.handle_key(press('a'));
+
+        assert_eq!(app.take_decision_request(), None);
+        assert_eq!(
+            status_message(&app),
+            "request is cut off · g scrolls to it before allowing"
+        );
+    }
+
+    #[test]
+    fn scrolling_back_to_a_truncated_request_allows_it() {
+        let mut app = following_below_the_request(waiting_session(pending("t1", true)));
+
+        app.handle_key(press('g'));
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
+    }
+
+    #[test]
+    fn a_request_summarised_in_the_footer_while_following_can_be_answered() {
+        for (key, decision) in [('a', Decision::Allow), ('D', Decision::Deny)] {
+            let mut app = following_below_the_request(waiting_session(pending("t1", false)));
+
+            app.handle_key(press(key));
+
+            let request = app.take_decision_request().expect("an answer");
+            assert_eq!(request.decision, decision);
+        }
+    }
+
+    #[test]
+    fn following_refuses_while_a_footer_message_covers_the_summary() {
+        for key in ['a', 'D'] {
+            let mut app = following_below_the_request(waiting_session(pending("t1", false)));
+            app.report_watch_error(&anyhow::anyhow!("boom"));
+
+            app.handle_key(press(key));
+
+            assert_eq!(app.take_decision_request(), None);
+            assert_eq!(
+                status_message(&app),
+                "request not on screen · g scrolls to it"
+            );
+        }
+    }
+
+    #[test]
+    fn following_content_that_fits_keeps_the_full_view_rules() {
+        let mut app = app_with_session(waiting_session(pending("t1", true)));
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.set_viewport(Viewport {
+            page_height: 40,
+            max_scroll_offset: 0,
+        });
+        app.handle_key(press('f'));
+
+        app.handle_key(press('a'));
+
+        assert!(app.take_decision_request().is_some());
     }
 }

@@ -2,7 +2,7 @@ use crossterm::event::KeyCode;
 
 use super::Availability::{
     self, Always, ChatHistoryCollapsed, ChatHistoryExpanded, HistoryFiltered, HistoryUnfiltered,
-    NeedsPromptAnswers, SelectedRowCan, SessionNeedsYou,
+    NeedsPromptAnswers, SelectedRowCan, SessionNeedsYou, ViewFollowing, ViewNotFollowing,
 };
 use super::HelpGroup::{self, Navigate, Other, Sessions, View};
 use super::RowCapability::{
@@ -223,6 +223,13 @@ pub(super) const DETAIL: &[Binding] = &[
     bind("e", &[typed('e')], Action::ToggleChatHistory)
         .footer("e hide older messages")
         .when(ChatHistoryExpanded),
+    bind("f", &[typed('f')], Action::ToggleFollow)
+        .described(View, "follow the newest messages, or stop")
+        .footer("f follow")
+        .when(ViewNotFollowing),
+    bind("f", &[typed('f')], Action::ToggleFollow)
+        .footer("f stop following")
+        .when(ViewFollowing),
     bind("pgup/pgdn", &[PAGE_DOWN], Action::PageDown).described(Navigate, "scroll a page"),
     bind("pgup/pgdn", &[PAGE_UP], Action::PageUp),
     bind("g/G", &[typed('g'), HOME], Action::MoveToStart)
