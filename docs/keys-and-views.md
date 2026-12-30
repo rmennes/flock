@@ -63,7 +63,11 @@ The footer shows only the keys that work for the selected row, most useful first
 
 ## Full detail view
 
-`j` / `k` scroll by line, `pgup` / `pgdn` by page, and `g` / `G` (or `home` / `end`) jump to the top or bottom. `e` shows or hides the messages between the first prompt and the latest ten; the full history loads in the background when the view opens, so it follows a moment later. `enter` jumps to the agent, the session keys (`o`, `O`, `y`, `x`, `a`, `D`) work here too, and `esc`, `tab` or `q` go back.
+`j` / `k` scroll by line, `pgup` / `pgdn` by page, and `g` / `G` (or `home` / `end`) jump to the top or bottom. `e` shows or hides the messages between the first prompt and the latest ten; the full history loads in the background when the view opens, so it follows a moment later.
+
+`f` follows the newest messages: the view jumps to the bottom and stays there as messages arrive, and the bottom border says `following`. Scrolling to the bottom, or `G` / `end`, starts following too; scrolling up, or `g` / `home`, stops it. [`[detail] follow`](configuration.md#detail-view) makes the view open that way. While the view is scrolled past the start of a [pending request](permission-prompts.md), by following or by hand, the footer summarises it.
+
+`enter` jumps to the agent, the session keys (`o`, `O`, `y`, `x`, `a`, `D`) work here too, and `esc`, `tab` or `q` go back.
 
 ## Pins and nicknames
 

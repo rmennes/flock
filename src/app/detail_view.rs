@@ -11,6 +11,7 @@ pub struct DetailView {
     scroll_offset: u16,
     chat_history: ChatHistory,
     is_chat_expanded: bool,
+    is_following: bool,
 }
 
 impl DetailView {
@@ -37,9 +38,13 @@ impl DetailView {
     pub fn scroll_offset(&self) -> u16 {
         self.scroll_offset
     }
+
+    pub fn is_following(&self) -> bool {
+        self.is_following
+    }
 }
 
-/// How the screen's scrollable content fits, measured by the UI after each draw so key
+/// How the screen's scrollable content fits, measured by the UI for each draw so key
 /// handling can page by the visible height and the detail view can clamp its scrolling.
 /// `page_height` is the detail view's lines, or the visible table rows elsewhere.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,23 +54,38 @@ pub struct Viewport {
 }
 
 impl App {
-    /// Clamps the scroll position to content that may have shrunk since the last draw.
+    /// Keeps a following view at the bottom, and clamps any other to content that may have
+    /// shrunk since the last draw.
     pub fn set_viewport(&mut self, viewport: Viewport) {
         self.viewport = viewport;
         if let Mode::Detail(view) = &mut self.mode {
-            view.scroll_offset = view.scroll_offset.min(viewport.max_scroll_offset);
+            view.scroll_offset = if view.is_following {
+                viewport.max_scroll_offset
+            } else {
+                view.scroll_offset.min(viewport.max_scroll_offset)
+            };
         }
     }
 
     pub(super) fn scroll_detail_view(&mut self, movement: Movement) {
-        let page_height = i32::from(self.viewport.page_height.max(1));
+        let page_height = self.viewport.page_height.max(1);
         match movement {
-            Movement::Down => self.scroll_detail_view_by(1),
-            Movement::Up => self.scroll_detail_view_by(-1),
-            Movement::PageDown => self.scroll_detail_view_by(page_height),
-            Movement::PageUp => self.scroll_detail_view_by(-page_height),
-            Movement::Start => self.scroll_detail_view_to(0),
-            Movement::End => self.scroll_detail_view_to(self.viewport.max_scroll_offset),
+            Movement::Down => self.scroll_detail_view_down(1),
+            Movement::Up => self.scroll_detail_view_up(1),
+            Movement::PageDown => self.scroll_detail_view_down(page_height),
+            Movement::PageUp => self.scroll_detail_view_up(page_height),
+            Movement::Start => self.scroll_detail_view_up(u16::MAX),
+            Movement::End => self.scroll_detail_view_down(u16::MAX),
+        }
+    }
+
+    pub(super) fn toggle_following(&mut self) {
+        let max_scroll_offset = self.viewport.max_scroll_offset;
+        if let Mode::Detail(view) = &mut self.mode {
+            view.is_following = !view.is_following;
+            if view.is_following {
+                view.scroll_offset = max_scroll_offset;
+            }
         }
     }
 
@@ -78,6 +98,7 @@ impl App {
             scroll_offset: 0,
             chat_history: ChatHistory::TailOnly,
             is_chat_expanded: false,
+            is_following: self.follows_detail_on_open,
         }));
         self.request_chat_history_if_needed();
     }
@@ -92,18 +113,21 @@ impl App {
         }
     }
 
-    fn scroll_detail_view_by(&mut self, lines: i32) {
-        let Some(view) = self.detail_view() else {
-            return;
-        };
-        let target = (i32::from(view.scroll_offset) + lines).max(0);
-        self.scroll_detail_view_to(u16::try_from(target).unwrap_or(u16::MAX));
-    }
-
-    fn scroll_detail_view_to(&mut self, offset: u16) {
+    fn scroll_detail_view_down(&mut self, lines: u16) {
         let max_scroll_offset = self.viewport.max_scroll_offset;
         if let Mode::Detail(view) = &mut self.mode {
-            view.scroll_offset = offset.min(max_scroll_offset);
+            view.scroll_offset = view
+                .scroll_offset
+                .saturating_add(lines)
+                .min(max_scroll_offset);
+            view.is_following |= view.scroll_offset == max_scroll_offset;
+        }
+    }
+
+    fn scroll_detail_view_up(&mut self, lines: u16) {
+        if let Mode::Detail(view) = &mut self.mode {
+            view.scroll_offset = view.scroll_offset.saturating_sub(lines);
+            view.is_following = false;
         }
     }
 }

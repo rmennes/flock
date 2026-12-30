@@ -37,7 +37,7 @@ pub(crate) use action_status::{ActionStatus, ActionStatusKind, ErrorSeverity, Fo
 pub(crate) use background_work::JumpRequest;
 pub(crate) use chat_history::{COLLAPSED_CHAT_TAIL_LEN, ChatHistory, ChatHistoryRequest};
 pub(crate) use columns::{Column, EnabledColumns};
-pub(crate) use detail_view::Viewport;
+pub(crate) use detail_view::{DetailView, Viewport};
 pub(crate) use grouping::Repository;
 #[cfg(test)]
 pub(crate) use keymap::bindings;
@@ -116,6 +116,7 @@ pub struct App {
     requested_kill: Option<KillRequest>,
     action_status: Option<ActionStatus>,
     can_answer_prompts: bool,
+    follows_detail_on_open: bool,
     requested_decision: Option<DecisionRequest>,
     should_exit_on_jump: bool,
     should_quit: bool,
@@ -160,6 +161,7 @@ impl App {
             requested_kill: None,
             action_status: None,
             can_answer_prompts: false,
+            follows_detail_on_open: false,
             requested_decision: None,
             should_exit_on_jump: false,
             should_quit: false,
@@ -298,7 +300,7 @@ fn is_ctrl(key: KeyEvent, letter: char) -> bool {
 }
 
 #[cfg(test)]
-mod scripted_provider;
+pub(crate) mod scripted_provider;
 
 #[cfg(test)]
 mod tests;

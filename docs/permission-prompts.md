@@ -4,7 +4,7 @@ What lek shows when a session waits for you, and how to answer without leaving t
 
 ## What a waiting session shows
 
-When a session waits on a permission prompt, the detail panel leads with what it asks for: the full Bash command with its working directory, the path and line counts of an edit, the URL of a web fetch, or the question and options of a question. A request from a subagent says so. When the transcript cannot tell which of several open tool calls is the prompt, lek says that instead of guessing. With the detail panel hidden (`3`), the footer shows a one-line summary.
+When a session waits on a permission prompt, the detail panel leads with what it asks for: the full Bash command with its working directory, the path and line counts of an edit, the URL of a web fetch, or the question and options of a question. A request from a subagent says so. When the transcript cannot tell which of several open tool calls is the prompt, lek says that instead of guessing. With the detail panel hidden (`3`), or with the [full detail view](keys-and-views.md#full-detail-view) scrolled past the start of the request, the footer shows a one-line summary.
 
 ## Plans
 
@@ -20,8 +20,8 @@ This is off by default. With `allow_from_dashboard = true` under [`[actions]`](c
 - `D` presses Escape, which rejects the prompt and stops the turn.
 - Both work only on a session row in the needs-permission or plan state, running in Rex, tmux or cmux. Other terminals and apps show that they are not supported.
 - lek must have identified exactly one pending call. With several pending, or none it can read, the keys do nothing and the footer suggests jumping instead.
-- The request must be on screen: in the detail panel or full detail view, or in the footer summary when the panel is hidden.
-- If the request was cut off at the size cap, `a` is refused until you open the full detail view with `tab`. `D` always works.
+- The request must be on screen: in the detail panel or full detail view, or in the footer summary when the panel is hidden or the full detail view is scrolled past the start of the request.
+- If the request was cut off at the size cap, `a` is refused until you see it in the full detail view: open it with `tab`, or press `g` if you have scrolled down in it. `D` is not affected.
 - Just before sending, lek reads the session again. If it no longer waits on the request you saw, nothing is sent and the footer says `request changed — review it`.
 
 The footer offers `a allow` and `D deny` (`a approve plan` and `D cancel plan` for a plan) for each answer that currently passes these guards, and gives the reason for one that does not.

@@ -8,6 +8,7 @@ pub(crate) enum SettingRow {
     HistoryLimit,
     Columns,
     HiddenPanels,
+    DetailFollow,
     NotifyEnabled,
     NotifyOn,
     NotifyAfterSecs,
@@ -74,7 +75,7 @@ impl Checklist {
 }
 
 impl SettingRow {
-    pub(super) const ALL: [Self; 15] = [
+    pub(super) const ALL: [Self; 16] = [
         Self::View,
         Self::Sort,
         Self::TrackUnread,
@@ -83,6 +84,7 @@ impl SettingRow {
         Self::HistoryLimit,
         Self::Columns,
         Self::HiddenPanels,
+        Self::DetailFollow,
         Self::NotifyEnabled,
         Self::NotifyOn,
         Self::NotifyAfterSecs,
@@ -102,6 +104,7 @@ impl SettingRow {
             Self::HistoryLimit => "history_limit",
             Self::Columns => "shown",
             Self::HiddenPanels => "hidden",
+            Self::DetailFollow => "follow",
             Self::NotifyEnabled => "enabled",
             Self::NotifyOn => "on",
             Self::NotifyAfterSecs => "after_secs",
@@ -122,6 +125,7 @@ impl SettingRow {
             | Self::HistoryLimit => "General",
             Self::Columns => "Columns",
             Self::HiddenPanels => "Panels",
+            Self::DetailFollow => "Detail view",
             Self::NotifyEnabled
             | Self::NotifyOn
             | Self::NotifyAfterSecs
@@ -136,6 +140,7 @@ impl SettingRow {
             Self::View | Self::Sort => RowKind::Choice,
             Self::TrackUnread
             | Self::TrackCost
+            | Self::DetailFollow
             | Self::NotifyEnabled
             | Self::NotifyBell
             | Self::AllowFromDashboard => RowKind::Switch,

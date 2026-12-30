@@ -56,6 +56,7 @@ impl App {
             Action::JumpToSession => self.request_jump_to_selected(),
             Action::OpenDetail => self.open_detail_view(),
             Action::ToggleChatHistory => self.toggle_chat_history(),
+            Action::ToggleFollow => self.toggle_following(),
             Action::OpenHistory => self.open_history(),
             Action::CloseHistory => self.close_history(),
             Action::StartHistoryFilter => self.start_history_filter(),

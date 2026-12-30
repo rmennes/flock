@@ -50,6 +50,7 @@ impl App {
         self.panel_visibility = config.panels;
         self.open_command = config.open_command.clone();
         self.can_answer_prompts = config.allow_from_dashboard;
+        self.follows_detail_on_open = config.follow_detail;
         self.change_history_window(config.history);
         self.apply_unread_tracking(config.track_unread, state_files.seen);
         self.apply_cost_tracking(config.track_cost, state_files.cost_ledger);

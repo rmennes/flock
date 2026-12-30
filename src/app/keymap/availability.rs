@@ -13,6 +13,8 @@ pub(crate) enum Availability {
     CanSaveSettings,
     ChatHistoryCollapsed,
     ChatHistoryExpanded,
+    ViewFollowing,
+    ViewNotFollowing,
     SelectedRowCan(RowCapability),
 }
 
@@ -48,6 +50,8 @@ impl Availability {
             Self::ChatHistoryExpanded => {
                 app.can_toggle_chat_history() && app.is_chat_history_expanded()
             }
+            Self::ViewFollowing => app.detail_view().is_some_and(|view| view.is_following()),
+            Self::ViewNotFollowing => app.detail_view().is_some_and(|view| !view.is_following()),
             Self::SelectedRowCan(capability) => capability.holds(app),
         }
     }
@@ -59,7 +63,9 @@ impl Availability {
             Self::Always
             | Self::SessionNeedsYou
             | Self::ChatHistoryCollapsed
-            | Self::ChatHistoryExpanded => true,
+            | Self::ChatHistoryExpanded
+            | Self::ViewFollowing
+            | Self::ViewNotFollowing => true,
             Self::SelectedRowCan(RowCapability::Dismiss) => app.is_tracking_unread(),
             Self::SelectedRowCan(RowCapability::Kill) => app
                 .selected_session()
@@ -85,7 +91,9 @@ impl Availability {
             | Self::HistoryUnfiltered
             | Self::CanSaveSettings
             | Self::ChatHistoryCollapsed
-            | Self::ChatHistoryExpanded => self.holds(app),
+            | Self::ChatHistoryExpanded
+            | Self::ViewFollowing
+            | Self::ViewNotFollowing => self.holds(app),
             Self::Always | Self::SessionNeedsYou | Self::SelectedRowCan(_) => true,
         }
     }

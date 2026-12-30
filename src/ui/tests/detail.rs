@@ -297,3 +297,58 @@ fn copy_menu_lists_every_target_and_dims_the_ones_without_data() {
     let cell = &terminal.backend().buffer()[(branch_position.x, branch_position.y)];
     assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
 }
+
+fn long_answer_session(line_count: usize) -> Session {
+    let long_answer = (1..=line_count)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Session {
+        recent_chat: chat(&[(ChatRole::Assistant, &long_answer)]),
+        ..named("long")
+    }
+}
+
+#[test]
+fn a_following_detail_view_says_so_beside_the_line_counter() {
+    let mut app = app_with(vec![long_answer_session(60)]);
+    press(&mut app, KeyCode::Tab);
+    let before = render_to_text(&mut app, SMALL);
+    assert!(before.contains("f follow"), "{before}");
+    assert!(!before.contains("following"), "{before}");
+
+    press(&mut app, KeyCode::Char('f'));
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert_shows(
+        &screen,
+        &["  line 60", "following  55-74/74", "f stop following"],
+    );
+}
+
+#[test]
+fn a_following_view_of_content_that_fits_still_says_so() {
+    let mut app = app_with(vec![named("short")]);
+    press(&mut app, KeyCode::Tab);
+    render_to_text(&mut app, LARGE);
+
+    press(&mut app, KeyCode::Char('f'));
+
+    assert_shows(&render_to_text(&mut app, LARGE), &[" following "]);
+}
+
+#[test]
+fn following_below_a_plan_summarises_it_in_the_footer_with_the_answers() {
+    let mut app = app_with(vec![demo_location_in_tmux(plan_session())]).allow_answering_prompts();
+    press(&mut app, KeyCode::Tab);
+    let at_top = render_to_text(&mut app, SMALL);
+    assert!(!footer_line(&at_top).contains("plan: "), "{at_top}");
+
+    press(&mut app, KeyCode::Char('f'));
+    let screen = render_to_text(&mut app, SMALL);
+
+    assert!(
+        footer_line(&screen).starts_with("a approve plan  D cancel plan  plan: "),
+        "{screen}"
+    );
+}

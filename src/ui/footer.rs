@@ -8,7 +8,6 @@ use ratatui::text::{Line, Span};
 use super::pending_request_view;
 use crate::app::{
     ActionStatus, ActionStatusKind, App, ErrorSeverity, FooterMessage, KeyContext, KillRequest,
-    Panel,
 };
 
 /// `s` is typed into the query, so the sort order cannot change while searching.
@@ -19,7 +18,7 @@ const HISTORY_QUERY_NOTE: &str = "matches title, project, branch, id";
 pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     let now = Instant::now();
     let message = app.footer_message(now);
-    let request_summary = hidden_panel_request_summary(app, now);
+    let request_summary = footer_only_request_summary(app, now);
     let footer = match (message, request_summary) {
         (None | Some(FooterMessage::PartialFailure(_)), Some(summary)) => {
             Line::from(summary.yellow())
@@ -50,8 +49,8 @@ fn footer_message_line(message: FooterMessage) -> Line<'static> {
     }
 }
 
-fn hidden_panel_request_summary(app: &App, now: Instant) -> Option<String> {
-    if app.panel_visibility().is_visible(Panel::Detail) || app.detail_view().is_some() {
+fn footer_only_request_summary(app: &App, now: Instant) -> Option<String> {
+    if !app.is_request_left_to_footer() {
         return None;
     }
     let summary = pending_request_view::summary(app.selected_session()?)?;

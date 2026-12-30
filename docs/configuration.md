@@ -32,6 +32,9 @@ hide = ["dir", "host"]   # never show these, at any width
 [panels]
 hide = ["usage"]         # start with these panels hidden: usage, context or detail
 
+[detail]
+follow = false           # open the full detail view at the newest messages and stay there
+
 [notify]
 enabled = false          # notify when a session needs you while lek is not in focus
 on = ["permission", "plan", "answer", "error"]   # also: "finished" (needs track_unread)
@@ -50,9 +53,13 @@ Column names are `state`, `name`, `agent`, `repo`, `dir`, `branch`, `host`, `mod
 
 The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
 
+## Detail view
+
+With `[detail] follow = true`, the [full detail view](keys-and-views.md#full-detail-view) opens at the newest messages and stays there as the chat grows, instead of opening at the top. `f` still toggles following in the open view.
+
 ## Settings popup
 
-Press `,` on the dashboard to edit every key of the config file without leaving lek. The popup is grouped like the file (General, Columns, Panels, Notifications, Actions) and starts from what is saved, not from what the dashboard shows right now.
+Press `,` on the dashboard to edit every key of the config file without leaving lek. The popup is grouped like the file (General, Columns, Panels, Detail view, Notifications, Actions) and starts from what is saved, not from what the dashboard shows right now.
 
 - `j` / `k` move between rows; `h` / `l` change a choice, step a number or flip a switch; `space` flips a switch or steps a choice.
 - `enter` edits a text or number in place, or opens a checklist for the columns, hidden panels and `notify.on`. A value that does not parse shows its error beside the row, and saving waits until it is fixed.

@@ -202,7 +202,7 @@ A **nickname** is a name the user chose, so it outranks the one Claude Code gene
 
 ## Pending request
 
-A session waiting on you is more urgent when you know what it asks for, so the detail pane leads with the request, and the footer summarises it when the pane is hidden.
+A session waiting on you is more urgent when you know what it asks for, so the detail pane leads with the request, and the footer summarises it when the pane is hidden, or when the full detail view is scrolled past its start.
 
 The transcript has no field for the prompt on screen, only tool calls without a result. lek gathers those across the main thread and every running subagent, ignoring the calls that spawn a subagent: those stay open while the subagent runs, and no prompt waits on them. Exactly one candidate is the request. With several, the terminal shows one prompt at a time and the transcript does not say which, so lek reports the count instead of choosing. Wrong attribution is worse than none, and the same rule applies when nothing is readable.
 
@@ -213,6 +213,8 @@ What is captured depends on the tool, and always with a size cap that records wh
 The detail pane shows the conversation the way abtop does: the first prompt, a dim `+N messages` row counting what is left out, then the most recent messages, one line each, newest at the bottom. The count in the heading is the true total, dropped messages included. Each line is labelled as you, the agent, or a tool call, so you can read the flow at a glance (asked, answered, then what it ran). The full detail view shows the same first prompt, omitted row and tail wrapped and scrollable. Tool calls are kept whole there, the tool name plus the entire argument (every line of a command, the full path) up to a size cap marked with an ellipsis, while the pane shows only the first line of each. The table's current task keeps its own short one-line form.
 
 The full detail view of a session goes beyond that tail. Keeping every message of every session in memory would grow without bound, so the tail stays small and the whole conversation is loaded only for the view that is open: opening it starts a background read of the session's transcript, which sends one event back, and the result lives in the view's own state and is dropped when the view closes. The read uses the same parser as the live tail, so its entry count equals the tail's total; each entry keeps its size cap, and a hard ceiling on entries keeps the first prompt and the newest ones, with an `older messages not shown` marker when it cut. Until the read arrives the view shows the tail layout with a loading hint. Afterwards it shows the prompt, a `+N messages` row and the latest ten, and `e` expands the messages between and collapses them again. If the tail's total changes while the view is open (the transcript grew), the view reads again and keeps showing the previous history meanwhile. A transcript that cannot be read shows the error in the view next to the tail, never an empty list, and is not retried until the view is reopened. Subagents keep only their tail.
+
+Reading an agent as it works means watching the newest messages, so the full detail view can follow them: it is put at the bottom each time its content is measured, which happens before the frame is drawn, so grown content is never a frame behind. Scrolling up is the way to say you want to stay put, and reaching the bottom again is the way back. Following is a property of the open view; only the configured default outlives it.
 
 A selected subagent gets the same log: the prompt its parent gave it, its replies and its tool calls, read from its own transcript. Every chat keeps a bounded tail, its first entry plus the latest ones (about ten for a session, more for a subagent) with the ones in between dropped but counted, so dozens of them stay cheap. Text that joins an open reply is not a new message. It is read-only and not searchable, and Enter still jumps to the owning session.
 
@@ -239,8 +241,8 @@ The answer is a single key sent to the terminal host the agent runs in, to the s
 The guards exist because the transcript does not say which call a prompt belongs to, and the terminal moves on without warning:
 
 - Exactly one pending call must be identified; otherwise lek does not guess.
-- The user must be able to read the request, in the panel, the full detail view or the footer summary.
-- A request cut off at the size cap cannot be allowed until the full detail view is open. Denying is always safe, so it stays available.
+- The user must be able to read the request, in the panel, the full detail view or the footer summary. A full detail view scrolled past the start of the request shows only the summary, so it is held to the footer's rules.
+- A request cut off at the size cap cannot be allowed until the full detail view shows it. Denying is always safe, so it stays available.
 - Just before sending, the session is read again and must still wait on the same call the user saw.
 
 Every outcome, including a refusal or a delivery failure, shows in the footer.

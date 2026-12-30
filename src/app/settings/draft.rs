@@ -98,6 +98,7 @@ impl SettingsDraft {
             SettingRow::Sort => config.sort = config.sort.shifted_by(offset),
             SettingRow::TrackUnread => config.track_unread = !config.track_unread,
             SettingRow::TrackCost => config.track_cost = !config.track_cost,
+            SettingRow::DetailFollow => config.follow_detail = !config.follow_detail,
             SettingRow::NotifyEnabled => config.notify.enabled = !config.notify.enabled,
             SettingRow::NotifyBell => config.notify.bell = !config.notify.bell,
             SettingRow::AllowFromDashboard => {
@@ -243,6 +244,7 @@ fn same_value(row: SettingRow, left: &Config, right: &Config) -> bool {
         SettingRow::HistoryLimit => left.history.limit == right.history.limit,
         SettingRow::Columns => left.columns == right.columns,
         SettingRow::HiddenPanels => left.panels == right.panels,
+        SettingRow::DetailFollow => left.follow_detail == right.follow_detail,
         SettingRow::NotifyEnabled => left.notify.enabled == right.notify.enabled,
         SettingRow::NotifyOn => left.notify.on == right.notify.on,
         SettingRow::NotifyAfterSecs => left.notify.after == right.notify.after,

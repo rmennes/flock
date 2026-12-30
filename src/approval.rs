@@ -55,9 +55,16 @@ impl Decision {
 /// How much of the pending request the user can currently read on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RequestVisibility {
-    Hidden,
-    Visible,
+    Hidden(Reveal),
+    Visible(Reveal),
     FullDetail,
+}
+
+/// How the user brings a request that is not in full view onto the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reveal {
+    OpenDetailView,
+    ScrollToTop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,8 +74,8 @@ pub(crate) enum Refusal {
     UnsupportedTerminal,
     UnsupportedAgent,
     RequestUnknown,
-    RequestNotOnScreen,
-    RequestCutOff,
+    RequestNotOnScreen(Reveal),
+    RequestCutOff(Reveal),
     RequestChanged,
 }
 
@@ -90,10 +97,18 @@ impl fmt::Display for Refusal {
             Self::UnsupportedTerminal => "can't answer prompts in this terminal · enter to jump",
             Self::UnsupportedAgent => "can't answer prompts for this agent",
             Self::RequestUnknown => "can't read request · enter to jump",
-            Self::RequestNotOnScreen => {
+            Self::RequestNotOnScreen(Reveal::OpenDetailView) => {
                 "request not on screen · show the detail panel or press tab"
             }
-            Self::RequestCutOff => "request is cut off · tab to see it all before allowing",
+            Self::RequestNotOnScreen(Reveal::ScrollToTop) => {
+                "request not on screen · g scrolls to it"
+            }
+            Self::RequestCutOff(Reveal::OpenDetailView) => {
+                "request is cut off · tab to see it all before allowing"
+            }
+            Self::RequestCutOff(Reveal::ScrollToTop) => {
+                "request is cut off · g scrolls to it before allowing"
+            }
             Self::RequestChanged => "request changed — review it",
         };
         formatter.write_str(message)
@@ -144,14 +159,14 @@ pub(crate) fn check_displayed(
         .pending_requests
         .single()
         .ok_or(Refusal::RequestUnknown)?;
-    if visibility == RequestVisibility::Hidden {
-        return Err(Refusal::RequestNotOnScreen);
-    }
-    if decision == Decision::Allow
-        && request.is_truncated
-        && visibility != RequestVisibility::FullDetail
-    {
-        return Err(Refusal::RequestCutOff);
+    match visibility {
+        RequestVisibility::Hidden(reveal) => return Err(Refusal::RequestNotOnScreen(reveal)),
+        RequestVisibility::Visible(reveal)
+            if decision == Decision::Allow && request.is_truncated =>
+        {
+            return Err(Refusal::RequestCutOff(reveal));
+        }
+        RequestVisibility::Visible(_) | RequestVisibility::FullDetail => {}
     }
     Ok(DisplayedRequest {
         session_id: session.session_id.clone(),
@@ -216,7 +231,7 @@ mod tests {
     use super::*;
     use crate::pending_request::{PendingRequest, PendingRequests, RequestDetail, RequestOrigin};
 
-    const ON_SCREEN: RequestVisibility = RequestVisibility::Visible;
+    const ON_SCREEN: RequestVisibility = RequestVisibility::Visible(Reveal::OpenDetailView);
 
     fn request(tool_use_id: &str, is_truncated: bool) -> PendingRequest {
         PendingRequest {
@@ -375,11 +390,11 @@ mod tests {
 
     #[test]
     fn a_request_not_on_screen_is_refused() {
-        let hidden = RequestVisibility::Hidden;
+        let hidden = RequestVisibility::Hidden(Reveal::OpenDetailView);
 
         assert_eq!(
             check_displayed(&session_waiting_on("t1"), hidden, Decision::Deny),
-            Err(Refusal::RequestNotOnScreen)
+            Err(Refusal::RequestNotOnScreen(Reveal::OpenDetailView))
         );
     }
 
@@ -391,7 +406,7 @@ mod tests {
     fn a_truncated_request_cannot_be_allowed_from_the_dashboard() {
         assert_eq!(
             check_displayed(&truncated_session(), ON_SCREEN, Decision::Allow),
-            Err(Refusal::RequestCutOff)
+            Err(Refusal::RequestCutOff(Reveal::OpenDetailView))
         );
     }
 
@@ -469,7 +484,10 @@ mod tests {
 
     #[test]
     fn hints_explain_why_allow_is_missing_while_deny_stays() {
-        let hints = footer_hints(Err(Refusal::RequestCutOff), Ok(displayed("t1")));
+        let hints = footer_hints(
+            Err(Refusal::RequestCutOff(Reveal::OpenDetailView)),
+            Ok(displayed("t1")),
+        );
 
         assert_eq!(
             hints.as_deref(),
@@ -508,7 +526,7 @@ mod tests {
     fn only_rows_without_a_prompt_are_irrelevant_refusals() {
         assert!(Refusal::NoSessionRowSelected.is_irrelevant());
         assert!(Refusal::NotWaitingForPermission.is_irrelevant());
-        assert!(!Refusal::RequestCutOff.is_irrelevant());
+        assert!(!Refusal::RequestCutOff(Reveal::OpenDetailView).is_irrelevant());
         assert!(!Refusal::UnsupportedTerminal.is_irrelevant());
     }
 

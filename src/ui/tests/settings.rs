@@ -122,7 +122,7 @@ fn the_checklist_popup_shows_checked_and_locked_entries() {
 #[test]
 fn the_confirmation_popup_explains_what_allow_from_dashboard_does() {
     let (mut app, _directory) = app_with_settings_over(None);
-    for _ in 0..13 {
+    for _ in 0..14 {
         press(&mut app, KeyCode::Char('j'));
     }
     press(&mut app, KeyCode::Char(' '));
@@ -135,7 +135,7 @@ fn the_confirmation_popup_explains_what_allow_from_dashboard_does() {
 #[test]
 fn the_selected_row_stays_visible_on_a_short_terminal() {
     let (mut app, _directory) = app_with_settings_over(None);
-    for _ in 0..14 {
+    for _ in 0..15 {
         press(&mut app, KeyCode::Char('j'));
     }
 
