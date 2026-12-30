@@ -9,6 +9,7 @@ pub(crate) mod full_chat;
 mod jsonl_follower;
 mod last_answer;
 pub(crate) mod layout;
+mod mcp_arguments;
 mod pending_tool_calls;
 mod plan_file;
 mod pricing;
@@ -519,7 +520,10 @@ mod tests {
         assert_eq!(session.attention_source, AttentionSource::Reported);
         assert_eq!(session.waiting_reason.as_deref(), Some("permission prompt"));
         assert_eq!(session.git_branch.as_deref(), Some("feature/login"));
-        assert_eq!(session.current_task.as_deref(), Some("Edit src/login.rs"));
+        assert_eq!(
+            session.current_task.as_deref(),
+            Some("Edit src/login.rs +1 -1")
+        );
         assert_eq!(session.version.as_deref(), Some("2.1.337"));
         assert_eq!(session.status_updated_at, Some(EpochMillis(1_000)));
     }

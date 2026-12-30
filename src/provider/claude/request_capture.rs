@@ -1,8 +1,9 @@
 //! Turns the input of a tool call into the [`PendingRequest`] shown while it waits.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::capped_text::CappedText;
+use super::mcp_arguments::argument_lines;
 use crate::pending_request::{
     EXIT_PLAN_MODE_TOOL, LineChanges, PendingRequest, RequestDetail, RequestOrigin,
 };
@@ -30,7 +31,7 @@ pub(super) fn capture_request(call: &ToolCall) -> PendingRequest {
     let captured = input
         .as_ref()
         .and_then(|input| capture_known_tool(call, input))
-        .unwrap_or_else(|| capture_raw(input.as_ref()));
+        .unwrap_or_else(|| capture_arguments(input.as_ref()));
     PendingRequest {
         tool_use_id: call.id.to_owned(),
         tool_name: call.name.to_owned(),
@@ -72,22 +73,30 @@ fn capture_edit(tool_name: &str, input: &Value) -> Option<Captured> {
     Some(Captured {
         detail: RequestDetail::Path {
             path,
-            changes: line_changes(tool_name, input),
+            changes: input
+                .as_object()
+                .and_then(|input| line_changes(tool_name, input)),
         },
         is_truncated,
     })
 }
 
-fn line_changes(tool_name: &str, input: &Value) -> Option<LineChanges> {
+pub(super) fn line_changes(tool_name: &str, input: &Map<String, Value>) -> Option<LineChanges> {
     match tool_name {
-        "Edit" => Some(replacement_changes(input)),
+        "Edit" => Some(replacement_changes(
+            input.get("old_string"),
+            input.get("new_string"),
+        )),
         "Write" => Some(LineChanges {
             added: line_count(input.get("content")),
             removed: 0,
         }),
         "MultiEdit" => {
             let edits = input.get("edits")?.as_array()?;
-            Some(edits.iter().map(replacement_changes).fold(
+            let each_edit = edits
+                .iter()
+                .map(|edit| replacement_changes(edit.get("old_string"), edit.get("new_string")));
+            Some(each_edit.fold(
                 LineChanges {
                     added: 0,
                     removed: 0,
@@ -102,10 +111,10 @@ fn line_changes(tool_name: &str, input: &Value) -> Option<LineChanges> {
     }
 }
 
-fn replacement_changes(replacement: &Value) -> LineChanges {
+fn replacement_changes(old_text: Option<&Value>, new_text: Option<&Value>) -> LineChanges {
     LineChanges {
-        added: line_count(replacement.get("new_string")),
-        removed: line_count(replacement.get("old_string")),
+        added: line_count(new_text),
+        removed: line_count(old_text),
     }
 }
 
@@ -158,10 +167,15 @@ fn capture_plan(input: &Value) -> Option<Captured> {
     })
 }
 
-fn capture_raw(input: Option<&Value>) -> Captured {
-    let (json, is_truncated) = capped(&input.map(Value::to_string).unwrap_or_default());
+fn capture_arguments(input: Option<&Value>) -> Captured {
+    let text = match input {
+        Some(Value::Object(arguments)) => argument_lines(arguments),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    };
+    let (text, is_truncated) = capped(&text);
     Captured {
-        detail: RequestDetail::Raw(json),
+        detail: RequestDetail::Arguments(text),
         is_truncated,
     }
 }
@@ -343,13 +357,27 @@ mod tests {
     }
 
     #[test]
-    fn unknown_tools_show_compact_json_of_the_input() {
+    fn an_mcp_tool_shows_one_line_per_argument() {
         let request = capture("mcp__db__query", json!({"sql": "select 1", "limit": 5}));
 
         assert_eq!(
             request.detail,
-            RequestDetail::Raw(r#"{"limit":5,"sql":"select 1"}"#.into())
+            RequestDetail::Arguments("limit: 5\nsql: select 1".into())
         );
+    }
+
+    #[test]
+    fn mcp_arguments_over_the_cap_are_cut_and_flagged() {
+        let request = capture(
+            "mcp__db__query",
+            json!({"sql": "x".repeat(REQUEST_MAX_BYTES * 2)}),
+        );
+
+        let RequestDetail::Arguments(lines) = request.detail else {
+            panic!("expected arguments");
+        };
+        assert!(lines.len() <= REQUEST_MAX_BYTES);
+        assert!(request.is_truncated);
     }
 
     #[test]
@@ -358,7 +386,7 @@ mod tests {
 
         assert_eq!(
             request.detail,
-            RequestDetail::Raw(r#"{"unexpected":true}"#.into())
+            RequestDetail::Arguments("unexpected: true".into())
         );
     }
 
@@ -396,29 +424,15 @@ mod tests {
     fn a_call_without_input_shows_an_empty_raw_detail() {
         let request = capture_json("Bash", None, Some("/work/app"));
 
-        assert_eq!(request.detail, RequestDetail::Raw(String::new()));
+        assert_eq!(request.detail, RequestDetail::Arguments(String::new()));
         assert!(!request.is_truncated);
     }
 
     #[test]
     fn a_call_with_unparseable_input_shows_an_empty_raw_detail() {
-        let request = capture_json("mcp__db__query", Some("{cut off"), None);
+        let request = capture_json("UnknownTool", Some("{cut off"), None);
 
-        assert_eq!(request.detail, RequestDetail::Raw(String::new()));
-    }
-
-    #[test]
-    fn raw_input_over_the_cap_is_cut_and_flagged() {
-        let request = capture(
-            "mcp__db__query",
-            json!({"sql": "x".repeat(REQUEST_MAX_BYTES * 2)}),
-        );
-
-        let RequestDetail::Raw(json) = request.detail else {
-            panic!("expected raw input");
-        };
-        assert!(json.len() <= REQUEST_MAX_BYTES);
-        assert!(request.is_truncated);
+        assert_eq!(request.detail, RequestDetail::Arguments(String::new()));
     }
 
     #[test]
@@ -456,7 +470,7 @@ mod tests {
 
         assert_eq!(
             request.detail,
-            RequestDetail::Raw(r#"{"content":"a"}"#.into())
+            RequestDetail::Arguments("content: a".into())
         );
     }
 
@@ -546,7 +560,7 @@ mod tests {
 
         assert_eq!(
             request.detail,
-            RequestDetail::Raw(r#"{"unexpected":true}"#.into())
+            RequestDetail::Arguments("unexpected: true".into())
         );
     }
 
@@ -573,7 +587,7 @@ mod tests {
 
         assert_eq!(
             request.detail,
-            RequestDetail::Raw(r#"{"questions":[]}"#.into())
+            RequestDetail::Arguments("questions: []".into())
         );
     }
 

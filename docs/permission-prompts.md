@@ -4,7 +4,7 @@ What lek shows when a session waits for you, and how to answer without leaving t
 
 ## What a waiting session shows
 
-When a session waits on a permission prompt, the detail panel leads with what it asks for: the full Bash command with its working directory, the path and line counts of an edit, the URL of a web fetch, or the question and options of a question. A request from a subagent says so. When the transcript cannot tell which of several open tool calls is the prompt, lek says that instead of guessing. With the detail panel hidden (`3`), or with the [full detail view](keys-and-views.md#full-detail-view) scrolled past the start of the request, the footer shows a one-line summary.
+When a session waits on a permission prompt, the detail panel leads with what it asks for: the full Bash command with its working directory, the path and line counts of an edit, the URL of a web fetch, every argument of any other tool call, or the question and options of a question. A request from a subagent says so. When the transcript cannot tell which of several open tool calls is the prompt, lek says that instead of guessing. With the detail panel hidden (`3`), or with the [full detail view](keys-and-views.md#full-detail-view) scrolled past the start of the request, the footer shows a one-line summary.
 
 ## Plans
 

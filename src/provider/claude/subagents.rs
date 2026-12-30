@@ -17,7 +17,7 @@ use super::request_capture::{ToolCall, capture_request};
 use super::spawn_order::in_spawn_order;
 use super::subagent_meta::SubagentMetaFile;
 use super::timestamp::parse_utc_timestamp;
-use super::tool_description::{TOOL_ARGUMENT_KEYS, describe_tool_call};
+use super::tool_description::describe_tool_call;
 use super::transcript::tool_result_ids;
 use super::transcript_line::{
     AssistantBlock, AssistantMessage, BlockKind, LineKind, TranscriptLine, UserContent,
@@ -284,7 +284,7 @@ impl SubagentActivity {
         let (Some(id), Some(name)) = (block.id.as_deref(), block.name.as_deref()) else {
             return;
         };
-        let description = describe_tool_call(name, block.first_string_input(&TOOL_ARGUMENT_KEYS));
+        let description = describe_tool_call(name, block);
         self.chat.add_tool_call(&description.full);
         if is_spawn_tool(name) {
             self.spawn_tool_use_ids.push(id.to_owned());

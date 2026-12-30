@@ -272,7 +272,7 @@ mod tests {
             tool_use_id: "t".into(),
             tool_name: tool_name.into(),
             origin: RequestOrigin::MainThread,
-            detail: RequestDetail::Raw(String::new()),
+            detail: RequestDetail::Arguments(String::new()),
             is_truncated: false,
         }
     }
