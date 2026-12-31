@@ -146,6 +146,35 @@ fn help_popup_shows_no_scroll_hint_when_everything_fits() {
     assert!(!screen.contains("pgup/pgdn scroll"), "{screen}");
 }
 
+#[test]
+fn tab_switches_the_help_popup_between_keys_and_glossary() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('?'));
+
+    press(&mut app, KeyCode::Tab);
+    let glossary = render_to_text(&mut app, LARGE);
+    press(&mut app, KeyCode::Tab);
+    let keys = render_to_text(&mut app, LARGE);
+
+    assert_shows(
+        &glossary,
+        &["cache wr", "Text the API processed and stored"],
+    );
+    assert!(!glossary.contains("cycle the view"), "{glossary}");
+    assert_shows(&keys, &["cycle the view"]);
+}
+
+#[test]
+fn the_glossary_wraps_to_a_narrow_terminal() {
+    let mut app = app_with(vec![named("one")]);
+    press(&mut app, KeyCode::Char('?'));
+    press(&mut app, KeyCode::Tab);
+
+    let screen = render_to_text(&mut app, Size::new(40, 60));
+
+    assert_shows(&screen, &["subagent", "result."]);
+}
+
 const SHORT: Size = Size::new(80, 12);
 
 fn app_with_help_on_a_short_terminal() -> App {

@@ -1,7 +1,7 @@
 use crossterm::event::KeyCode;
 
 use crate::app::tests::{app_with_sessions, press};
-use crate::app::{App, Viewport};
+use crate::app::{App, HelpTab, Viewport};
 
 const TALL_HELP: Viewport = Viewport {
     page_height: 5,
@@ -83,6 +83,28 @@ fn the_offset_is_pulled_back_when_the_help_grows_to_fit() {
     });
 
     assert_eq!(app.help_scroll_offset(), 0);
+}
+
+#[test]
+fn switching_tabs_starts_the_other_tab_at_the_top() {
+    let mut app = app_with_help_open(TALL_HELP);
+    app.handle_key(press(KeyCode::PageDown));
+
+    app.handle_key(press(KeyCode::Tab));
+
+    assert_eq!(app.help_tab(), HelpTab::Glossary);
+    assert_eq!(app.help_scroll_offset(), 0);
+}
+
+#[test]
+fn reopening_the_help_starts_on_the_keys() {
+    let mut app = app_with_help_open(TALL_HELP);
+    app.handle_key(press(KeyCode::Tab));
+    app.handle_key(press(KeyCode::Esc));
+
+    app.handle_key(press(KeyCode::Char('?')));
+
+    assert_eq!(app.help_tab(), HelpTab::Keys);
 }
 
 fn selected_id(app: &App) -> Option<String> {

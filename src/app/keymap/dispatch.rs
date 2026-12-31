@@ -32,6 +32,7 @@ impl App {
             Action::Quit => self.should_quit = true,
             Action::ShowHelp => self.open_help(),
             Action::ScrollHelp(movement) => self.scroll_help(movement),
+            Action::SwitchHelpTab => self.switch_help_tab(),
             Action::CloseOverlay => self.close_overlay(),
             Action::ConfirmKill => self.confirm_kill(),
             Action::ChoosePlanOption(option) => self.choose_plan_option(option),

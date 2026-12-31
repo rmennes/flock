@@ -41,6 +41,7 @@ pub(crate) enum Action {
     Quit,
     ShowHelp,
     ScrollHelp(Movement),
+    SwitchHelpTab,
     CloseOverlay,
     ConfirmKill,
     ChoosePlanOption(PlanOption),
