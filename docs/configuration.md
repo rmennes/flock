@@ -62,7 +62,7 @@ Searching looks through hidden sessions too, so `/` is the way to reach one. Wit
 
 ## Columns and panels
 
-Column names are `state`, `name`, `agent`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cost`, `age` and `task`. Every column except `repo` is on by default; `state` and `name` can't be hidden, and `agent` only appears when the list holds more than one agent. On a narrow terminal the least important columns drop out, and the table's title says how many.
+Column names are `state`, `name`, `agent`, `repo`, `dir`, `branch`, `host`, `model`, `cmp`, `ctx`, `tokens`, `cache`, `cost`, `age` and `task`. Every column except `repo` and `cache` is on by default; `state` and `name` can't be hidden, and `agent` only appears when the list holds more than one agent. On a narrow terminal the least important columns drop out, and the table's title says how many.
 
 The number keys only change the current session; `[panels]` sets which panels start hidden. A hidden panel's space goes to the session table, and a panel that doesn't fit stays hidden even when switched on.
 

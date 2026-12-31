@@ -3,10 +3,11 @@ use ratatui::style::Modifier;
 
 use super::super::*;
 use super::support::*;
-use crate::app::{App, ViewMode};
+use crate::app::{App, Column, EnabledColumns, ViewMode};
 use crate::demo::chat;
 use crate::model::{
     Attention, AttentionSource, ChatRole, EpochMillis, Location, Session, SessionProcess,
+    TokenUsage,
 };
 use crate::provider::FixedProvider;
 
@@ -273,4 +274,30 @@ fn a_table_with_every_session_hidden_says_why() {
     let screen = render_to_text(&mut app, LARGE);
 
     assert_shows(&screen, &["1 idle hidden", "idle too long to show"]);
+}
+
+#[test]
+fn an_enabled_cache_column_shows_the_cache_hit_percentage() {
+    let session = Session {
+        session_id: "cached".into(),
+        name: "cached".into(),
+        tokens: TokenUsage {
+            input: 5,
+            output: 100,
+            cache_read: 87,
+            cache_write: 8,
+        },
+        ..Session::default()
+    };
+    let mut app = app_with(vec![session]);
+    app.apply_config(&crate::config::Config {
+        columns: EnabledColumns::with_changes(&[Column::CacheHit], &[]),
+        ..Default::default()
+    });
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(&screen, &["CACHE%"]);
+    let row = line_containing(&screen, "working");
+    assert!(row.contains("87%"), "{row}");
 }

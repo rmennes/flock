@@ -115,6 +115,12 @@ impl TokenUsage {
         self.input + self.output + self.cache_read + self.cache_write
     }
 
+    /// The share of all prompt tokens read from the cache; `None` before the first prompt.
+    pub fn cache_hit_percent(self) -> Option<f64> {
+        let prompt_tokens = self.input + self.cache_read + self.cache_write;
+        (prompt_tokens > 0).then(|| share_percent(self.cache_read, prompt_tokens))
+    }
+
     pub fn map_fields(self, transform: impl Fn(u64) -> u64) -> Self {
         Self {
             input: transform(self.input),
@@ -652,5 +658,22 @@ mod tests {
     #[test]
     fn a_session_without_an_answer_asks_no_question() {
         assert!(!Session::default().ends_with_question());
+    }
+
+    #[test]
+    fn cache_hit_percent_is_the_cached_share_of_prompt_tokens_ignoring_output() {
+        let tokens = TokenUsage {
+            input: 10,
+            output: 500,
+            cache_read: 60,
+            cache_write: 30,
+        };
+
+        assert_eq!(tokens.cache_hit_percent(), Some(60.0));
+    }
+
+    #[test]
+    fn cache_hit_percent_is_unknown_before_the_first_prompt() {
+        assert_eq!(TokenUsage::default().cache_hit_percent(), None);
     }
 }
