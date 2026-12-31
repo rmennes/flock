@@ -20,6 +20,7 @@ dirs = "7.0.0"
 notify = "9.0.0"
 nucleo-matcher = "0.3.1"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "underline-color", "layout-cache"] }
+rustix = { version = "1.1.6", features = ["event"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }

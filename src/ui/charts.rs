@@ -1,6 +1,8 @@
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
+use crate::terminal_palette::{Rgb, TerminalPalette};
+
 const BRAILLE_BLANK: u32 = 0x2800;
 const DOTS_PER_CELL_ROW: usize = 4;
 /// Braille dot bits of one cell column, from the bottom dot up.
@@ -9,7 +11,6 @@ const RIGHT_COLUMN_DOTS: [u32; DOTS_PER_CELL_ROW] = [0x80, 0x20, 0x10, 0x08];
 const METER_CELL: &str = "■";
 const WARNING_PERCENT: f64 = 70.0;
 const CRITICAL_PERCENT: f64 = 85.0;
-
 pub(super) struct GraphLayer<'a> {
     pub values: &'a [u64],
     pub colour: Color,
@@ -127,15 +128,49 @@ fn braille_cell(left_height: usize, right_height: usize, lowest_dot: usize) -> c
     char::from_u32(pattern).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
-pub(super) fn meter(percent: f64, width: usize, colour: Color) -> Vec<Span<'static>> {
+/// A bar whose cells are coloured by where they sit, so a fuller bar reaches further into red.
+/// The colours blend when the terminal's palette is known and step otherwise.
+pub(super) fn meter(
+    percent: f64,
+    width: usize,
+    palette: Option<TerminalPalette>,
+) -> Vec<Span<'static>> {
     let filled = ((percent.clamp(0.0, 100.0) / 100.0) * width as f64).round() as usize;
-    vec![
-        Span::styled(METER_CELL.repeat(filled), Style::new().fg(colour)),
-        Span::styled(
-            METER_CELL.repeat(width - filled),
-            Style::new().fg(Color::DarkGray),
-        ),
-    ]
+    let mut spans: Vec<Span<'static>> = (0..filled)
+        .map(|cell| {
+            let cell_middle_percent = (cell as f64 + 0.5) / width as f64 * 100.0;
+            let colour = match palette {
+                Some(palette) => blended_colour(cell_middle_percent, palette),
+                None => context_colour(cell_middle_percent),
+            };
+            Span::styled(METER_CELL, Style::new().fg(colour))
+        })
+        .collect();
+    spans.push(Span::styled(
+        METER_CELL.repeat(width - filled),
+        Style::new().fg(Color::DarkGray),
+    ));
+    spans
+}
+
+/// Green at empty, yellow where the warning starts and red from where it turns critical.
+fn blended_colour(percent: f64, palette: TerminalPalette) -> Color {
+    if percent < WARNING_PERCENT {
+        return mix(palette.green, palette.yellow, percent / WARNING_PERCENT);
+    }
+    let share_of_red = (percent - WARNING_PERCENT) / (CRITICAL_PERCENT - WARNING_PERCENT);
+    mix(palette.yellow, palette.red, share_of_red.min(1.0))
+}
+
+fn mix(from: Rgb, to: Rgb, share: f64) -> Color {
+    let channel = |from: u8, to: u8| {
+        (f64::from(from) + (f64::from(to) - f64::from(from)) * share).round() as u8
+    };
+    Color::Rgb(
+        channel(from.red, to.red),
+        channel(from.green, to.green),
+        channel(from.blue, to.blue),
+    )
 }
 
 pub(super) fn context_colour(percent: f64) -> Color {
@@ -227,12 +262,62 @@ mod tests {
         assert_eq!(rows[0].spans[0].style.fg, None);
     }
 
+    fn colours_of(spans: &[Span]) -> Vec<Option<Color>> {
+        spans.iter().map(|span| span.style.fg).collect()
+    }
+
     #[test]
     fn meter_fills_its_share_of_cells() {
-        let spans = meter(50.0, 4, Color::Green);
+        let spans = meter(50.0, 4, None);
 
-        assert_eq!(spans[0].content, "■■");
-        assert_eq!(spans[1].content, "■■");
+        let empty_cells = spans.last().map(|span| span.content.as_ref());
+        assert_eq!(Line::from(spans.clone()).to_string(), "■■■■");
+        assert_eq!(empty_cells, Some("■■"));
+    }
+
+    #[test]
+    fn a_full_meter_turns_yellow_at_70_and_red_at_85_percent_of_its_length() {
+        let colours = colours_of(&meter(100.0, 20, None));
+
+        assert_eq!(colours[..14], [Some(Color::Green); 14]);
+        assert_eq!(colours[14..17], [Some(Color::Yellow); 3]);
+        assert_eq!(colours[17..20], [Some(Color::Red); 3]);
+    }
+
+    #[test]
+    fn a_meter_cell_keeps_its_colour_however_full_the_bar_is() {
+        let partly_filled = colours_of(&meter(80.0, 10, None));
+        let full = colours_of(&meter(100.0, 10, None));
+
+        assert_eq!(partly_filled[..8], full[..8]);
+    }
+
+    #[test]
+    fn a_meter_with_a_palette_blends_from_green_over_yellow_to_red() {
+        let palette = TerminalPalette {
+            green: Rgb {
+                red: 0,
+                green: 200,
+                blue: 0,
+            },
+            yellow: Rgb {
+                red: 200,
+                green: 200,
+                blue: 0,
+            },
+            red: Rgb {
+                red: 200,
+                green: 0,
+                blue: 0,
+            },
+        };
+
+        let colours = colours_of(&meter(100.0, 100, Some(palette)));
+
+        assert_eq!(colours[0], Some(Color::Rgb(1, 200, 0)));
+        assert_eq!(colours[34], Some(Color::Rgb(99, 200, 0)));
+        assert_eq!(colours[77], Some(Color::Rgb(200, 100, 0)));
+        assert_eq!(colours[99], Some(Color::Rgb(200, 0, 0)));
     }
 
     #[test]

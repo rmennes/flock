@@ -9,7 +9,7 @@ use super::fields::{
     unavailable_chat_rows,
 };
 use super::format::{self, COST_PREFIX, MISSING};
-use super::session_stats::{stat_lines, token_breakdown};
+use super::session_stats::{StatStyle, stat_lines, token_breakdown};
 use super::{attention, numbered_panel, pending_request_view, theme};
 use crate::app::{App, GroupRow, Panel, Repository, TableRow};
 use crate::model::{ChatEntry, ChatLog, EpochMillis, Session, Subagent};
@@ -39,11 +39,19 @@ fn render_session(frame: &mut Frame, area: Rect, app: &App, session: &Session) {
     let block = numbered_panel(Panel::Detail, title(session), theme::DETAIL_BORDER);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let stat_count =
-        u16::try_from(panel_lines(session, repository, inner.width).len()).unwrap_or(u16::MAX);
+    let style_for = |width| StatStyle {
+        width,
+        palette: app.terminal_palette(),
+    };
+    let stat_count = u16::try_from(panel_lines(session, repository, style_for(inner.width)).len())
+        .unwrap_or(u16::MAX);
     let (stats_area, chat_area) = split_stats_and_chat(inner, stat_count);
     frame.render_widget(
-        Paragraph::new(panel_lines(session, repository, stats_area.width)),
+        Paragraph::new(panel_lines(
+            session,
+            repository,
+            style_for(stats_area.width),
+        )),
         stats_area,
     );
     let chat = if session.agent.has_transcript() {
@@ -178,15 +186,15 @@ fn split_stats_and_chat(inner: Rect, stat_count: u16) -> (Rect, Rect) {
 fn panel_lines(
     session: &Session,
     repository: Option<&Repository>,
-    width: u16,
+    style: StatStyle,
 ) -> Vec<Line<'static>> {
     let mut lines = pending_request_view::block_lines(
         session,
         EpochMillis::now(),
-        width,
+        style.width,
         PANEL_REQUEST_BODY_LINES,
     );
-    lines.extend(stat_lines(session, repository, width));
+    lines.extend(stat_lines(session, repository, style));
     lines
 }
 

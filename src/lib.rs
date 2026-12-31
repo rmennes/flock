@@ -23,6 +23,7 @@ mod provider;
 mod search;
 mod seen;
 mod state_file;
+mod terminal_palette;
 mod tui;
 mod ui;
 mod xdg;
