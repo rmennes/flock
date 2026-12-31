@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
 use std::collections::HashSet;
 
@@ -48,6 +49,23 @@ pub(in crate::ui) fn screen_text(terminal: &Terminal<TestBackend>) -> String {
         .chunks(buffer.area.width.into())
         .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
         .collect()
+}
+
+/// The first cell of `text` where it first appears on screen.
+pub(super) fn cell_of_text<'a>(terminal: &'a Terminal<TestBackend>, text: &str) -> &'a Cell {
+    let screen = screen_text(terminal);
+    let (row, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(text))
+        .unwrap_or_else(|| panic!("missing {text:?} in\n{screen}"));
+    let column = line[..line.find(text).expect("text on its line")]
+        .chars()
+        .count();
+    &terminal.backend().buffer()[(
+        u16::try_from(column).expect("column"),
+        u16::try_from(row).expect("row"),
+    )]
 }
 
 pub(super) fn render_to_text(app: &mut App, size: Size) -> String {

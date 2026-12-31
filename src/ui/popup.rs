@@ -70,6 +70,8 @@ fn popup_area(frame_area: Rect, lines: &[Line<'static>]) -> Rect {
 }
 
 fn draw(frame: &mut Frame, area: Rect, popup: Paragraph<'_>) {
+    let screen = frame.area();
+    frame.buffer_mut().set_style(screen, theme::backdrop());
     frame.render_widget(Clear, area);
     frame.render_widget(popup, area);
 }
