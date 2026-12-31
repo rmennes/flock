@@ -91,6 +91,7 @@ Some of these have limits, such as what tmux, Zellij or WezTerm leave you to do 
 ## Guides
 
 - [Keys and views](docs/keys-and-views.md): every key, the views, session states, search, pins and history.
+- [Agent concepts](docs/concepts.md): how tokens, the cache, context and compaction work, with a [glossary](docs/glossary.md).
 - [Configuration](docs/configuration.md): command-line flags, the config file, the settings popup, notifications, unread tracking and observed cost.
 - [Permission prompts and plans](docs/permission-prompts.md): what lek shows for a waiting session, and answering from the dashboard.
 - [Terminals and editors](docs/terminals.md): notes per terminal and kitty setup.
