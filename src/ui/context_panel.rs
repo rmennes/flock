@@ -8,6 +8,7 @@ use super::format::{self, MISSING};
 use super::{charts, numbered_panel, theme};
 use crate::app::{App, Panel};
 use crate::model::Session;
+use crate::terminal_palette::TerminalPalette;
 
 const MIN_NAME_WIDTH: usize = 14;
 const PERCENT_WIDTH: usize = 5;
@@ -31,7 +32,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     };
     let mut lines: Vec<Line> = sessions[..shown_count]
         .iter()
-        .map(|session| context_line(session, usize::from(inner.width)))
+        .map(|session| context_line(session, usize::from(inner.width), app.terminal_palette()))
         .collect();
     if shown_count < sessions.len() {
         let hidden_count = sessions.len() - shown_count;
@@ -59,7 +60,11 @@ fn column_widths(inner_width: usize) -> ColumnWidths {
     }
 }
 
-fn context_line(session: &Session, inner_width: usize) -> Line<'static> {
+fn context_line(
+    session: &Session,
+    inner_width: usize,
+    palette: Option<TerminalPalette>,
+) -> Line<'static> {
     let widths = column_widths(inner_width);
     let name_width = widths.name;
     let name: String = session
@@ -74,7 +79,7 @@ fn context_line(session: &Session, inner_width: usize) -> Line<'static> {
     };
     let compact_percent = context.auto_compact_percent();
     let compact_colour = charts::context_colour(compact_percent);
-    spans.extend(charts::meter(compact_percent, widths.bar));
+    spans.extend(charts::meter(compact_percent, widths.bar, palette));
     let estimate_marker = format::estimate_marker(context.auto_compact_window.source.is_estimate());
     let compact_text = format::percent(compact_percent);
     let padding = PERCENT_WIDTH.saturating_sub(estimate_marker.len() + compact_text.len());
@@ -151,7 +156,7 @@ mod tests {
             ..Session::default()
         };
 
-        let line = context_line(&session, WIDTH_FITTING_FULL_BAR).to_string();
+        let line = context_line(&session, WIDTH_FITTING_FULL_BAR, None).to_string();
 
         assert!(line.starts_with("mine"), "{line}");
     }
@@ -160,8 +165,8 @@ mod tests {
     fn the_bar_keeps_its_full_width_however_wide_the_panel_is() {
         let session = session_using_half_the_window("lek");
 
-        let snug = context_line(&session, WIDTH_FITTING_FULL_BAR).to_string();
-        let wide = context_line(&session, WIDTH_FITTING_FULL_BAR + 30).to_string();
+        let snug = context_line(&session, WIDTH_FITTING_FULL_BAR, None).to_string();
+        let wide = context_line(&session, WIDTH_FITTING_FULL_BAR + 30, None).to_string();
 
         assert_eq!(bar_cells(&snug), MAX_BAR_WIDTH);
         assert_eq!(bar_cells(&wide), MAX_BAR_WIDTH);
@@ -173,7 +178,7 @@ mod tests {
         let name_width = 20;
         let inner_width = MAX_BAR_WIDTH + PERCENT_TOTAL_WIDTH + name_width;
 
-        let line = context_line(&session, inner_width).to_string();
+        let line = context_line(&session, inner_width, None).to_string();
 
         assert!(line.starts_with("a-very-long-session "), "{line}");
     }
@@ -184,7 +189,7 @@ mod tests {
         let bar_room = 6;
         let inner_width = MIN_NAME_WIDTH + PERCENT_TOTAL_WIDTH + bar_room;
 
-        let line = context_line(&session, inner_width).to_string();
+        let line = context_line(&session, inner_width, None).to_string();
 
         assert!(line.starts_with("a-very-long-s "), "{line}");
         assert_eq!(bar_cells(&line), bar_room);
@@ -194,7 +199,7 @@ mod tests {
     fn a_panel_too_narrow_for_any_bar_still_lists_the_name() {
         let session = session_using_half_the_window("lek");
 
-        let line = context_line(&session, 10).to_string();
+        let line = context_line(&session, 10, None).to_string();
 
         assert!(line.starts_with("lek"), "{line}");
         assert_eq!(bar_cells(&line), 0);

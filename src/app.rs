@@ -65,6 +65,7 @@ use crate::notify::Notifier;
 use crate::provider::Provider;
 use crate::search::{Searcher, SessionMatch};
 use crate::seen::SeenStore;
+use crate::terminal_palette::TerminalPalette;
 use diagnostics::Diagnostics;
 use folding::FoldState;
 use grouping::RepositoryResolver;
@@ -95,6 +96,8 @@ pub struct App {
     repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
     viewport: Viewport,
+    /// `None` until the terminal reports its colours, which not every terminal does.
+    terminal_palette: Option<TerminalPalette>,
     help_scroll: help_scroll::HelpScroll,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
@@ -149,6 +152,7 @@ impl App {
             in_flight: InFlightWork::default(),
             history: HistoryState::default(),
             viewport: Viewport::default(),
+            terminal_palette: None,
             help_scroll: help_scroll::HelpScroll::default(),
             diagnostics: Diagnostics::default(),
             listing: listing::Listing::default(),
@@ -166,6 +170,14 @@ impl App {
             should_exit_on_jump: false,
             should_quit: false,
         }
+    }
+
+    pub(crate) fn use_terminal_palette(&mut self, terminal_palette: Option<TerminalPalette>) {
+        self.terminal_palette = terminal_palette;
+    }
+
+    pub(crate) fn terminal_palette(&self) -> Option<TerminalPalette> {
+        self.terminal_palette
     }
 
     pub fn with_view(mut self, view: ViewMode) -> Self {

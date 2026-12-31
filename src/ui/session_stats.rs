@@ -9,14 +9,22 @@ use super::format::{self, COST_PREFIX, MISSING};
 use super::theme;
 use crate::app::Repository;
 use crate::model::{Session, TokenUsage};
+use crate::terminal_palette::TerminalPalette;
 
 const CONTEXT_METER_WIDTH: usize = 16;
 const TURN_SPARKLINE_MAX_WIDTH: usize = 16;
 
+/// How the stats are to be drawn where they are shown.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StatStyle {
+    pub width: u16,
+    pub palette: Option<TerminalPalette>,
+}
+
 pub(super) fn stat_lines(
     session: &Session,
     repository: Option<&Repository>,
-    width: u16,
+    style: StatStyle,
 ) -> Vec<Line<'static>> {
     let mut lines = vec![
         repository_line(repository),
@@ -24,7 +32,7 @@ pub(super) fn stat_lines(
         labelled("where", format::location_description(&session.location)),
         process_line(session),
     ];
-    lines.extend(usage_lines(session, width));
+    lines.extend(usage_lines(session, style));
     if !session.problems.is_empty() {
         lines.push(Line::from(vec![
             label("error"),
@@ -34,12 +42,12 @@ pub(super) fn stat_lines(
     lines
 }
 
-fn usage_lines(session: &Session, width: u16) -> Vec<Line<'static>> {
+fn usage_lines(session: &Session, style: StatStyle) -> Vec<Line<'static>> {
     if session.agent.has_transcript() {
         return vec![
-            compaction_line(session),
-            context_line(session),
-            tokens_line(session, width),
+            compaction_line(session, style.palette),
+            context_line(session, style.palette),
+            tokens_line(session, style.width),
             cost_line(session),
         ];
     }
@@ -88,7 +96,7 @@ fn process_line(session: &Session) -> Line<'static> {
 }
 
 /// `compact  ████░░ 57%  229k/~400k`, with `~` when lek assumed Claude Code's default.
-fn compaction_line(session: &Session) -> Line<'static> {
+fn compaction_line(session: &Session, palette: Option<TerminalPalette>) -> Line<'static> {
     let mut spans = vec![label("compact")];
     let Some(context) = session.context else {
         spans.push(MISSING.into());
@@ -96,22 +104,26 @@ fn compaction_line(session: &Session) -> Line<'static> {
     };
     let window = context.auto_compact_window;
     let estimate_marker = format::estimate_marker(window.source.is_estimate());
-    spans.extend(gauge_spans(
-        context.auto_compact_percent(),
-        context.used_tokens,
-        format!("{estimate_marker}{}", format::compact_count(window.tokens)),
-    ));
+    let gauge = Gauge {
+        percent: context.auto_compact_percent(),
+        used_tokens: context.used_tokens,
+        window: format!("{estimate_marker}{}", format::compact_count(window.tokens)),
+    };
+    spans.extend(gauge_spans(gauge, palette));
     Line::from(spans)
 }
 
-fn context_line(session: &Session) -> Line<'static> {
+fn context_line(session: &Session, palette: Option<TerminalPalette>) -> Line<'static> {
     let mut spans = vec![label("context")];
     match session.context {
-        Some(context) => spans.extend(gauge_spans(
-            context.percent(),
-            context.used_tokens,
-            format::compact_count(context.window_tokens),
-        )),
+        Some(context) => {
+            let gauge = Gauge {
+                percent: context.percent(),
+                used_tokens: context.used_tokens,
+                window: format::compact_count(context.window_tokens),
+            };
+            spans.extend(gauge_spans(gauge, palette));
+        }
         None => spans.push(MISSING.into()),
     }
     if session.compactions > 0 {
@@ -120,9 +132,20 @@ fn context_line(session: &Session) -> Line<'static> {
     Line::from(spans)
 }
 
-fn gauge_spans(percent: f64, used_tokens: u64, window: String) -> Vec<Span<'static>> {
+struct Gauge {
+    percent: f64,
+    used_tokens: u64,
+    window: String,
+}
+
+fn gauge_spans(gauge: Gauge, palette: Option<TerminalPalette>) -> Vec<Span<'static>> {
+    let Gauge {
+        percent,
+        used_tokens,
+        window,
+    } = gauge;
     let colour = charts::context_colour(percent);
-    let mut spans = charts::meter(percent, CONTEXT_METER_WIDTH);
+    let mut spans = charts::meter(percent, CONTEXT_METER_WIDTH, palette);
     spans.push(format!(" {}", format::percent(percent)).fg(colour).bold());
     spans.push(format!("  {}/{window}", format::compact_count(used_tokens)).dim());
     spans
@@ -183,6 +206,11 @@ fn pull_request_spans(session: &Session) -> Vec<Span<'static>> {
 mod tests {
     use super::*;
 
+    const PLAIN_STYLE: StatStyle = StatStyle {
+        width: 80,
+        palette: None,
+    };
+
     fn text_of(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|line| line.to_string()).collect()
     }
@@ -195,7 +223,7 @@ mod tests {
             is_worktree: true,
         };
 
-        let lines = stat_lines(&Session::default(), Some(&repository), 80);
+        let lines = stat_lines(&Session::default(), Some(&repository), PLAIN_STYLE);
 
         assert_eq!(
             text_of(&lines)[0],
@@ -205,7 +233,7 @@ mod tests {
 
     #[test]
     fn missing_usage_renders_as_placeholders() {
-        let lines = stat_lines(&Session::default(), None, 80);
+        let lines = stat_lines(&Session::default(), None, PLAIN_STYLE);
 
         let text = text_of(&lines).join("\n");
         assert!(text.contains("context -"), "{text}");

@@ -704,6 +704,7 @@ dependencies = [
  "notify",
  "nucleo-matcher",
  "ratatui",
+ "rustix",
  "serde",
  "serde_json",
  "sysinfo",

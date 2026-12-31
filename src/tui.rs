@@ -18,6 +18,7 @@ use crate::kill;
 use crate::model::ChatLog;
 use crate::notify::PendingNotification;
 use crate::provider::Collection;
+use crate::terminal_palette;
 use crate::ui;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -84,6 +85,8 @@ fn disable_focus_reporting_on_panic() {
 }
 
 fn run_event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> anyhow::Result<()> {
+    let terminal_palette = terminal_palette::query().context("asking the terminal its colours")?;
+    app.use_terminal_palette(terminal_palette);
     let (sender, events) = mpsc::channel();
     forward_terminal_events(sender.clone());
     let _watcher = match watch_sessions(app, sender.clone()) {

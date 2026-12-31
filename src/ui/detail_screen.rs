@@ -86,7 +86,10 @@ fn session_content_lines(app: &App, session: &Session, width: u16) -> Vec<Line<'
     lines.extend(session_stats::stat_lines(
         session,
         app.repository_of(session),
-        width,
+        session_stats::StatStyle {
+            width,
+            palette: app.terminal_palette(),
+        },
     ));
     lines.extend(state_lines(session, EpochMillis::now()));
     lines.extend(session_chat_lines(app, session, width));
