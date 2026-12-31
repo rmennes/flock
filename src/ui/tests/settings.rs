@@ -15,25 +15,6 @@ fn app_with_settings_over(config_text: Option<&str>) -> (App, tempfile::TempDir)
     (app, directory)
 }
 
-fn modifier_of_text(
-    terminal: &ratatui::Terminal<ratatui::backend::TestBackend>,
-    text: &str,
-) -> Modifier {
-    let screen = screen_text(terminal);
-    let (row, line) = screen
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains(text))
-        .unwrap_or_else(|| panic!("missing {text:?} in\n{screen}"));
-    let column = line.find(text).expect("text on its line");
-    let column = line[..column].chars().count();
-    terminal.backend().buffer()[(
-        u16::try_from(column).expect("column"),
-        u16::try_from(row).expect("row"),
-    )]
-        .modifier
-}
-
 #[test]
 fn the_settings_popup_lists_every_group_and_key() {
     let (mut app, _directory) = app_with_settings_over(None);
@@ -75,8 +56,16 @@ fn default_rows_are_dimmed_and_changed_rows_are_not() {
 
     let terminal = render_to_terminal(&mut app, LARGE);
 
-    assert!(modifier_of_text(&terminal, "track_unread").contains(Modifier::DIM));
-    assert!(!modifier_of_text(&terminal, "cost").contains(Modifier::DIM));
+    assert!(
+        cell_of_text(&terminal, "track_unread")
+            .modifier
+            .contains(Modifier::DIM)
+    );
+    assert!(
+        !cell_of_text(&terminal, "cost")
+            .modifier
+            .contains(Modifier::DIM)
+    );
 }
 
 #[test]

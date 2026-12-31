@@ -10,6 +10,15 @@ pub(super) const ACCENT: Color = Color::Cyan;
 pub(super) const TABLE_HEADER_ROWS: u16 = 1;
 pub(super) const COLUMN_SPACING: u16 = 1;
 
+/// Everything behind a popup. Reverse video is left on, so the row the popup acts on stays
+/// marked.
+pub(super) fn backdrop() -> Style {
+    Style::new()
+        .fg(Color::DarkGray)
+        .bg(Color::Reset)
+        .remove_modifier(Modifier::BOLD)
+}
+
 pub(super) fn pin_marker() -> Style {
     Style::new().fg(Color::Yellow)
 }

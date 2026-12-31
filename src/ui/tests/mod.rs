@@ -8,6 +8,7 @@ mod header_cost;
 mod help;
 mod keymap;
 mod panels;
+mod popup;
 mod screen;
 mod settings;
 mod spanning_rows;
