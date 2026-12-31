@@ -74,7 +74,7 @@ fn context_line(session: &Session, inner_width: usize) -> Line<'static> {
     };
     let compact_percent = context.auto_compact_percent();
     let compact_colour = charts::context_colour(compact_percent);
-    spans.extend(charts::meter(compact_percent, widths.bar, compact_colour));
+    spans.extend(charts::meter(compact_percent, widths.bar));
     let estimate_marker = format::estimate_marker(context.auto_compact_window.source.is_estimate());
     let compact_text = format::percent(compact_percent);
     let padding = PERCENT_WIDTH.saturating_sub(estimate_marker.len() + compact_text.len());

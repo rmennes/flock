@@ -9,7 +9,6 @@ const RIGHT_COLUMN_DOTS: [u32; DOTS_PER_CELL_ROW] = [0x80, 0x20, 0x10, 0x08];
 const METER_CELL: &str = "■";
 const WARNING_PERCENT: f64 = 70.0;
 const CRITICAL_PERCENT: f64 = 85.0;
-
 pub(super) struct GraphLayer<'a> {
     pub values: &'a [u64],
     pub colour: Color,
@@ -127,15 +126,21 @@ fn braille_cell(left_height: usize, right_height: usize, lowest_dot: usize) -> c
     char::from_u32(pattern).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
-pub(super) fn meter(percent: f64, width: usize, colour: Color) -> Vec<Span<'static>> {
+/// A bar whose cells are coloured by where they sit, so a fuller bar reaches further into red.
+pub(super) fn meter(percent: f64, width: usize) -> Vec<Span<'static>> {
     let filled = ((percent.clamp(0.0, 100.0) / 100.0) * width as f64).round() as usize;
-    vec![
-        Span::styled(METER_CELL.repeat(filled), Style::new().fg(colour)),
-        Span::styled(
-            METER_CELL.repeat(width - filled),
-            Style::new().fg(Color::DarkGray),
-        ),
-    ]
+    let mut spans: Vec<Span<'static>> = (0..filled)
+        .map(|cell| {
+            let cell_middle_percent = (cell as f64 + 0.5) / width as f64 * 100.0;
+            let colour = context_colour(cell_middle_percent);
+            Span::styled(METER_CELL, Style::new().fg(colour))
+        })
+        .collect();
+    spans.push(Span::styled(
+        METER_CELL.repeat(width - filled),
+        Style::new().fg(Color::DarkGray),
+    ));
+    spans
 }
 
 pub(super) fn context_colour(percent: f64) -> Color {
@@ -227,12 +232,34 @@ mod tests {
         assert_eq!(rows[0].spans[0].style.fg, None);
     }
 
+    fn colours_of(spans: &[Span]) -> Vec<Option<Color>> {
+        spans.iter().map(|span| span.style.fg).collect()
+    }
+
     #[test]
     fn meter_fills_its_share_of_cells() {
-        let spans = meter(50.0, 4, Color::Green);
+        let spans = meter(50.0, 4);
 
-        assert_eq!(spans[0].content, "■■");
-        assert_eq!(spans[1].content, "■■");
+        let empty_cells = spans.last().map(|span| span.content.as_ref());
+        assert_eq!(Line::from(spans.clone()).to_string(), "■■■■");
+        assert_eq!(empty_cells, Some("■■"));
+    }
+
+    #[test]
+    fn a_full_meter_turns_yellow_at_70_and_red_at_85_percent_of_its_length() {
+        let colours = colours_of(&meter(100.0, 20));
+
+        assert_eq!(colours[..14], [Some(Color::Green); 14]);
+        assert_eq!(colours[14..17], [Some(Color::Yellow); 3]);
+        assert_eq!(colours[17..20], [Some(Color::Red); 3]);
+    }
+
+    #[test]
+    fn a_meter_cell_keeps_its_colour_however_full_the_bar_is() {
+        let partly_filled = colours_of(&meter(80.0, 10));
+        let full = colours_of(&meter(100.0, 10));
+
+        assert_eq!(partly_filled[..8], full[..8]);
     }
 
     #[test]

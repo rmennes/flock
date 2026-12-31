@@ -122,7 +122,7 @@ fn context_line(session: &Session) -> Line<'static> {
 
 fn gauge_spans(percent: f64, used_tokens: u64, window: String) -> Vec<Span<'static>> {
     let colour = charts::context_colour(percent);
-    let mut spans = charts::meter(percent, CONTEXT_METER_WIDTH, colour);
+    let mut spans = charts::meter(percent, CONTEXT_METER_WIDTH);
     spans.push(format!(" {}", format::percent(percent)).fg(colour).bold());
     spans.push(format!("  {}/{window}", format::compact_count(used_tokens)).dim());
     spans
