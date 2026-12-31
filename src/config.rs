@@ -25,6 +25,8 @@ use crate::xdg;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub history: HistoryWindow,
+    /// Zero hides nothing.
+    pub hide_idle_after_mins: u64,
     pub view: ViewMode,
     pub sort: SortColumn,
     pub columns: EnabledColumns,
@@ -62,6 +64,8 @@ struct ConfigFile {
     actions: ActionsTable,
     #[serde(default)]
     detail: DetailTable,
+    #[serde(default)]
+    hide_idle_after_mins: u64,
     history_days: Option<u64>,
     history_limit: Option<usize>,
 }
@@ -171,6 +175,7 @@ pub(crate) fn parse(text: &str) -> anyhow::Result<Config> {
         notify: parse_notify(file.notify)?,
         track_unread: file.track_unread,
         track_cost: file.track_cost,
+        hide_idle_after_mins: file.hide_idle_after_mins,
         follow_detail: file.detail.follow,
         allow_from_dashboard: file.actions.allow_from_dashboard,
         open_command: parse_open_command(&file.actions)?,
@@ -569,6 +574,18 @@ mod tests {
         let message = error_message("track_unread = \"yes\"");
 
         assert!(message.contains("track_unread"), "{message}");
+    }
+
+    #[test]
+    fn idle_sessions_are_never_hidden_by_default() {
+        assert_eq!(parse("").expect("parses").hide_idle_after_mins, 0);
+    }
+
+    #[test]
+    fn hide_idle_after_mins_sets_how_long_an_idle_session_stays() {
+        let config = parse("hide_idle_after_mins = 30").expect("parses");
+
+        assert_eq!(config.hide_idle_after_mins, 30);
     }
 
     #[test]

@@ -48,6 +48,7 @@ impl App {
     pub(super) fn apply_config_with(&mut self, config: &Config, state_files: StateFiles) {
         self.apply_arrangement(config);
         self.panel_visibility = config.panels;
+        self.change_idle_hiding(config.hide_idle_after_mins);
         self.open_command = config.open_command.clone();
         self.can_answer_prompts = config.allow_from_dashboard;
         self.follows_detail_on_open = config.follow_detail;

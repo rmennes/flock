@@ -117,6 +117,11 @@ fn top_level_settings(configs: &Configs) -> Vec<Setting> {
         configs.top_level("sort", |config| config.sort, |sort| sort.name().into()),
         configs.top_level("track_unread", |config| config.track_unread, Value::from),
         configs.top_level("track_cost", |config| config.track_cost, Value::from),
+        configs.top_level(
+            "hide_idle_after_mins",
+            |config| config.hide_idle_after_mins,
+            integer,
+        ),
         configs.top_level("history_days", |config| config.history.days, integer),
         configs.top_level(
             "history_limit",
@@ -313,6 +318,7 @@ mod tests {
     fn busy_config() -> Config {
         Config {
             history: HistoryWindow { days: 30, limit: 5 },
+            hide_idle_after_mins: 45,
             view: ViewMode::Project,
             sort: SortColumn::Cost,
             columns: EnabledColumns::with_changes(

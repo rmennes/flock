@@ -22,6 +22,7 @@ view = "tree"        # flat, tree (default), project or host
 sort = "attention"   # attention (default), name, age, compaction, context, tokens or cost
 track_unread = false # tell finished-and-unseen sessions apart from idle ones
 track_cost = false   # show the cost lek observed over the last 30 days in the header
+hide_idle_after_mins = 0 # leave out sessions idle longer than this; 0 shows them all
 history_days = 7     # how far back the history screen looks
 history_limit = 100  # the most sessions the history screen lists
 
@@ -46,6 +47,18 @@ command = ""             # custom command; empty uses the platform default
 allow_from_dashboard = false  # let a and D answer a permission prompt from the dashboard
 open_command = "goland {dir}"  # what `o` runs; empty by default
 ```
+
+## Hiding idle sessions
+
+Sessions you are done with pile up at the bottom of the table. Set `hide_idle_after_mins` to a number of minutes and an idle session leaves the table once it has been idle for longer than that. It is off by default. The table's title says how many sessions are hidden, and it returns as soon as it starts working or needs you.
+
+Only the `idle` state is hidden. These also stay:
+
+- A pinned session, so pin the ones you want to keep in sight.
+- A session lek can't tell the idle time of.
+- The session open in the detail view.
+
+Searching looks through hidden sessions too, so `/` is the way to reach one. With `track_unread = true`, a finished session stays until you have seen it.
 
 ## Columns and panels
 

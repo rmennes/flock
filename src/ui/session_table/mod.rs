@@ -45,27 +45,36 @@ pub(super) fn render(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         0
     };
-    frame.render_widget(panel(panel_title(hidden_count), theme::TABLE_BORDER), area);
+    let title = panel_title(hidden_count, app.hidden_idle_count());
+    frame.render_widget(panel(title, theme::TABLE_BORDER), area);
     if app.sessions().is_empty() {
         render_empty_state(frame, inner);
         return;
     }
     if !has_visible_rows {
-        frame.render_widget(Paragraph::new("No sessions match the search").dim(), inner);
+        let reason = if app.hidden_idle_count() > 0 {
+            "Every session has been idle too long to show (hide_idle_after_mins)"
+        } else {
+            "No sessions match the search"
+        };
+        frame.render_widget(Paragraph::new(reason).dim(), inner);
         return;
     }
     render_table(frame, inner, app, &columns);
 }
 
-/// Says how many enabled columns did not fit, so a narrow terminal does not hide them silently.
-fn panel_title(hidden_count: usize) -> Line<'static> {
-    if hidden_count == 0 {
-        return Line::from(PANEL_TITLE);
+/// Says what the table leaves out, so neither a narrow terminal nor idle hiding does it
+/// silently.
+fn panel_title(hidden_column_count: usize, hidden_idle_count: usize) -> Line<'static> {
+    let mut spans = vec![PANEL_TITLE.into()];
+    if hidden_column_count > 0 {
+        let columns = format::count_noun(hidden_column_count, "col");
+        spans.push(format!("· +{columns} hidden ").dim());
     }
-    Line::from(vec![
-        PANEL_TITLE.into(),
-        format!("· +{} hidden ", format::count_noun(hidden_count, "col")).dim(),
-    ])
+    if hidden_idle_count > 0 {
+        spans.push(format!("· {hidden_idle_count} idle hidden ").dim());
+    }
+    Line::from(spans)
 }
 
 fn render_table(frame: &mut Frame, inner: Rect, app: &App, columns: &[Column]) {
