@@ -87,10 +87,6 @@ pub(super) fn percent(value: f64) -> String {
     format!("{value:.0}%")
 }
 
-pub(super) fn percent_or_missing(value: Option<f64>) -> String {
-    value.map_or_else(|| MISSING.to_owned(), percent)
-}
-
 pub(super) fn sort_arrow(direction: SortDirection) -> char {
     match direction {
         SortDirection::Ascending => '▲',

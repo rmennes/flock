@@ -5,7 +5,8 @@ use ratatui::widgets::{Cell, Row};
 use super::super::{format, header, theme};
 use super::cells::{
     CellContext, EXPANDED_MARKER, FOLDED_MARKER, PINNED_MARKER, SAME_MODEL_AS_SESSION,
-    SUMMARY_SEPARATOR, aligned_cell, empty_cell, highlighted, model_span, shows_same_model,
+    SUMMARY_SEPARATOR, aligned_cell, cache_hit_line, empty_cell, highlighted, model_span,
+    shows_same_model,
 };
 use super::spanning::{ColumnLayout, SpanningText};
 use crate::app::{App, Column, GroupRow, SessionRow, SubagentRow, TableRow};
@@ -112,13 +113,12 @@ impl RowRenderer<'_> {
                 ),
                 Column::CacheHit => aligned_cell(
                     column,
-                    Line::from(format::percent_or_missing(
+                    cache_hit_line(
                         members
                             .iter()
                             .map(|session| session.tokens)
-                            .fold(TokenUsage::default(), std::ops::Add::add)
-                            .cache_hit_percent(),
-                    )),
+                            .fold(TokenUsage::default(), std::ops::Add::add),
+                    ),
                 ),
                 Column::Cost => aligned_cell(
                     column,
@@ -152,12 +152,7 @@ impl RowRenderer<'_> {
                         Some(subagent.tokens.total()).filter(|&total| total > 0),
                     )),
                 ),
-                Column::CacheHit => aligned_cell(
-                    column,
-                    Line::from(format::percent_or_missing(
-                        subagent.tokens.cache_hit_percent(),
-                    )),
-                ),
+                Column::CacheHit => aligned_cell(column, cache_hit_line(subagent.tokens)),
                 Column::Cost => aligned_cell(
                     column,
                     Line::from(format::cost_or_missing(subagent.estimated_cost_usd)),

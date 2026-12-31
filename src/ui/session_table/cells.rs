@@ -6,7 +6,7 @@ use super::super::attention::{attention_colour, state_label};
 use super::super::format::{self, MISSING};
 use super::super::{charts, theme};
 use crate::app::{App, Column, Fold, SessionRow, ViewMode};
-use crate::model::{EpochMillis, Session, Subagent};
+use crate::model::{EpochMillis, Session, Subagent, TokenUsage};
 use crate::search::{self, Field, SessionMatch};
 
 pub(super) const FOLDED_MARKER: &str = "▸ ";
@@ -59,12 +59,7 @@ impl CellContext<'_> {
                 column,
                 Line::from(format::tokens_or_missing(session.known_total_tokens())),
             ),
-            Column::CacheHit => aligned_cell(
-                column,
-                Line::from(format::percent_or_missing(
-                    session.tokens.cache_hit_percent(),
-                )),
-            ),
+            Column::CacheHit => aligned_cell(column, cache_hit_line(session.tokens)),
             Column::Cost => aligned_cell(
                 column,
                 Line::from(format::cost_or_missing(session.estimated_cost_usd)),
@@ -221,6 +216,25 @@ pub(super) fn context_line(session: &Session) -> Line<'static> {
     Line::from(format::percent(percent).fg(charts::context_colour(percent)))
 }
 
+pub(super) fn cache_hit_line(tokens: TokenUsage) -> Line<'static> {
+    let Some(percent) = tokens.cache_hit_percent() else {
+        return Line::from(MISSING);
+    };
+    Line::from(format::percent(percent).fg(cache_hit_colour(percent)))
+}
+
+/// Judges the rounded figure, so the colour never contradicts the number on screen.
+fn cache_hit_colour(percent: f64) -> Color {
+    let shown_percent = percent.round();
+    if shown_percent < 70.0 {
+        return Color::Red;
+    }
+    if shown_percent < 90.0 {
+        return Color::Yellow;
+    }
+    Color::Green
+}
+
 pub(super) fn compaction_line(session: &Session) -> Line<'static> {
     let Some(context) = session.context else {
         return Line::from(MISSING);
@@ -353,6 +367,14 @@ mod tests {
                 Style::new().fg(Color::Black).bg(Color::Red)
             ))
         );
+    }
+
+    #[test]
+    fn cache_hit_is_red_below_70_yellow_below_90_and_green_from_there() {
+        assert_eq!(cache_hit_colour(69.4), Color::Red);
+        assert_eq!(cache_hit_colour(70.0), Color::Yellow);
+        assert_eq!(cache_hit_colour(89.4), Color::Yellow);
+        assert_eq!(cache_hit_colour(89.6), Color::Green);
     }
 
     #[test]
