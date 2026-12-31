@@ -1,6 +1,6 @@
 # Keys and views
 
-How to read the dashboard and move around in it.
+How to read the dashboard and move around in it. For how tokens, the cache, context and compaction work, see [agent concepts](concepts.md).
 
 ![The lek dashboard: usage and context panels, the session table with two sessions waiting for you, and the selected session's details and chat](../assets/screenshots/dashboard.png)
 
