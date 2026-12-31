@@ -4,6 +4,7 @@ pub(crate) enum SettingRow {
     Sort,
     TrackUnread,
     TrackCost,
+    HideIdleAfterMins,
     HistoryDays,
     HistoryLimit,
     Columns,
@@ -21,6 +22,7 @@ pub(crate) enum SettingRow {
 /// A row edited as text; the number rows are text too, so a value can be typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TextField {
+    HideIdleAfterMins,
     HistoryDays,
     HistoryLimit,
     NotifyAfterSecs,
@@ -29,7 +31,8 @@ pub(super) enum TextField {
 }
 
 impl TextField {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
+        Self::HideIdleAfterMins,
         Self::HistoryDays,
         Self::HistoryLimit,
         Self::NotifyAfterSecs,
@@ -43,7 +46,7 @@ impl TextField {
 
     pub(super) fn smallest_number(self) -> u64 {
         match self {
-            Self::NotifyAfterSecs => 0,
+            Self::NotifyAfterSecs | Self::HideIdleAfterMins => 0,
             _ => 1,
         }
     }
@@ -75,11 +78,12 @@ impl Checklist {
 }
 
 impl SettingRow {
-    pub(super) const ALL: [Self; 16] = [
+    pub(super) const ALL: [Self; 17] = [
         Self::View,
         Self::Sort,
         Self::TrackUnread,
         Self::TrackCost,
+        Self::HideIdleAfterMins,
         Self::HistoryDays,
         Self::HistoryLimit,
         Self::Columns,
@@ -100,6 +104,7 @@ impl SettingRow {
             Self::Sort => "sort",
             Self::TrackUnread => "track_unread",
             Self::TrackCost => "track_cost",
+            Self::HideIdleAfterMins => "hide_idle_after_mins",
             Self::HistoryDays => "history_days",
             Self::HistoryLimit => "history_limit",
             Self::Columns => "shown",
@@ -121,6 +126,7 @@ impl SettingRow {
             | Self::Sort
             | Self::TrackUnread
             | Self::TrackCost
+            | Self::HideIdleAfterMins
             | Self::HistoryDays
             | Self::HistoryLimit => "General",
             Self::Columns => "Columns",
@@ -144,6 +150,7 @@ impl SettingRow {
             | Self::NotifyEnabled
             | Self::NotifyBell
             | Self::AllowFromDashboard => RowKind::Switch,
+            Self::HideIdleAfterMins => RowKind::Text(TextField::HideIdleAfterMins),
             Self::HistoryDays => RowKind::Text(TextField::HistoryDays),
             Self::HistoryLimit => RowKind::Text(TextField::HistoryLimit),
             Self::NotifyAfterSecs => RowKind::Text(TextField::NotifyAfterSecs),

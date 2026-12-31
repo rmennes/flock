@@ -144,7 +144,8 @@ fn value_text(state: &SettingsState, row: SettingRow) -> String {
                 .map(|panel| panel.name()),
         ),
         SettingRow::NotifyOn => joined_or_none(config.notify.on.iter().map(|on| on.name())),
-        SettingRow::HistoryDays
+        SettingRow::HideIdleAfterMins
+        | SettingRow::HistoryDays
         | SettingRow::HistoryLimit
         | SettingRow::NotifyAfterSecs
         | SettingRow::NotifyCommand

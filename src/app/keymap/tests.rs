@@ -156,13 +156,13 @@ fn app_in(context: KeyContext, is_filtered: bool) -> App {
 
 fn open_settings_in(app: &mut App, context: KeyContext) {
     match context {
-        KeyContext::SettingsText => open_settings_after(app, 4, &[KeyCode::Enter]),
+        KeyContext::SettingsText => open_settings_after(app, 5, &[KeyCode::Enter]),
         KeyContext::SettingsChecklist => open_settings_after(
             app,
-            6,
+            7,
             &[KeyCode::Enter, KeyCode::Char('j'), KeyCode::Char('j')],
         ),
-        KeyContext::SettingsConfirmation => open_settings_after(app, 14, &[KeyCode::Char(' ')]),
+        KeyContext::SettingsConfirmation => open_settings_after(app, 15, &[KeyCode::Char(' ')]),
         _ => open_settings_after(app, 3, &[]),
     }
 }

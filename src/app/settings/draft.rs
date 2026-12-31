@@ -104,6 +104,9 @@ impl SettingsDraft {
             SettingRow::AllowFromDashboard => {
                 config.allow_from_dashboard = !config.allow_from_dashboard;
             }
+            SettingRow::HideIdleAfterMins => {
+                self.nudge_number(TextField::HideIdleAfterMins, step);
+            }
             SettingRow::HistoryDays => self.nudge_number(TextField::HistoryDays, step),
             SettingRow::HistoryLimit => self.nudge_number(TextField::HistoryLimit, step),
             SettingRow::NotifyAfterSecs => self.nudge_number(TextField::NotifyAfterSecs, step),
@@ -186,6 +189,7 @@ fn toggled_in_declared_order(current: &[NotifyState], toggled: NotifyState) -> V
 
 fn text_of(config: &Config, field: TextField) -> String {
     match field {
+        TextField::HideIdleAfterMins => config.hide_idle_after_mins.to_string(),
         TextField::HistoryDays => config.history.days.to_string(),
         TextField::HistoryLimit => config.history.limit.to_string(),
         TextField::NotifyAfterSecs => config.notify.after.as_secs().to_string(),
@@ -201,6 +205,7 @@ fn text_of(config: &Config, field: TextField) -> String {
 /// Parses `text` and, when it is valid, stores it in `config`.
 fn set_field(config: &mut Config, field: TextField, text: &str) -> Result<(), String> {
     match field {
+        TextField::HideIdleAfterMins => config.hide_idle_after_mins = parse_whole_number(text)?,
         TextField::HistoryDays => config.history.days = parse_positive_number(text)?,
         TextField::HistoryLimit => {
             config.history.limit =
@@ -240,6 +245,7 @@ fn same_value(row: SettingRow, left: &Config, right: &Config) -> bool {
         SettingRow::Sort => left.sort == right.sort,
         SettingRow::TrackUnread => left.track_unread == right.track_unread,
         SettingRow::TrackCost => left.track_cost == right.track_cost,
+        SettingRow::HideIdleAfterMins => left.hide_idle_after_mins == right.hide_idle_after_mins,
         SettingRow::HistoryDays => left.history.days == right.history.days,
         SettingRow::HistoryLimit => left.history.limit == right.history.limit,
         SettingRow::Columns => left.columns == right.columns,

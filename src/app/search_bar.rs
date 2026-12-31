@@ -1,5 +1,6 @@
 //! The search bar: typing a query, moving through its results and closing it.
 
+use crate::model::EpochMillis;
 use crossterm::event::KeyEvent;
 
 use super::mode::Mode;
@@ -47,8 +48,10 @@ impl App {
         };
         self.session_matches = self.searcher.search(&self.sessions, query);
         if self.is_filtering() {
+            self.idle_hiding.reveal_all();
             return;
         }
+        self.hide_long_idle_matches(EpochMillis::now());
         let sort_order = self.sort_order;
         let sessions = &self.sessions;
         self.session_matches.sort_by(|left, right| {

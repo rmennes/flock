@@ -71,7 +71,7 @@ fn default_rows_are_dimmed_and_changed_rows_are_not() {
 #[test]
 fn an_invalid_text_shows_its_error_beside_the_row() {
     let (mut app, _directory) = app_with_settings_over(None);
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(&mut app, KeyCode::Char('j'));
     }
     press(&mut app, KeyCode::Enter);
@@ -98,7 +98,7 @@ fn an_invalid_file_shows_the_banner() {
 #[test]
 fn the_checklist_popup_shows_checked_and_locked_entries() {
     let (mut app, _directory) = app_with_settings_over(None);
-    for _ in 0..6 {
+    for _ in 0..7 {
         press(&mut app, KeyCode::Char('j'));
     }
     press(&mut app, KeyCode::Enter);
@@ -111,7 +111,7 @@ fn the_checklist_popup_shows_checked_and_locked_entries() {
 #[test]
 fn the_confirmation_popup_explains_what_allow_from_dashboard_does() {
     let (mut app, _directory) = app_with_settings_over(None);
-    for _ in 0..14 {
+    for _ in 0..15 {
         press(&mut app, KeyCode::Char('j'));
     }
     press(&mut app, KeyCode::Char(' '));
@@ -124,7 +124,7 @@ fn the_confirmation_popup_explains_what_allow_from_dashboard_does() {
 #[test]
 fn the_selected_row_stays_visible_on_a_short_terminal() {
     let (mut app, _directory) = app_with_settings_over(None);
-    for _ in 0..15 {
+    for _ in 0..16 {
         press(&mut app, KeyCode::Char('j'));
     }
 

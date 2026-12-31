@@ -10,6 +10,7 @@ mod folding;
 mod grouping;
 mod help;
 mod history;
+mod idle_hiding;
 mod in_flight;
 mod keymap;
 mod kill;
@@ -94,6 +95,7 @@ pub struct App {
     enabled_columns: EnabledColumns,
     panel_visibility: PanelVisibility,
     fold_state: FoldState,
+    idle_hiding: idle_hiding::IdleHiding,
     repositories: RepositoryResolver,
     token_rates: TokenRateHistory,
     viewport: Viewport,
@@ -144,6 +146,7 @@ impl App {
             enabled_columns: EnabledColumns::default(),
             panel_visibility: PanelVisibility::default(),
             fold_state: FoldState::default(),
+            idle_hiding: idle_hiding::IdleHiding::default(),
             repositories: RepositoryResolver::default(),
             token_rates: TokenRateHistory::default(),
             open_command: None,

@@ -5,7 +5,10 @@ use super::super::*;
 use super::support::*;
 use crate::app::{App, ViewMode};
 use crate::demo::chat;
-use crate::model::{Attention, AttentionSource, ChatRole, Location, Session, SessionProcess};
+use crate::model::{
+    Attention, AttentionSource, ChatRole, EpochMillis, Location, Session, SessionProcess,
+};
+use crate::provider::FixedProvider;
 
 #[test]
 fn dashboard_fits_table_and_detail_pane_in_80_by_24() {
@@ -250,4 +253,24 @@ fn an_estimated_compaction_window_is_marked_with_a_tilde() {
     let row = line_containing(&screen, "▾ Dashboard");
     assert!(row.contains("~40%   16%"), "{row}");
     assert_shows(&screen, &["40%  160k/~400k", "16%  160k/1.0M"]);
+}
+
+#[test]
+fn a_table_with_every_session_hidden_says_why() {
+    let stale = Session {
+        session_id: "stale".into(),
+        attention: Attention::Idle,
+        status_updated_at: Some(EpochMillis(1_000)),
+        ..Session::default()
+    };
+    let mut app = App::new(vec![Box::new(FixedProvider(vec![stale]))]);
+    app.refresh();
+    app.apply_config(&crate::config::Config {
+        hide_idle_after_mins: 30,
+        ..Default::default()
+    });
+
+    let screen = render_to_text(&mut app, LARGE);
+
+    assert_shows(&screen, &["1 idle hidden", "idle too long to show"]);
 }
