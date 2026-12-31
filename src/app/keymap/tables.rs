@@ -327,6 +327,8 @@ pub(super) const RENAME: &[Binding] = &[
 ];
 
 pub(super) const HELP: &[Binding] = &[
+    bind("tab", &[TAB], Action::SwitchHelpTab)
+        .described(Navigate, "switch between keys and glossary"),
     bind("↑/↓", &[DOWN], Action::ScrollHelp(Movement::Down)).described(Navigate, "scroll the help"),
     bind("↑/↓", &[UP], Action::ScrollHelp(Movement::Up)),
     bind(

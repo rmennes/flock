@@ -8,7 +8,7 @@ mod detail_view;
 mod diagnostics;
 mod folding;
 mod grouping;
-mod help_scroll;
+mod help;
 mod history;
 mod in_flight;
 mod keymap;
@@ -39,6 +39,7 @@ pub(crate) use chat_history::{COLLAPSED_CHAT_TAIL_LEN, ChatHistory, ChatHistoryR
 pub(crate) use columns::{Column, EnabledColumns};
 pub(crate) use detail_view::{DetailView, Viewport};
 pub(crate) use grouping::Repository;
+pub(crate) use help::HelpTab;
 #[cfg(test)]
 pub(crate) use keymap::bindings;
 pub(crate) use keymap::{HelpEntry, HelpSection, KeyContext};
@@ -98,7 +99,7 @@ pub struct App {
     viewport: Viewport,
     /// `None` until the terminal reports its colours, which not every terminal does.
     terminal_palette: Option<TerminalPalette>,
-    help_scroll: help_scroll::HelpScroll,
+    help: help::HelpState,
     open_command: Option<OpenCommandTemplate>,
     requested_action: Option<ActionRequest>,
     requested_collection: Option<CollectionRequest>,
@@ -153,7 +154,7 @@ impl App {
             history: HistoryState::default(),
             viewport: Viewport::default(),
             terminal_palette: None,
-            help_scroll: help_scroll::HelpScroll::default(),
+            help: help::HelpState::default(),
             diagnostics: Diagnostics::default(),
             listing: listing::Listing::default(),
             seen_store: None,

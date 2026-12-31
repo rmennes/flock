@@ -52,7 +52,7 @@ A `?` directly after a state, such as `working?`, means lek guessed it because C
 | `y` | [Copy](#open-and-copy) from a small menu |
 | `,` | [Edit the settings](configuration.md#settings-popup) |
 | `H` | [Browse Claude Code sessions that have ended](#history) |
-| `?` | Show every key; on a short terminal scroll with `up` / `down` and `pgup` / `pgdn`, close with `?`, `q` or `esc` |
+| `?` | Show every key, with a [glossary](glossary.md) on a second tab (`tab`); on a short terminal scroll with `up` / `down` and `pgup` / `pgdn`, close with `?`, `q` or `esc` |
 | `q` | Quit (`ctrl-c` quits from anywhere) |
 
 The footer shows only the keys that work for the selected row, most useful first, and clips at the end of a narrow terminal; `?` lists every key of the screen you are on. Both read the same table of bindings as the key handling, so they always agree. A message about what a key did, such as `copied path`, stays until you press a key or a few seconds pass. A jump or an answer still in flight stays until it finishes.

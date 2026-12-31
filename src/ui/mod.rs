@@ -7,6 +7,7 @@ mod detail_screen;
 mod fields;
 mod footer;
 mod format;
+mod glossary;
 mod header;
 mod help_popup;
 mod history_view;
