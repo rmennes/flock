@@ -27,7 +27,7 @@ mod tests {
         let names: Vec<&str> = terms().map(|term| term.name).collect();
 
         for label in [
-            "input", "output", "cache rd", "cache wr", "ctx", "cmp", "cost",
+            "input", "output", "cache rd", "cache wr", "cache%", "ctx", "cmp", "cost",
         ] {
             assert!(names.contains(&label), "{label} is missing from {names:?}");
         }

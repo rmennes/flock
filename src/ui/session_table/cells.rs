@@ -59,6 +59,12 @@ impl CellContext<'_> {
                 column,
                 Line::from(format::tokens_or_missing(session.known_total_tokens())),
             ),
+            Column::CacheHit => aligned_cell(
+                column,
+                Line::from(format::percent_or_missing(
+                    session.tokens.cache_hit_percent(),
+                )),
+            ),
             Column::Cost => aligned_cell(
                 column,
                 Line::from(format::cost_or_missing(session.estimated_cost_usd)),

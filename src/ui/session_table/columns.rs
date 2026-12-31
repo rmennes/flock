@@ -3,7 +3,7 @@ use super::super::theme::COLUMN_SPACING;
 use crate::app::{Column, EnabledColumns, SortColumn};
 
 /// As the table narrows, columns drop from the end of this list first.
-const COLUMNS_BY_PRIORITY: [Column; 14] = [
+const COLUMNS_BY_PRIORITY: [Column; 15] = [
     Column::State,
     Column::Name,
     Column::Agent,
@@ -11,6 +11,7 @@ const COLUMNS_BY_PRIORITY: [Column; 14] = [
     Column::Compaction,
     Column::Cost,
     Column::Repository,
+    Column::CacheHit,
     Column::Directory,
     Column::Age,
     Column::Model,
@@ -34,6 +35,7 @@ impl Column {
             Column::Compaction => "CMP%",
             Column::Context => "CTX%",
             Column::Tokens => "TOKENS",
+            Column::CacheHit => "CACHE%",
             Column::Cost => format::COST_PREFIX,
             Column::Age => "AGE",
             Column::Task => "TASK",
@@ -54,6 +56,7 @@ impl Column {
             Column::Compaction => 5,
             Column::Context => 5,
             Column::Tokens => 7,
+            Column::CacheHit => 6,
             Column::Cost => 5,
             Column::Age => 4,
             Column::Task => 16,
@@ -85,6 +88,7 @@ impl Column {
             | Column::Branch
             | Column::Host
             | Column::Model
+            | Column::CacheHit
             | Column::Task => None,
         }
     }
@@ -92,7 +96,12 @@ impl Column {
     pub(super) fn is_numeric(self) -> bool {
         matches!(
             self,
-            Column::Compaction | Column::Context | Column::Tokens | Column::Cost | Column::Age
+            Column::Compaction
+                | Column::Context
+                | Column::Tokens
+                | Column::CacheHit
+                | Column::Cost
+                | Column::Age
         )
     }
 

@@ -15,6 +15,7 @@ pub enum Column {
     Compaction,
     Context,
     Tokens,
+    CacheHit,
     Cost,
     Age,
     Task,
@@ -33,6 +34,7 @@ impl NamedChoice for Column {
         Column::Compaction,
         Column::Context,
         Column::Tokens,
+        Column::CacheHit,
         Column::Cost,
         Column::Age,
         Column::Task,
@@ -52,6 +54,7 @@ impl NamedChoice for Column {
             Column::Compaction => "cmp",
             Column::Context => "ctx",
             Column::Tokens => "tokens",
+            Column::CacheHit => "cache",
             Column::Cost => "cost",
             Column::Age => "age",
             Column::Task => "task",
@@ -66,7 +69,7 @@ impl Column {
     }
 
     fn is_shown_by_default(self) -> bool {
-        self != Column::Repository
+        !matches!(self, Column::Repository | Column::CacheHit)
     }
 }
 
@@ -145,11 +148,12 @@ mod tests {
     }
 
     #[test]
-    fn every_column_but_the_repository_is_enabled_by_default() {
+    fn the_repository_and_cache_columns_are_opt_in() {
         let enabled = EnabledColumns::default();
 
         assert!(!enabled.contains(Column::Repository));
-        assert_eq!(enabled.count(), Column::ALL.len() - 1);
+        assert!(!enabled.contains(Column::CacheHit));
+        assert_eq!(enabled.count(), Column::ALL.len() - 2);
     }
 
     #[test]
@@ -165,7 +169,7 @@ mod tests {
 
         assert!(!enabled.contains(Column::Directory));
         assert!(!enabled.contains(Column::Host));
-        assert_eq!(enabled.count(), Column::ALL.len() - 3);
+        assert_eq!(enabled.count(), Column::ALL.len() - 4);
     }
 
     #[test]

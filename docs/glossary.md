@@ -22,6 +22,10 @@ Text the API reused from the cache instead of processing it again. It costs a sm
 
 Text the API processed and stored in the cache for later requests. It costs somewhat more than input.
 
+## cache%
+
+The share of all the text sent to the model that was reused from the cache. Higher is cheaper.
+
 ## context
 
 Everything sent with a session's latest request, cached or not. The context window is the most a model can take in.

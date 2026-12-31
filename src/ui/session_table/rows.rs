@@ -9,7 +9,7 @@ use super::cells::{
 };
 use super::spanning::{ColumnLayout, SpanningText};
 use crate::app::{App, Column, GroupRow, SessionRow, SubagentRow, TableRow};
-use crate::model::{EpochMillis, Session, Subagent};
+use crate::model::{EpochMillis, Session, Subagent, TokenUsage};
 use crate::search::{Field, SubagentMatch};
 
 const RUNNING_ICON: &str = "● ";
@@ -110,6 +110,16 @@ impl RowRenderer<'_> {
                         &members,
                     ))),
                 ),
+                Column::CacheHit => aligned_cell(
+                    column,
+                    Line::from(format::percent_or_missing(
+                        members
+                            .iter()
+                            .map(|session| session.tokens)
+                            .fold(TokenUsage::default(), std::ops::Add::add)
+                            .cache_hit_percent(),
+                    )),
+                ),
                 Column::Cost => aligned_cell(
                     column,
                     Line::from(format::cost_or_missing(format::total_known_cost(&members))),
@@ -140,6 +150,12 @@ impl RowRenderer<'_> {
                     column,
                     Line::from(format::tokens_or_missing(
                         Some(subagent.tokens.total()).filter(|&total| total > 0),
+                    )),
+                ),
+                Column::CacheHit => aligned_cell(
+                    column,
+                    Line::from(format::percent_or_missing(
+                        subagent.tokens.cache_hit_percent(),
                     )),
                 ),
                 Column::Cost => aligned_cell(
