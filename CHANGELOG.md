@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0](https://github.com/rmennes/lek/compare/v0.11.0...v0.12.0) - 2026-12-31
+
+### Added
+
+- show the glossary on a second tab of the help popup ([#109](https://github.com/rmennes/lek/pull/109))
+- gray out the screen behind popups ([#107](https://github.com/rmennes/lek/pull/107))
+- blend the context bars and stack the usage graph like its legend ([#105](https://github.com/rmennes/lek/pull/105))
+
+### Other
+
+- explain tokens, the cache, context and compaction ([#108](https://github.com/rmennes/lek/pull/108))
+
 ## [0.11.0](https://github.com/rmennes/lek/compare/v0.10.0...v0.11.0) - 2026-12-30
 
 ### Added
