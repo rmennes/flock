@@ -18,3 +18,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      # The ref is the Rust version: the msrv pin follows rust-version in Cargo.toml.
+      - dependency-name: dtolnay/rust-toolchain
