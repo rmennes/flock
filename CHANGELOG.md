@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/rmennes/lek/compare/v0.12.0...v0.13.0) - 2027-01-01
+
+### Added
+
+- add an opt-in cache hit percentage column ([#112](https://github.com/rmennes/lek/pull/112))
+- hide sessions that have been idle for a chosen time ([#111](https://github.com/rmennes/lek/pull/111))
+
+### Other
+
+- bump rustix from 1.1.6 to 1.1.7 in the cargo group ([#115](https://github.com/rmennes/lek/pull/115))
+
 ## [0.12.0](https://github.com/rmennes/lek/compare/v0.11.0...v0.12.0) - 2026-12-31
 
 ### Added
